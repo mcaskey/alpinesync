@@ -1,0 +1,24 @@
+{
+  "name": "alpinesync",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/core",
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n SERVER,CLIENT -c cyan,blue \"npm --workspace=server run dev\" \"npm --workspace=client run dev\"",
+    "build": "npm --workspace=packages/core run build && npm --workspace=server run build && npm --workspace=client run build",
+    "typecheck": "npm --workspace=packages/core run typecheck && npm --workspace=server run typecheck && npm --workspace=client run typecheck",
+    "test": "vitest run",
+    "db:dump": "node --experimental-strip-types server/src/scripts/dumpDb.ts"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.8"
+  }
+}

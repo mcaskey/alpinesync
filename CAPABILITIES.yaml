@@ -1,0 +1,7 @@
+project: alpinesync
+capabilities:
+  - name: alpinesync-smart-routing
+    domain: llm
+    description: "Cloud and local portable Gemini 4 + Metal/MLX routing for alpinesync"
+    language: typescript
+    module: lib/smartRouter.ts
