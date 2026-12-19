@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — AlpineSync
 
-## Status: COMPLETE & VERIFIED (`checkpoint/milestone-alpinesync-v1`)
+## Status: COMPLETE & VERIFIED (`checkpoint/milestone-alpinesync-v3-complete`)
 
 ## C-Suite Phase 0 Quorum
 - **Primary Officer:** CVFXO (60fps MapLibre WebGL 3D winter terrain)
@@ -51,3 +51,40 @@
   - Playwright E2E on `https://alpinesync.vercel.app`: **0 console errors, 0 page errors, 0 failed network requests, 0 WebSocket errors** across `/`, `/download`, `/share/:token`, 50-resort switcher, A* route, Wind-Hold reroute, and Intercept Mode
   - `audit_components.py`: **0 errors, 0 warnings** across 16 TSX files
   - `ui_diff_fidelity.py` on `https://alpinesync.vercel.app`: Hero `1280/1440` **100 A**, Mobile `390` **100 A**, Reflow `320` **100 A**, Desktop `1440` **94 A** (0 fails), `/share/:token` Mobile `390` **100 A**
+
+---
+
+## Milestone v3: Full PRD Evolution, 50-Resort Cartography, 100 A Swiss Wayfind UX & Mobile `v1.1.0` (`checkpoint/milestone-alpinesync-v3-complete`)
+- **Feature & Cartography Implementation Commit:** `701a368` (`feat(v3): evolve 50-resort cartography, routing fixes, map inspect, telemetry, and 100 A Wayfind UX`)
+- **Core Routing, Resort Data & Telemetry (`packages/core/src/**`):**
+  - Fixed `pisteOnly` routing (`packages/core/src/routing/astar.ts`) so ski lifts remain enabled while unpatrolled yellow itineraries are excluded; fixed `avoidBlack` to exclude both `black` and `double_black` pistes; added `RouteStep.pisteMarkerRange` and `RouteStep.nextHint`.
+  - Purged all ASCII `->` / `<->` arrows across resort datasets, routing labels, and last-lift guardrails.
+  - Added 16-segment natural winding alpine switchback piste polylines (`buildAlpinePisteCoordinates`) and 5-point lift cables (`buildLiftCableCoordinates`) in `packages/core/src/geo.ts` and `packages/core/src/resorts/graphBuilder.ts`.
+  - Expanded flagship `zermatt-cervinia` to **32 nodes, 74 lifts/pistes, and 16 POIs** (8 differentiated mountain huts/restaurants with `pedestrianAccessible` & `specialtyDish`, 4 restrooms, 2 panoramic viewpoints, 2 ski patrol stations).
+  - Expanded hand-crafted multi-valley flagship resorts from 5 to **12** (`zermatt-cervinia`, `whistler-blackcomb`, `vail`, `chamonix`, `st-anton`, `breckenridge`, `aspen-snowmass`, `jackson-hole`, `park-city`, `verbier`, `val-disere-tignes`, `courchevel`) and upgraded all remaining **38** resorts to 11 nodes / 18 edges / 4 sectors / 7 POIs (50 strongly connected resorts total).
+  - Added resort-local timezone last-lift clock computation (`getResortLocalMinutesOfDay`) and multi-run `aggregateSeasonStats` (`packages/core/src/telemetry/tracker.ts`).
+- **Server & Stateless Vercel Parity (`server/**`, `api/index.mjs`):**
+  - Added `POST /api/groups` (custom group create/join + demo group seeding), `POST /api/groups/:code/opt-in` (session-based opt-in location sharing privacy toggle with 17:00 auto-expiry), `DELETE /api/groups/:code/meetup/:pinId`, `POST /api/share/:token/meetup` (spectator companion lunch meetup coordination), resort-timezone `lastLiftAlerts` + `?clockMin=` simulation override, and `/releases/latest` dynamic asset lookup in `server/src/routes/downloads.ts`.
+- **Map Cartography & PRD UX Evolution (`client/src/**`):**
+  - Redesigned map markers (`client/src/map/markerElements.ts`) as Swiss Wayfind monochrome medallions and plates with `6-7px` semantic dots (`highChromaFillCount <= 1`), added sub-alpine sage forest zones, summit glacier crevasse contours, lift cable cross-ticks (`lifts-ticks`), 16px gloved hit-area corridors (`pistes-hit-area`, `lifts-hit-area`), dynamic `topHudOffsetPx` decluttering, and 3D active-step `easeTo` camera framing.
+  - Resolved `LastLiftPill.tsx` `320px`/`390px` flex layout (`{fromSector} return` intra-sector copy) and `TopBar.tsx` clean 2-line hyphen wrap (`Zermatt-` / `Cervinia`) at `320px`.
+  - Added `client/src/lib/units.ts` (`metric` / `imperial` `m/ft`, `km/h/mph`, `°C/°F`, `cm/in`), `MapInspectCard.tsx` (tap any piste/lift/hut/WC/rider), `MeetupToast.tsx` (live meetup banner with `Route Me There`), `AlpineWebcamSvg.tsx` (art-directed procedural multi-peak SVG live webcams), `RunProfileSparkline.tsx` (`data-signature="true"` interactive SVG elevation & speed replay scrubber), Season Stats summary, 3-mode interactive Watch Companion (`Next Turn`, `Friend Radar`, `Wrist SOS`), `Max Skill Level` selector, 3.5s auto-advancing 3D `Tour`, `Places` category filters (`Dining`, `Restrooms`, `Sightseeing`, `Patrol`), `Test 14:45 Return Window`, Opt-In Location Sharing switch + Custom Group join + Device GPS/Node mover, and `SpectatorView.tsx` `Suggest Lunch Meetup`.
+- **Database Preservation (`npm run db:dump`):**
+  - **DDL Schema Dump:** `.backups/db/schemas/alpinesync.sql` (`sha256: dbfdfe4139388dec6f32bca99bcf876192b6c8159256866d44834d31ab892423`)
+- **GitHub Release `v1.1.0`:** `https://github.com/mcaskey/alpinesync/releases/tag/v1.1.0`
+  - **Android APK (`AlpineSync-android.apk`):** `4,246,779` bytes (`4.1 MB`), signed release APK, `sha256:a92915362132a668a7c0154b384984e1f677184b2dade951e4436e4609445ab4`
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,220,947` bytes (`1.2 MB`), compiled `arm64` IPA, `sha256:5e938e0f91a128959a44b264d99fa0e57984f8a965c2c449ffe7d9691c70ffc6`
+  - **1-Tap iOS Profile (`AlpineSync-iOS.mobileconfig`):** `https://alpinesync.vercel.app/downloads/AlpineSync-iOS.mobileconfig` (`plutil -lint OK`)
+- **Milestone v3 Local & Live Production (`https://alpinesync.vercel.app`) Verification:**
+  - `npm run typecheck`: exit `0`
+  - `npm run test`: **35/35** Vitest tests passing across 5 suites (`routing`, `opsAndTelemetry`, `resorts50`, `api`, `vercel`)
+  - `npm run build`: exit `0` (`packages/core/dist`, `server/dist`, `client/dist`, `api/index.mjs`)
+  - `audit_components.py client/src --format tsx`: **20 files, 0 issues, 0 errors, 0 warnings**
+  - `wiring_guard.py verify`: **`PASS` (`0` fails, `0` warns)**
+  - `contrast_checker.py --css-file client/src/styles/tokens.css`: **`|Lc| = 101.18` & `98.97` (`WCAG AAA`)**
+  - `ui_diff_fidelity.py probe --mode experience --simplicity calm` on **live `https://alpinesync.vercel.app`**:
+    - `--stage hero`: `hero1280` **100 A**, `hero1440` **100 A**, `mobile390` **100 A** (`0` fail, `0` warn)
+    - `--all-viewports`: `desktop 1440x900` **100 A**, `mobile 390x844` **100 A**, `reflow 320x740` **100 A** (`0` fail, `0` warn)
+    - `/share/:token --both-viewports`: `desktop 1440x900` **100 A**, `mobile 390x844` **100 A** (`0` fail, `0` warn)
+    - Live `14:45` `LastLiftPill` active (`1440`, `1280`, `390`, `320`) & `MeetupToast` active (`1440`): **100 A** (`0` fail, `0` warn)
+  - Live Playwright E2E on `https://alpinesync.vercel.app` (`/`, `/download`, `/share/:token`): **0 console errors, 0 page errors, 0 failed network requests, 0 bad HTTP responses, 0 WebSocket errors**
