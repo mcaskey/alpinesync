@@ -1,11 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import type { AlpineMapStageProps, WaitBadge } from '@alpinesync/core';
+import type { AlpineMapStageProps, MountainPoi, WaitBadge } from '@alpinesync/core';
 import { PISTE_COLORS } from './geojsonBuilders';
+import { formatMarkerElevation } from './markerElements';
 
-const WAIT_BADGE_COLORS: Record<WaitBadge, { bg: string; fg: string }> = {
-  '<5m': { bg: '#1F7A4C', fg: '#FFFFFF' },
-  '10m': { bg: '#D97706', fg: '#FFFFFF' },
-  '20m+': { bg: '#C8352B', fg: '#FFFFFF' },
+const WAIT_DOT_COLORS: Record<WaitBadge, string> = {
+  '<5m': '#1F7A4C',
+  '10m': '#B4690E',
+  '20m+': '#B91C1C',
+};
+
+const POI_DOT_COLORS: Record<MountainPoi['kind'], string> = {
+  restaurant: '#1F7A4C',
+  patrol: '#B91C1C',
+  restroom: '#4A525C',
+  viewpoint: '#1D5FA8',
 };
 
 function projectPoint(
@@ -38,6 +46,53 @@ function toPolylinePoints(
     .join(' ');
 }
 
+function buildSvgLiftTicks(
+  coords: [number, number][],
+  bounds: [number, number, number, number],
+  width: number,
+  height: number,
+): Array<{ x1: number; y1: number; x2: number; y2: number; terminal: boolean }> {
+  if (coords.length < 2) return [];
+  const pts = coords.map(([lng, lat]) => projectPoint(lng, lat, bounds, width, height));
+  const segs: Array<{ from: [number, number]; to: [number, number]; len: number; start: number }> = [];
+  let total = 0;
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const dx = pts[i + 1][0] - pts[i][0];
+    const dy = pts[i + 1][1] - pts[i][1];
+    const len = Math.hypot(dx, dy);
+    if (len > 0.5) {
+      segs.push({ from: pts[i], to: pts[i + 1], len, start: total });
+      total += len;
+    }
+  }
+  if (total < 12 || segs.length === 0) return [];
+
+  const sampleTick = (fraction: number, halfPx: number, terminal: boolean) => {
+    const target = fraction * total;
+    const seg = segs.find((s) => target <= s.start + s.len) ?? segs[segs.length - 1];
+    const t = Math.max(0, Math.min(1, (target - seg.start) / seg.len));
+    const cx = seg.from[0] + (seg.to[0] - seg.from[0]) * t;
+    const cy = seg.from[1] + (seg.to[1] - seg.from[1]) * t;
+    const nx = -(seg.to[1] - seg.from[1]) / seg.len;
+    const ny = (seg.to[0] - seg.from[0]) / seg.len;
+    return {
+      x1: cx - nx * halfPx,
+      y1: cy - ny * halfPx,
+      x2: cx + nx * halfPx,
+      y2: cy + ny * halfPx,
+      terminal,
+    };
+  };
+
+  const ticks = [sampleTick(0.04, 5.5, true), sampleTick(0.96, 5.5, true)];
+  const count = Math.max(3, Math.min(10, Math.round(total / 34)));
+  for (let i = 1; i <= count; i++) {
+    ticks.push(sampleTick(0.1 + (i / (count + 1)) * 0.8, 3.8, false));
+  }
+  return ticks;
+}
+
 export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
   graph,
   theme,
@@ -53,7 +108,10 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
   replayIndex,
   userPosition,
   selectedPoiId,
+  selectedEdgeId,
+  unitSystem = 'metric',
   onSelectNode,
+  onSelectEdge,
   onSelectMember,
   onSelectPoi,
   onMapReady,
@@ -76,16 +134,31 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
   }, [graph.nodes]);
 
   const contourRings = useMemo(() => {
-    const anchors = graph.peaks.length > 0 ? graph.peaks : [{ ...graph.nodes[0], name: graph.summary.name }];
+    const anchors =
+      graph.peaks.length > 0 ? graph.peaks : [{ ...graph.nodes[0], name: graph.summary.name }];
     return anchors.slice(0, 4).flatMap((anchor, aIdx) =>
-      [0.24, 0.42, 0.62, 0.84].map((scale, idx) => {
+      [0.18, 0.32, 0.48, 0.66, 0.86, 1.04].map((scale, idx) => {
         const [cx, cy] = projectPoint(anchor.lng, anchor.lat, bounds, width, height);
-        const rx = 140 * scale * (1 + (aIdx % 2) * 0.15);
-        const ry = 105 * scale;
-        return { key: `${aIdx}-${idx}`, cx, cy, rx, ry, major: idx % 2 === 0 };
+        const rx = 142 * scale * (1 + (aIdx % 2) * 0.15);
+        const ry = 106 * scale;
+        return {
+          key: `${aIdx}-${idx}`,
+          cx,
+          cy,
+          rx,
+          ry,
+          major: idx % 2 === 0,
+          isForest: scale >= 1.0,
+          isGlacier: scale <= 0.2,
+        };
       }),
     );
   }, [graph.peaks, graph.nodes, graph.summary.name, bounds]);
+
+  const selectedEdge = useMemo(
+    () => (selectedEdgeId ? graph.edges.find((e) => e.id === selectedEdgeId) ?? null : null),
+    [graph.edges, selectedEdgeId],
+  );
 
   const replayPt =
     replayTrack && replayTrack.length > 0
@@ -94,12 +167,9 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
 
   return (
     <div
-      className="relative w-full h-full overflow-hidden select-none"
-      style={{
-        backgroundColor: isDark ? '#0B1220' : '#EEF3F8',
-        color: isDark ? '#E2E8F0' : '#0F172A',
-      }}
+      className="relative w-full h-full overflow-hidden select-none bg-[var(--color-bg-canvas)] text-[var(--color-ink-primary)]"
       data-testid="alpine-map-svg-fallback"
+      data-stage="true"
     >
       <div
         className="w-full h-full transition-transform duration-500 ease-out"
@@ -119,14 +189,14 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
         >
           <defs>
             <radialGradient id="alpine-glow" cx="50%" cy="45%" r="60%">
-              <stop offset="0%" stopColor={isDark ? '#1E314F' : '#FFFFFF'} stopOpacity="0.85" />
-              <stop offset="100%" stopColor={isDark ? '#0B1220' : '#E3ECF5'} stopOpacity="0.2" />
+              <stop offset="0%" stopColor={isDark ? '#1E314C' : '#FFFFFF'} stopOpacity="0.86" />
+              <stop offset="100%" stopColor={isDark ? '#0F1318' : '#E3ECF5'} stopOpacity="0.24" />
             </radialGradient>
           </defs>
 
           <rect width={width} height={height} fill="url(#alpine-glow)" />
 
-          {/* Procedural topographic contours */}
+          {/* Procedural sub-alpine forest skirts, contours & summit glacier bands */}
           {contourRings.map((ring) => (
             <ellipse
               key={ring.key}
@@ -134,21 +204,51 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
               cy={ring.cy}
               rx={ring.rx}
               ry={ring.ry}
-              fill={isDark ? 'rgba(30, 49, 79, 0.14)' : 'rgba(255, 255, 255, 0.28)'}
-              stroke={
-                ring.major
+              fill={
+                ring.isForest
                   ? isDark
-                    ? 'rgba(148, 190, 240, 0.24)'
-                    : 'rgba(71, 102, 138, 0.26)'
-                  : isDark
-                    ? 'rgba(125, 165, 215, 0.12)'
-                    : 'rgba(92, 122, 156, 0.14)'
+                    ? 'rgba(18, 35, 37, 0.44)'
+                    : 'rgba(212, 228, 218, 0.46)'
+                  : ring.isGlacier
+                    ? isDark
+                      ? 'rgba(68, 148, 248, 0.16)'
+                      : 'rgba(186, 218, 252, 0.34)'
+                    : isDark
+                      ? 'rgba(30, 49, 76, 0.14)'
+                      : 'rgba(255, 255, 255, 0.28)'
               }
-              strokeWidth={ring.major ? 1.4 : 0.9}
+              stroke={
+                ring.isGlacier
+                  ? isDark
+                    ? 'rgba(130, 196, 255, 0.34)'
+                    : 'rgba(56, 112, 174, 0.36)'
+                  : ring.major
+                    ? isDark
+                      ? 'rgba(154, 198, 244, 0.28)'
+                      : 'rgba(56, 88, 124, 0.32)'
+                    : isDark
+                      ? 'rgba(126, 166, 216, 0.14)'
+                      : 'rgba(84, 115, 150, 0.18)'
+              }
+              strokeDasharray={ring.isGlacier ? '5 3' : undefined}
+              strokeWidth={ring.major ? 1.4 : 0.95}
             />
           ))}
 
-          {/* Pistes */}
+          {/* Selected Edge Halo */}
+          {selectedEdge && (
+            <polyline
+              points={toPolylinePoints(selectedEdge.coordinates, bounds, width, height)}
+              fill="none"
+              stroke={isDark ? '#F4F6F9' : '#1D5FA8'}
+              strokeWidth={13}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity={isDark ? 0.5 : 0.4}
+            />
+          )}
+
+          {/* Pistes + 16px touch hit corridor */}
           {graph.edges
             .filter((e) => e.kind === 'piste')
             .map((edge) => {
@@ -161,11 +261,11 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
                   <polyline
                     points={pts}
                     fill="none"
-                    stroke={isDark ? 'rgba(15, 23, 42, 0.85)' : 'rgba(255, 255, 255, 0.9)'}
+                    stroke={isDark ? 'rgba(15, 19, 24, 0.88)' : 'rgba(255, 255, 255, 0.92)'}
                     strokeWidth={6}
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    opacity={isClosed ? 0.35 : 0.85}
+                    opacity={isClosed ? 0.35 : 0.88}
                   />
                   <polyline
                     points={pts}
@@ -177,34 +277,70 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
                     strokeDasharray={isClosed || edge.difficulty === 'yellow' ? '7 5' : undefined}
                     opacity={isClosed ? 0.42 : 0.95}
                   />
+                  <polyline
+                    points={pts}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={16}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="cursor-pointer"
+                    onClick={() => onSelectEdge?.(edge.id)}
+                  />
                 </g>
               );
             })}
 
-          {/* Lifts */}
+          {/* Lifts + mechanical cable cross-ticks + 16px touch hit corridor */}
           {graph.edges
             .filter((e) => e.kind === 'lift')
             .map((edge) => {
               const status = opsOverrides[edge.id] ?? edge.status;
               const pts = toPolylinePoints(edge.coordinates, bounds, width, height);
+              const ticks = buildSvgLiftTicks(edge.coordinates, bounds, width, height);
               const stroke =
                 status === 'wind_hold'
-                  ? '#D97706'
+                  ? '#B4690E'
                   : status === 'closed'
                     ? '#94A3B8'
                     : isDark
-                      ? '#94A3B8'
-                      : '#334155';
+                      ? '#CBD5E1'
+                      : '#1E293B';
+              const opacity = status === 'closed' ? 0.42 : 0.92;
               return (
-                <polyline
-                  key={edge.id}
-                  points={pts}
-                  fill="none"
-                  stroke={stroke}
-                  strokeWidth={2.4}
-                  strokeDasharray={status === 'open' ? undefined : '5 4'}
-                  opacity={status === 'closed' ? 0.4 : 0.9}
-                />
+                <g key={edge.id}>
+                  <polyline
+                    points={pts}
+                    fill="none"
+                    stroke={stroke}
+                    strokeWidth={2.3}
+                    strokeDasharray={status === 'open' ? undefined : '5 4'}
+                    opacity={opacity}
+                  />
+                  {ticks.map((tick, tIdx) => (
+                    <line
+                      key={`${edge.id}-tick-${tIdx}`}
+                      x1={tick.x1}
+                      y1={tick.y1}
+                      x2={tick.x2}
+                      y2={tick.y2}
+                      stroke={stroke}
+                      strokeWidth={tick.terminal ? 2.6 : 1.8}
+                      strokeLinecap="round"
+                      opacity={opacity}
+                    />
+                  ))}
+                  <polyline
+                    points={pts}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={16}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="cursor-pointer"
+                    onClick={() => onSelectEdge?.(edge.id)}
+                  />
+                </g>
               );
             })}
 
@@ -226,8 +362,8 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
                   <polyline
                     points={pts}
                     fill="none"
-                    stroke={isStep ? '#38BDF8' : isDark ? '#60A5FA' : '#1D5FA8'}
-                    strokeWidth={isStep ? 5 : 3.8}
+                    stroke={isDark ? '#4A8FE7' : '#1D5FA8'}
+                    strokeWidth={isStep ? 5.2 : 3.8}
                     strokeLinecap="round"
                   />
                 </g>
@@ -243,7 +379,7 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
                   key={`intercept-${step.edgeId}-${idx}`}
                   points={pts}
                   fill="none"
-                  stroke="#10B981"
+                  stroke="#1F7A4C"
                   strokeWidth={4}
                   strokeDasharray="8 5"
                   strokeLinecap="round"
@@ -262,7 +398,7 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
                   height,
                 )}
                 fill="none"
-                stroke={isDark ? 'rgba(56, 189, 248, 0.3)' : 'rgba(2, 132, 199, 0.28)'}
+                stroke={isDark ? 'rgba(74, 143, 231, 0.32)' : 'rgba(29, 95, 168, 0.28)'}
                 strokeWidth={3}
               />
               {replayIndex > 0 && (
@@ -274,7 +410,7 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
                     height,
                   )}
                   fill="none"
-                  stroke="#0EA5E9"
+                  stroke={isDark ? '#4A8FE7' : '#1D5FA8'}
                   strokeWidth={4.5}
                   strokeLinecap="round"
                 />
@@ -295,13 +431,13 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
                   fontWeight={600}
                   fill={isDark ? '#CBD5E1' : '#334155'}
                 >
-                  {peak.name} · {peak.elevationM}m
+                  {peak.name} · {formatMarkerElevation(peak.elevationM, unitSystem)}
                 </text>
               </g>
             );
           })}
 
-          {/* Clickable Nodes */}
+          {/* Clickable Station Nodes */}
           {graph.nodes.map((node) => {
             const [x, y] = projectPoint(node.lng, node.lat, bounds, width, height);
             const isSummit = node.kind === 'summit' || node.kind === 'village';
@@ -314,8 +450,8 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
               >
                 <circle
                   r={isSummit ? 5.5 : 4}
-                  fill={isDark ? '#1E293B' : '#FFFFFF'}
-                  stroke={isDark ? '#60A5FA' : '#1D5FA8'}
+                  fill={isDark ? '#1E252F' : '#FFFFFF'}
+                  stroke={isDark ? '#F4F6F9' : '#101418'}
                   strokeWidth={1.8}
                 />
                 {isSummit && (
@@ -324,7 +460,7 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
                     textAnchor="middle"
                     fontSize={9.5}
                     fontWeight={600}
-                    fill={isDark ? '#E2E8F0' : '#1E293B'}
+                    fill={isDark ? '#F4F6F9' : '#101418'}
                   >
                     {node.name}
                   </text>
@@ -333,28 +469,36 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
             );
           })}
 
-          {/* Lift Wait Badges */}
+          {/* Lift Wait Badges (Wayfind monochrome pill + 7px dot) */}
           {Object.values(waitEstimates).map((est) => {
             const liftEdge = graph.edges.find((e) => e.id === est.liftId);
             const baseNode = liftEdge ? nodeMap.get(liftEdge.fromNodeId) : undefined;
             if (!baseNode) return null;
             const [x, y] = projectPoint(baseNode.lng, baseNode.lat, bounds, width, height);
-            const colors = WAIT_BADGE_COLORS[est.badge];
             return (
               <g
                 key={`wait-${est.liftId}`}
-                transform={`translate(${x + 14},${y - 12})`}
+                transform={`translate(${x + 16},${y - 12})`}
                 className="cursor-pointer"
                 onClick={() => onSelectNode?.(baseNode.id)}
               >
-                <rect x={-16} y={-9} width={34} height={18} rx={9} fill={colors.bg} />
+                <rect
+                  x={-20}
+                  y={-9}
+                  width={42}
+                  height={18}
+                  rx={9}
+                  fill={isDark ? '#171C23' : '#FFFFFF'}
+                  stroke={isDark ? 'rgba(244,246,249,0.2)' : 'rgba(16,20,24,0.14)'}
+                />
+                <circle cx={-12} cy={0} r={3.2} fill={WAIT_DOT_COLORS[est.badge]} />
                 <text
-                  x={1}
+                  x={4}
                   y={3.5}
                   textAnchor="middle"
-                  fontSize={9.5}
+                  fontSize={9}
                   fontWeight={700}
-                  fill={colors.fg}
+                  fill={isDark ? '#F4F6F9' : '#101418'}
                 >
                   {est.badge}
                 </text>
@@ -362,10 +506,17 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
             );
           })}
 
-          {/* POIs */}
+          {/* POIs (Wayfind monochrome + semantic dot) */}
           {graph.pois.map((poi) => {
             const [x, y] = projectPoint(poi.lng, poi.lat, bounds, width, height);
             const isSelected = selectedPoiId === poi.id;
+            const fill = isSelected
+              ? isDark
+                ? '#F4F6F9'
+                : '#101418'
+              : isDark
+                ? '#171C23'
+                : '#FFFFFF';
             return (
               <g
                 key={poi.id}
@@ -374,19 +525,17 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
                 onClick={() => onSelectPoi?.(poi)}
               >
                 <circle
-                  r={isSelected ? 10 : 7.5}
-                  fill={poi.kind === 'patrol' ? '#C8352B' : '#0F766E'}
-                  stroke="#FFFFFF"
-                  strokeWidth={2}
+                  r={isSelected ? 9.5 : 7.5}
+                  fill={fill}
+                  stroke={isDark ? 'rgba(244,246,249,0.3)' : 'rgba(16,20,24,0.18)'}
+                  strokeWidth={1.5}
                 />
-                <text y={3} textAnchor="middle" fontSize={8.5} fontWeight={700} fill="#FFFFFF">
-                  {poi.kind === 'patrol' ? '+' : poi.kind === 'restaurant' ? 'H' : 'P'}
-                </text>
+                <circle r={3.3} fill={POI_DOT_COLORS[poi.kind] ?? '#4A525C'} />
               </g>
             );
           })}
 
-          {/* Meetup Pins */}
+          {/* Meetup Pins (Wayfind ink/ivory plate) */}
           {meetupPins.map((pin) => {
             const [x, y] = projectPoint(pin.lng, pin.lat, bounds, width, height);
             return (
@@ -396,22 +545,27 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
                 className="cursor-pointer"
                 onClick={() => onSelectNode?.(pin.nodeId)}
               >
-                <circle r={12} fill="rgba(245, 158, 11, 0.25)" />
-                <circle r={6} fill="#F59E0B" stroke="#FFFFFF" strokeWidth={2} />
+                <circle
+                  r={7}
+                  fill={isDark ? '#F4F6F9' : '#101418'}
+                  stroke={isDark ? '#101418' : '#FFFFFF'}
+                  strokeWidth={1.8}
+                />
+                <circle r={3} fill="#B4690E" />
                 <text
-                  y={-12}
+                  y={-11}
                   textAnchor="middle"
                   fontSize={10}
                   fontWeight={700}
-                  fill={isDark ? '#FCD34D' : '#B45309'}
+                  fill={isDark ? '#F4F6F9' : '#101418'}
                 >
-                  {pin.label}
+                  Meet · {pin.label}
                 </text>
               </g>
             );
           })}
 
-          {/* Group Members */}
+          {/* Group Members (Wayfind monochrome medallion) */}
           {members.map((member) => {
             const [x, y] = projectPoint(member.lng, member.lat, bounds, width, height);
             return (
@@ -423,10 +577,25 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
                 onClick={() => onSelectMember?.(member.id)}
               >
                 <g transform={`rotate(${member.heading.bearingDeg})`}>
-                  <polygon points="0,-20 7,-7 -7,-7" fill={member.color} opacity={0.45} />
+                  <polygon
+                    points="0,-20 6.5,-7 -6.5,-7"
+                    fill={isDark ? '#F4F6F9' : '#101418'}
+                    opacity={0.22}
+                  />
                 </g>
-                <circle r={10} fill={member.color} stroke="#FFFFFF" strokeWidth={2} />
-                <text y={3.5} textAnchor="middle" fontSize={9} fontWeight={700} fill="#FFFFFF">
+                <circle
+                  r={10}
+                  fill={isDark ? '#F4F6F9' : '#101418'}
+                  stroke={isDark ? '#101418' : '#FFFFFF'}
+                  strokeWidth={2}
+                />
+                <text
+                  y={3.5}
+                  textAnchor="middle"
+                  fontSize={9}
+                  fontWeight={700}
+                  fill={isDark ? '#101418' : '#F9FAFB'}
+                >
                   {member.initials}
                 </text>
               </g>
@@ -439,10 +608,13 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
               transform={`translate(${projectPoint(userPosition.lng, userPosition.lat, bounds, width, height).join(',')})`}
             >
               <g transform={`rotate(${userPosition.bearingDeg})`}>
-                <polygon points="0,-22 8,-6 -8,-6" fill="rgba(29, 95, 168, 0.35)" />
+                <polygon
+                  points="0,-20 7,-6 -7,-6"
+                  fill={isDark ? 'rgba(244, 246, 249, 0.24)' : 'rgba(16, 20, 24, 0.20)'}
+                />
               </g>
-              <circle r={11} fill="rgba(29, 95, 168, 0.22)" />
-              <circle r={6.5} fill="#1D5FA8" stroke="#FFFFFF" strokeWidth={2.2} />
+              <circle r={8} fill="#101418" stroke="#FFFFFF" strokeWidth={2} />
+              <circle r={3.8} fill={isDark ? '#4A8FE7' : '#1D5FA8'} />
             </g>
           )}
 
@@ -452,23 +624,24 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
               transform={`translate(${projectPoint(replayPt.lng, replayPt.lat, bounds, width, height).join(',')})`}
             >
               <g transform={`rotate(${replayPt.bearingDeg})`}>
-                <polygon points="0,-16 7,4 0,0 -7,4" fill="#38BDF8" stroke="#0F172A" strokeWidth={1.5} />
+                <polygon
+                  points="0,-16 7,4 0,0 -7,4"
+                  fill={isDark ? '#F4F6F9' : '#101418'}
+                  stroke={isDark ? '#101418' : '#FFFFFF'}
+                  strokeWidth={1.5}
+                />
               </g>
             </g>
           )}
         </svg>
       </div>
 
-      {/* Compact SVG Fallback Zoom Controls */}
-      <div className="absolute bottom-4 right-4 flex flex-col gap-1 z-10">
+      {/* Glove-friendly 48px SVG Fallback Zoom Controls */}
+      <div className="absolute bottom-24 right-4 flex flex-col gap-1.5 z-10">
         <button
           type="button"
           onClick={() => setZoomScale((s) => Math.min(2.2, Number((s + 0.2).toFixed(2))))}
-          className="w-8 h-8 rounded-lg text-sm font-bold shadow border"
-          style={{
-            backgroundColor: isDark ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.92)',
-            borderColor: isDark ? 'rgba(148, 163, 184, 0.25)' : 'rgba(15, 23, 42, 0.12)',
-          }}
+          className="touch-target w-12 h-12 rounded-xl text-base font-bold shadow border bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)] border-[var(--color-border-whisper)]"
           aria-label="Zoom in"
         >
           +
@@ -476,11 +649,7 @@ export const SvgAlpineFallback: React.FC<AlpineMapStageProps> = ({
         <button
           type="button"
           onClick={() => setZoomScale((s) => Math.max(0.8, Number((s - 0.2).toFixed(2))))}
-          className="w-8 h-8 rounded-lg text-sm font-bold shadow border"
-          style={{
-            backgroundColor: isDark ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.92)',
-            borderColor: isDark ? 'rgba(148, 163, 184, 0.25)' : 'rgba(15, 23, 42, 0.12)',
-          }}
+          className="touch-target w-12 h-12 rounded-xl text-base font-bold shadow border bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)] border-[var(--color-border-whisper)]"
           aria-label="Zoom out"
         >
           -

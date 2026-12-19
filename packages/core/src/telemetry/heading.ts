@@ -10,7 +10,6 @@ function pointToSegmentDistanceM(
   bLng: number,
   bLat: number,
 ): number {
-  // Project in local equirectangular space around (lat, lng)
   const cosLat = Math.cos((lat * Math.PI) / 180);
   const px = lng * cosLat;
   const py = lat;
@@ -29,6 +28,73 @@ function pointToSegmentDistanceM(
   const projLng = aLng + (bLng - aLng) * t;
   const projLat = aLat + (bLat - aLat) * t;
   return haversineMeters(lng, lat, projLng, projLat);
+}
+
+function pointToEdgePolylineScore(
+  lng: number,
+  lat: number,
+  bearingDeg: number,
+  edge: MountainEdge,
+  from: MountainNode,
+  to: MountainNode,
+): { distM: number; angleDiff: number } {
+  const overallBearing = computeBearingDeg(from.lng, from.lat, to.lng, to.lat);
+  let bestDistM = pointToSegmentDistanceM(lng, lat, from.lng, from.lat, to.lng, to.lat);
+  let bestAngleDiff = angularDiffDeg(bearingDeg, overallBearing);
+
+  const coords = edge.coordinates;
+  if (coords && coords.length >= 2) {
+    for (let i = 0; i < coords.length - 1; i++) {
+      const [aLng, aLat] = coords[i];
+      const [bLng, bLat] = coords[i + 1];
+      const segDist = pointToSegmentDistanceM(lng, lat, aLng, aLat, bLng, bLat);
+      if (segDist <= bestDistM + 8) {
+        const segBearing = computeBearingDeg(aLng, aLat, bLng, bLat);
+        const segAngle = Math.min(
+          angularDiffDeg(bearingDeg, segBearing),
+          angularDiffDeg(bearingDeg, overallBearing),
+        );
+        if (segDist < bestDistM) {
+          bestDistM = segDist;
+        }
+        if (segAngle < bestAngleDiff) {
+          bestAngleDiff = segAngle;
+        }
+      }
+    }
+  }
+
+  return { distM: bestDistM, angleDiff: bestAngleDiff };
+}
+
+function interpolateAlongPolyline(
+  coords: [number, number][],
+  from: MountainNode,
+  to: MountainNode,
+  t: number,
+): { lng: number; lat: number; elevationM: number; bearingDeg: number } {
+  const clamped = Math.max(0, Math.min(1, t));
+  const elevationM = Math.round(from.elevationM + (to.elevationM - from.elevationM) * clamped);
+  if (!coords || coords.length < 2) {
+    return {
+      lng: Number((from.lng + (to.lng - from.lng) * clamped).toFixed(5)),
+      lat: Number((from.lat + (to.lat - from.lat) * clamped).toFixed(5)),
+      elevationM,
+      bearingDeg: computeBearingDeg(from.lng, from.lat, to.lng, to.lat),
+    };
+  }
+
+  const scaled = clamped * (coords.length - 1);
+  const idx = Math.min(coords.length - 2, Math.floor(scaled));
+  const frac = scaled - idx;
+  const [aLng, aLat] = coords[idx];
+  const [bLng, bLat] = coords[idx + 1];
+  return {
+    lng: Number((aLng + (bLng - aLng) * frac).toFixed(5)),
+    lat: Number((aLat + (bLat - aLat) * frac).toFixed(5)),
+    elevationM,
+    bearingDeg: computeBearingDeg(aLng, aLat, bLng, bLat),
+  };
 }
 
 function findNearestNodeInternal(
@@ -104,16 +170,13 @@ export function predictHeadingIntent(
     const to = nodeMap.get(edge.toNodeId);
     if (!from || !to) continue;
 
-    const segDistM = pointToSegmentDistanceM(lng, lat, from.lng, from.lat, to.lng, to.lat);
-    const edgeBearing = computeBearingDeg(from.lng, from.lat, to.lng, to.lat);
-    const angleDiff = angularDiffDeg(bearingDeg, edgeBearing);
+    const { distM, angleDiff } = pointToEdgePolylineScore(lng, lat, bearingDeg, edge, from, to);
 
-    // Penalize misaligned bearings heavily and reward speed-consistent edges
     let speedPenalty = 0;
     if (edge.kind === 'lift' && speedKmh > 35) speedPenalty = 800;
     if (edge.kind === 'piste' && speedKmh < 8) speedPenalty = 400;
 
-    const score = segDistM + angleDiff * 18 + speedPenalty;
+    const score = distM + angleDiff * 18 + speedPenalty;
     if (score < bestScore) {
       bestScore = score;
       bestEdge = edge;
@@ -234,10 +297,11 @@ export function createDemoMembersForResort(resortId: string): GroupMember[] {
     if (tpl.edge) {
       const from = nodeMap.get(tpl.edge.fromNodeId)!;
       const to = nodeMap.get(tpl.edge.toNodeId)!;
-      lng = Number((from.lng + (to.lng - from.lng) * tpl.t).toFixed(5));
-      lat = Number((from.lat + (to.lat - from.lat) * tpl.t).toFixed(5));
-      elevationM = Math.round(from.elevationM + (to.elevationM - from.elevationM) * tpl.t);
-      bearingDeg = computeBearingDeg(from.lng, from.lat, to.lng, to.lat);
+      const interp = interpolateAlongPolyline(tpl.edge.coordinates, from, to, tpl.t);
+      lng = interp.lng;
+      lat = interp.lat;
+      elevationM = interp.elevationM;
+      bearingDeg = interp.bearingDeg;
     } else if (tpl.node) {
       lng = tpl.node.lng;
       lat = tpl.node.lat;

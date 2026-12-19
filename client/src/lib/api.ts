@@ -188,16 +188,66 @@ export async function computeIntercept(
   return findInterceptRoute(graph, req);
 }
 
-export async function pollGroupSnapshot(groupCode: string, resortId: string): Promise<GroupPollSnapshot> {
+export async function pollGroupSnapshot(
+  groupCode: string,
+  resortId: string,
+  clockMin?: number | null,
+): Promise<GroupPollSnapshot> {
+  const clockParam =
+    typeof clockMin === 'number' && Number.isFinite(clockMin)
+      ? `&clockMin=${Math.round(clockMin)}`
+      : '';
   try {
     return await fetchJson<GroupPollSnapshot>(
-      apiUrl(`/api/groups/${encodeURIComponent(groupCode)}/poll?resortId=${encodeURIComponent(resortId)}`),
+      apiUrl(
+        `/api/groups/${encodeURIComponent(groupCode)}/poll?resortId=${encodeURIComponent(resortId)}${clockParam}`,
+      ),
     );
   } catch {
     return await fetchJson<GroupPollSnapshot>(
       apiUrl(`/api/groups/${encodeURIComponent(groupCode)}?resortId=${encodeURIComponent(resortId)}`),
     );
   }
+}
+
+export async function joinOrCreateGroup(payload: {
+  groupCode: string;
+  resortId: string;
+  memberName?: string;
+  memberId?: string;
+  sharingActive?: boolean;
+}): Promise<GroupPollSnapshot> {
+  return fetchJson<GroupPollSnapshot>(apiUrl('/api/groups'), {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface OptInResponse {
+  ok: boolean;
+  member?: GroupMember;
+  sessionExpiresAtMs?: number;
+}
+
+export async function updateLocationOptIn(
+  groupCode: string,
+  payload: {
+    memberId: string;
+    memberName: string;
+    resortId: string;
+    sharingActive: boolean;
+    lng?: number;
+    lat?: number;
+    elevationM?: number;
+  },
+): Promise<OptInResponse> {
+  return fetchJson<OptInResponse>(
+    apiUrl(`/api/groups/${encodeURIComponent(groupCode)}/opt-in`),
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
 }
 
 export async function createMeetupPin(
@@ -212,6 +262,34 @@ export async function createMeetupPin(
 ): Promise<MeetupPin> {
   const res = await fetchJson<{ pin: MeetupPin } | MeetupPin>(
     apiUrl(`/api/groups/${encodeURIComponent(groupCode)}/meetup`),
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+  return 'pin' in res ? res.pin : res;
+}
+
+export async function deleteMeetupPin(groupCode: string, pinId: string): Promise<void> {
+  await fetchJson(
+    apiUrl(`/api/groups/${encodeURIComponent(groupCode)}/meetup/${encodeURIComponent(pinId)}`),
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+export async function createSpectatorMeetup(
+  token: string,
+  payload: {
+    nodeId: string;
+    label: string;
+    note?: string;
+    createdBy?: string;
+  },
+): Promise<MeetupPin> {
+  const res = await fetchJson<{ pin: MeetupPin } | MeetupPin>(
+    apiUrl(`/api/share/${encodeURIComponent(token)}/meetup`),
     {
       method: 'POST',
       body: JSON.stringify(payload),

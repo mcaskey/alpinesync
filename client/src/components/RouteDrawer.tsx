@@ -4,15 +4,22 @@ import type {
   GroupMember,
   InterceptResult,
   LiftWaitEstimate,
+  PisteDifficulty,
   ResortGraph,
   RoutePreferences,
   RouteResult,
 } from '@alpinesync/core';
-import { formatDurationMin, getPisteColor, getWaitBadgeColor } from '../lib/pisteStyles';
+import {
+  formatDurationMin,
+  getPisteDotClass,
+  getWaitDotClass,
+} from '../lib/pisteStyles';
+import { formatDistance, formatElevation, type UnitSystem } from '../lib/units';
 
 interface RouteDrawerProps {
   open: boolean;
   graph: ResortGraph;
+  unitSystem: UnitSystem;
   members: GroupMember[];
   waitEstimates: Record<string, LiftWaitEstimate>;
   originNodeId: string;
@@ -34,9 +41,23 @@ interface RouteDrawerProps {
   onSelectStep: (index: number) => void;
 }
 
+const MAX_SKILL_OPTIONS: Array<{ value: '' | PisteDifficulty; label: string }> = [
+  { value: '', label: 'All Terrain' },
+  { value: 'green', label: 'Green Only' },
+  { value: 'blue', label: 'Up to Blue' },
+  { value: 'red', label: 'Up to Red' },
+  { value: 'black', label: 'Up to Black' },
+];
+
+function formatNextHint(rawHint: string): string {
+  const cleaned = rawHint.replace(/^(?:Then|Next)\s*:\s*/i, '').trim();
+  return `Next: ${cleaned}`;
+}
+
 export function RouteDrawer({
   open,
   graph,
+  unitSystem,
   members,
   waitEstimates,
   originNodeId,
@@ -61,21 +82,31 @@ export function RouteDrawer({
 
   if (!open) return null;
 
-  const togglePref = (key: keyof RoutePreferences) => {
+  const togglePref = (key: 'avoidBlack' | 'avoidDragLifts' | 'pisteOnly') => {
+    const nextVal = !preferences[key];
     onChangePreferences({
       ...preferences,
-      [key]: !preferences[key],
+      [key]: nextVal,
+      ...(key === 'avoidBlack' ? { avoidDoubleBlack: nextVal } : {}),
+    });
+  };
+
+  const handleMaxSkillChange = (raw: string) => {
+    const nextMax = raw ? (raw as PisteDifficulty) : undefined;
+    onChangePreferences({
+      ...preferences,
+      maxDifficulty: nextMax,
     });
   };
 
   return (
     <aside
       aria-label="Route planner"
-      className="pointer-events-auto fixed inset-x-0 bottom-20 z-30 mx-auto max-h-[72vh] w-[min(96vw,560px)] overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-4 shadow-2xl"
+      className="pointer-events-auto fixed inset-x-0 bottom-20 z-30 mx-auto max-h-[72vh] w-[min(96vw,560px)] overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-4 shadow-xl"
     >
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Compass className="h-5 w-5 text-[var(--color-action-primary-bg)]" />
+          <Compass className="h-5 w-5 text-[var(--color-ink-muted)]" />
           <h2 className="font-[var(--font-display)] text-2xl font-bold text-[var(--color-ink-primary)]">
             Alpine Wayfind
           </h2>
@@ -120,7 +151,7 @@ export function RouteDrawer({
 
       {/* Origin & Destination / Friend Picker */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-medium text-[var(--color-ink-muted)]">
             Starting from:{' '}
             <strong className="text-[var(--color-ink-primary)]">
@@ -130,7 +161,7 @@ export function RouteDrawer({
           <button
             type="button"
             onClick={() => setShowOriginPicker((v) => !v)}
-            className="text-xs font-semibold text-[var(--color-action-primary-bg)]"
+            className="min-h-[36px] rounded-lg bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
           >
             {showOriginPicker ? 'Hide origin' : 'Change origin'}
           </button>
@@ -142,11 +173,12 @@ export function RouteDrawer({
             <select
               value={originNodeId}
               onChange={(e) => onChangeOrigin(e.target.value)}
-              className="min-h-[48px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-ink-primary)]"
+              aria-label="Route origin"
+              className="min-h-[48px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-base text-[var(--color-ink-primary)] sm:text-sm"
             >
               {graph.nodes.map((n) => (
                 <option key={n.id} value={n.id}>
-                  {n.name} ({n.elevationM}m)
+                  {n.name} ({formatElevation(n.elevationM, unitSystem)})
                 </option>
               ))}
             </select>
@@ -160,11 +192,11 @@ export function RouteDrawer({
               value={destinationNodeId}
               onChange={(e) => onChangeDestination(e.target.value)}
               aria-label="Route destination"
-              className="min-h-[48px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-ink-primary)]"
+              className="min-h-[48px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-base text-[var(--color-ink-primary)] sm:text-sm"
             >
               {graph.nodes.map((n) => (
                 <option key={n.id} value={n.id}>
-                  {n.name} · {n.sector} ({n.elevationM}m)
+                  {n.name} · {n.sector} ({formatElevation(n.elevationM, unitSystem)})
                 </option>
               ))}
             </select>
@@ -178,23 +210,42 @@ export function RouteDrawer({
               value={selectedFriendId}
               onChange={(e) => onSelectFriend(e.target.value)}
               aria-label="Friend to intercept"
-              className="min-h-[48px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-ink-primary)]"
+              className="min-h-[48px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-base text-[var(--color-ink-primary)] sm:text-sm"
             >
               {members.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.name} — {m.heading.summary}
+                  {m.name} · {m.heading.summary}
                 </option>
               ))}
             </select>
           </label>
         )}
 
-        {/* Skill Filters */}
+        {/* Max Skill Level Selector */}
+        <label className="block">
+          <span className="mb-1 block text-xs font-medium text-[var(--color-ink-muted)]">
+            Max Skill Level
+          </span>
+          <select
+            value={preferences.maxDifficulty ?? ''}
+            onChange={(e) => handleMaxSkillChange(e.target.value)}
+            aria-label="Max skill level"
+            className="min-h-[48px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-base text-[var(--color-ink-primary)] sm:text-sm"
+          >
+            {MAX_SKILL_OPTIONS.map((opt) => (
+              <option key={opt.label} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        {/* Skill & Lift Filters */}
         <div className="flex flex-wrap gap-2 pt-1">
           {[
             { key: 'avoidBlack' as const, label: 'Avoid Black' },
             { key: 'avoidDragLifts' as const, label: 'No T-Bars' },
-            { key: 'pisteOnly' as const, label: 'Piste Only' },
+            { key: 'pisteOnly' as const, label: 'Piste Only (No Yellow)' },
           ].map(({ key, label }) => {
             const active = Boolean(preferences[key]);
             return (
@@ -231,10 +282,11 @@ export function RouteDrawer({
       {interceptMode && interceptResult && interceptResult.found && (
         <div className="mt-4 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+            <span className="text-xs font-semibold text-[var(--color-ink-muted)]">
               Rendezvous Hub
             </span>
-            <span className="tabular-nums text-xs font-semibold text-[var(--color-ops-open)]">
+            <span className="tabular-nums inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-ink-primary)]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-ops-open)]" />
               Wait buffer {interceptResult.waitBufferMin}m
             </span>
           </div>
@@ -272,13 +324,18 @@ export function RouteDrawer({
                   {formatDurationMin(activeRoute.totalDurationSec)} total
                 </span>
                 <span className="tabular-nums text-[var(--color-ink-muted)]">
-                  {Math.round(activeRoute.totalDistanceM / 100) / 10} km · {activeRoute.verticalDropM}m drop
+                  {formatDistance(activeRoute.totalDistanceM, unitSystem)} ·{' '}
+                  {formatElevation(activeRoute.verticalDropM, unitSystem)} drop
                 </span>
               </div>
 
               {activeRoute.reroutedAroundClosed && activeRoute.reroutedAroundClosed.length > 0 && (
-                <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs text-[var(--color-ops-caution)]">
-                  Rerouted around closed or wind-hold segments: {activeRoute.reroutedAroundClosed.join(', ')}
+                <div className="flex items-start gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs text-[var(--color-ink-primary)]">
+                  <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-ops-caution)]" />
+                  <span>
+                    Rerouted around closed or wind-hold segments:{' '}
+                    {activeRoute.reroutedAroundClosed.join(', ')}
+                  </span>
                 </div>
               )}
 
@@ -286,43 +343,58 @@ export function RouteDrawer({
                 {activeRoute.steps.map((step, idx) => {
                   const selected = idx === activeStepIndex;
                   const waitEst = waitEstimates[step.edgeId];
-                  const dotColor = step.kind === 'piste' ? getPisteColor(step.difficulty) : '#1D5FA8';
+                  const dotClass =
+                    step.kind === 'piste'
+                      ? getPisteDotClass(step.difficulty)
+                      : 'bg-[var(--color-piste-blue)]';
                   return (
                     <li key={`${step.edgeId}-${idx}`}>
                       <button
                         type="button"
                         onClick={() => onSelectStep(idx)}
-                        className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-150 ${
+                        className={`flex min-h-[52px] w-full items-start justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors duration-150 ${
                           selected
                             ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                             : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] hover:opacity-90'
                         }`}
                       >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span
-                            className="h-3 w-3 shrink-0 rounded-full"
-                            style={{ backgroundColor: dotColor }}
-                          />
-                          <div className="min-w-0">
-                            <div className="truncate text-sm font-semibold">{step.instruction}</div>
-                            <div className="truncate text-xs opacity-75">
-                              {step.fromName} to {step.toName}
+                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                          <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
+                          <div className="min-w-0 flex-1">
+                            <div className="break-words text-sm font-semibold leading-snug">
+                              {step.instruction}
                             </div>
+                            <div className="tabular-nums mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs opacity-80">
+                              <span>
+                                {step.fromName} to {step.toName}
+                              </span>
+                              <span>·</span>
+                              <span>{formatDistance(step.distanceM, unitSystem)}</span>
+                              {step.pisteMarkerRange && (
+                                <>
+                                  <span>·</span>
+                                  <span>{step.pisteMarkerRange}</span>
+                                </>
+                              )}
+                            </div>
+                            {step.nextHint && (
+                              <div className="mt-0.5 text-xs font-medium opacity-85">
+                                {formatNextHint(step.nextHint)}
+                              </div>
+                            )}
                           </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <span className="tabular-nums text-xs font-semibold">
+                            {formatDurationMin(step.durationSec)}
+                          </span>
                           {step.kind === 'lift' && waitEst && (
-                            <span
-                              className="tabular-nums rounded-md px-1.5 py-0.5 text-[11px] font-bold text-white"
-                              style={{ backgroundColor: getWaitBadgeColor(waitEst.badge) }}
-                            >
+                            <span className="tabular-nums inline-flex items-center gap-1 rounded-md bg-[var(--color-bg-elevated)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--color-ink-primary)]">
+                              <span className={`h-1.5 w-1.5 rounded-full ${getWaitDotClass(waitEst.badge)}`} />
                               {waitEst.badge}
                             </span>
                           )}
-                          <span className="tabular-nums text-xs font-medium">
-                            {formatDurationMin(step.durationSec)}
-                          </span>
                         </div>
                       </button>
                     </li>

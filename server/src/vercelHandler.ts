@@ -8,6 +8,7 @@ import { createRoutingRouter } from './routes/routing.js';
 import { createRunsRouter } from './routes/runs.js';
 import { createShareRouter } from './routes/share.js';
 import { DEFAULT_GROUP_CODE, MountainSimulator } from './simulator.js';
+import { normalizeGroupCode } from './snapshot.js';
 import { MemoryStore, type MemoryStoreOptions } from './store.js';
 
 export interface VercelAppOptions extends MemoryStoreOptions {
@@ -36,7 +37,7 @@ export function createVercelApp(options: VercelAppOptions = {}): Express {
   });
 
   app.get('/api/groups/:code/poll', (req, _res, next) => {
-    if (req.params.code === DEFAULT_GROUP_CODE) {
+    if (normalizeGroupCode(req.params.code) === DEFAULT_GROUP_CODE) {
       simulator.syncToWallClock(Date.now());
     }
     next();

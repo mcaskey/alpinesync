@@ -240,7 +240,7 @@ export function DownloadAppsDialog({ open, onClose }: DownloadAppsDialogProps) {
             )}
 
             <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3.5">
-              <div className="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+              <div className="text-xs font-semibold text-[var(--color-ink-muted)]">
                 2-Step APK Install
               </div>
               <ol className="mt-2 space-y-1.5 text-xs leading-relaxed text-[var(--color-ink-primary)]">
@@ -295,7 +295,7 @@ export function DownloadAppsDialog({ open, onClose }: DownloadAppsDialogProps) {
             </a>
 
             <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3.5">
-              <div className="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+              <div className="text-xs font-semibold text-[var(--color-ink-muted)]">
                 Sideload &amp; Profile Notes
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-[var(--color-ink-primary)]">

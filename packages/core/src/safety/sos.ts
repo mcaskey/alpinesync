@@ -37,13 +37,14 @@ function findNearestPisteMarker(graph: ResortGraph, lng: number, lat: number): s
     const to = nodeMap.get(edge.toNodeId);
     if (!from || !to) continue;
 
-    const midLng = (from.lng + to.lng) / 2;
-    const midLat = (from.lat + to.lat) / 2;
-    const d = Math.min(
+    let d = Math.min(
       haversineMeters(lng, lat, from.lng, from.lat),
       haversineMeters(lng, lat, to.lng, to.lat),
-      haversineMeters(lng, lat, midLng, midLat),
     );
+    for (const [cLng, cLat] of edge.coordinates) {
+      const wpDist = haversineMeters(lng, lat, cLng, cLat);
+      if (wpDist < d) d = wpDist;
+    }
 
     if (d < bestDist) {
       bestDist = d;

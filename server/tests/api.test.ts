@@ -371,4 +371,199 @@ describe('AlpineSync Server API & WebSocket Hub', () => {
     expect(sosRes.body.resortId).toBe('zermatt-cervinia');
     expect(sosRes.body.patrolPhone).toBeTruthy();
   });
+
+  it('creates custom resort groups, isolates SQLite group members, and enforces opt-in session privacy', async () => {
+    const createVail = await request(baseUrl).post('/api/groups').send({
+      groupCode: 'vail powder 99',
+      resortId: 'vail',
+      memberName: 'Alex Rivera',
+      sharingActive: false,
+    });
+    expect(createVail.status).toBe(200);
+    expect(createVail.body.groupCode).toBe('VAIL-POWDER-99');
+    expect(createVail.body.resortId).toBe('vail');
+    expect(createVail.body.sessionExpiresAtMs).toBeGreaterThan(Date.now());
+
+    const vailMembers = createVail.body.members as Array<{
+      id: string;
+      name: string;
+      resortId: string;
+      sharingActive: boolean;
+      lng: number;
+    }>;
+    // 4 seeded demo riders + caller user-self
+    expect(vailMembers.length).toBeGreaterThanOrEqual(5);
+    const selfInitial = vailMembers.find((m) => m.id === 'user-self');
+    expect(selfInitial).toBeDefined();
+    expect(selfInitial?.name).toBe('Alex Rivera');
+    expect(selfInitial?.resortId).toBe('vail');
+    expect(selfInitial?.sharingActive).toBe(false);
+
+    // Second custom group on another resort must not collide in SQLite
+    const createWhistler = await request(baseUrl).post('/api/groups').send({
+      groupCode: 'whistler-crew',
+      resortId: 'whistler-blackcomb',
+      memberName: 'Jordan Lee',
+      sharingActive: true,
+    });
+    expect(createWhistler.status).toBe(200);
+    expect(createWhistler.body.groupCode).toBe('WHISTLER-CREW');
+    expect(createWhistler.body.resortId).toBe('whistler-blackcomb');
+
+    const vailCheck = await request(baseUrl).get('/api/groups/VAIL-POWDER-99');
+    expect(
+      (vailCheck.body.members as Array<{ id: string; name: string }>).find(
+        (m) => m.id === 'user-self',
+      )?.name,
+    ).toBe('Alex Rivera');
+
+    // Opt-in ON activates live pin
+    const optInOn = await request(baseUrl)
+      .post('/api/groups/VAIL-POWDER-99/opt-in')
+      .send({
+        memberId: 'user-self',
+        memberName: 'Alex Rivera',
+        resortId: 'vail',
+        sharingActive: true,
+        lng: -106.355,
+        lat: 39.606,
+        elevationM: 3120,
+      });
+    expect(optInOn.status).toBe(200);
+    expect(optInOn.body.ok).toBe(true);
+    expect(optInOn.body.member.sharingActive).toBe(true);
+    expect(optInOn.body.member.elevationM).toBe(3120);
+    expect(optInOn.body.sessionExpiresAtMs).toBeGreaterThan(Date.now());
+
+    // Opt-in OFF pauses live location sharing and blocks live coordinate overwrites
+    const optInOff = await request(baseUrl)
+      .post('/api/groups/VAIL-POWDER-99/opt-in')
+      .send({
+        memberId: 'user-self',
+        memberName: 'Alex Rivera',
+        resortId: 'vail',
+        sharingActive: false,
+      });
+    expect(optInOff.status).toBe(200);
+    expect(optInOff.body.ok).toBe(true);
+    expect(optInOff.body.member.sharingActive).toBe(false);
+
+    const blockedTel = await request(baseUrl)
+      .post('/api/groups/VAIL-POWDER-99/telemetry')
+      .send({
+        memberId: 'user-self',
+        lng: -106.31,
+        lat: 39.64,
+        elevationM: 3450,
+        speedKmh: 45,
+        bearingDeg: 180,
+      });
+    expect(blockedTel.status).toBe(200);
+    expect(blockedTel.body.member.sharingActive).toBe(false);
+    expect(blockedTel.body.member.elevationM).not.toBe(3450);
+  });
+
+  it('deletes completed meetup pins, coordinates spectator lunch pins, and honors clockMin on /poll', async () => {
+    const pinRes = await request(baseUrl)
+      .post('/api/groups/ALPINE-2026/meetup')
+      .send({
+        resortId: 'zermatt-cervinia',
+        nodeId: 'chez-vrony',
+        label: 'Chez Vrony Espresso',
+        createdBy: 'Maya Chen',
+      });
+    expect(pinRes.status).toBe(201);
+    const pinId = pinRes.body.id as string;
+
+    const delPinRes = await request(baseUrl).delete(
+      `/api/groups/ALPINE-2026/meetup/${pinId}`,
+    );
+    expect(delPinRes.status).toBe(200);
+    expect(delPinRes.body.deleted).toBe(true);
+
+    const delAgainRes = await request(baseUrl).delete(
+      `/api/groups/ALPINE-2026/meetup/${pinId}`,
+    );
+    expect(delAgainRes.status).toBe(404);
+
+    // Spectator lunch meetup coordination + live WS broadcast
+    const shareRes = await request(baseUrl).post('/api/share').send({
+      groupCode: 'ALPINE-2026',
+      resortId: 'zermatt-cervinia',
+      createdBy: 'Maya Chen',
+      ttlMinutes: 90,
+    });
+    expect(shareRes.status).toBe(201);
+    const token = shareRes.body.token as string;
+
+    const ws = new WebSocket(wsUrl);
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', () => resolve());
+      ws.once('error', reject);
+    });
+    const subSnap = waitForWsEvent<{ type: string }>(
+      ws,
+      (e) => e.type === 'group_snapshot',
+    );
+    ws.send(
+      JSON.stringify({
+        type: 'subscribe',
+        groupCode: 'ALPINE-2026',
+        resortId: 'zermatt-cervinia',
+      }),
+    );
+    await subSnap;
+
+    const wsPinPromise = waitForWsEvent<{
+      type: string;
+      pin: { id: string; label: string; createdBy: string };
+    }>(ws, (e) => e.type === 'meetup_pin');
+
+    const spectatorMeetupRes = await request(baseUrl)
+      .post(`/api/share/${token}/meetup`)
+      .send({
+        nodeId: 'findlerhof',
+        label: 'Family Lunch at Findlerhof',
+        note: 'Pedestrian path from Sunnegga',
+      });
+    expect(spectatorMeetupRes.status).toBe(201);
+    expect(spectatorMeetupRes.body.pin.nodeId).toBe('findlerhof');
+    expect(spectatorMeetupRes.body.pin.createdBy).toBe('Spectator Companion');
+    expect(typeof spectatorMeetupRes.body.pin.lng).toBe('number');
+    expect(typeof spectatorMeetupRes.body.pin.lat).toBe('number');
+
+    const wsPinEvent = await wsPinPromise;
+    expect(wsPinEvent.pin.id).toBe(spectatorMeetupRes.body.pin.id);
+    expect(wsPinEvent.pin.label).toBe('Family Lunch at Findlerhof');
+    ws.close();
+
+    // Invalid and expired share token checks on POST /api/share/:token/meetup
+    const badTokenRes = await request(baseUrl)
+      .post('/api/share/invalid-token/meetup')
+      .send({ nodeId: 'findlerhof', label: 'Lunch' });
+    expect(badTokenRes.status).toBe(404);
+
+    const expiredShare = await request(baseUrl).post('/api/share').send({
+      groupCode: 'ALPINE-2026',
+      resortId: 'zermatt-cervinia',
+      expiresAtMs: Date.now() - 5_000,
+    });
+    const expiredMeetupRes = await request(baseUrl)
+      .post(`/api/share/${expiredShare.body.token}/meetup`)
+      .send({ nodeId: 'findlerhof', label: 'Late Lunch' });
+    expect(expiredMeetupRes.status).toBe(410);
+
+    // Resort-timezone-aware clockMin override on /poll (14:45 = 885 min)
+    const afternoonPoll = await request(baseUrl).get(
+      '/api/groups/ALPINE-2026/poll?resortId=zermatt-cervinia&clockMin=885',
+    );
+    expect(afternoonPoll.status).toBe(200);
+    expect(afternoonPoll.body.lastLiftAlerts.length).toBeGreaterThan(0);
+
+    const morningPoll = await request(baseUrl).get(
+      '/api/groups/ALPINE-2026/poll?resortId=zermatt-cervinia&clockMin=540',
+    );
+    expect(morningPoll.status).toBe(200);
+    expect(morningPoll.body.lastLiftAlerts).toHaveLength(0);
+  });
 });

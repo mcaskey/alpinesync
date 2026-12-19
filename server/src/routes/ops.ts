@@ -4,7 +4,7 @@ import {
   type LiftWaitEstimate,
   type OpsStatus,
 } from '@alpinesync/core';
-import type { AlpineDb } from '../db.js';
+import type { AlpineStore } from '../db.js';
 import type { MountainSimulator } from '../simulator.js';
 import { computeWaitEstimates, safeGetResortGraph } from '../snapshot.js';
 import type { AlpineWsHub } from '../ws.js';
@@ -17,7 +17,7 @@ const VALID_OPS_STATUSES = new Set<OpsStatus>([
 ]);
 
 export function createOpsRouter(
-  db: AlpineDb,
+  db: AlpineStore,
   wsHub?: AlpineWsHub,
   simulator?: MountainSimulator,
 ): Router {

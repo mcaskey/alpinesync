@@ -9,7 +9,7 @@ import {
   type OpsStatus,
   type ResortGraph,
 } from '@alpinesync/core';
-import type { AlpineDb } from './db.js';
+import type { AlpineStore } from './db.js';
 
 export const DEFAULT_GROUP_CODE = 'ALPINE-2026';
 export const DEFAULT_RESORT_ID = 'zermatt-cervinia';
@@ -94,13 +94,13 @@ export interface SimulatorCallbacks {
 }
 
 export class MountainSimulator {
-  private readonly db: AlpineDb;
+  private readonly db: AlpineStore;
   private readonly callbacks: SimulatorCallbacks;
   private timer: NodeJS.Timeout | null = null;
   private enabled = false;
   private step = 0;
 
-  constructor(db: AlpineDb, callbacks: SimulatorCallbacks = {}) {
+  constructor(db: AlpineStore, callbacks: SimulatorCallbacks = {}) {
     this.db = db;
     this.callbacks = callbacks;
   }
@@ -163,11 +163,18 @@ export class MountainSimulator {
     this.step += 1;
     const graph = this.safeGetGraph(DEFAULT_RESORT_ID);
     const updated = this.buildMembersAtStep(this.step, graph);
+    const activeResult: GroupMember[] = [];
     for (const member of updated) {
+      const existing = this.db.getGroupMember(DEFAULT_GROUP_CODE, member.id);
+      if (existing && !existing.sharingActive) {
+        activeResult.push(existing);
+        continue;
+      }
       this.db.upsertGroupMember(DEFAULT_GROUP_CODE, member);
       this.callbacks.onMemberUpdate?.(DEFAULT_GROUP_CODE, member);
+      activeResult.push(member);
     }
-    return updated;
+    return activeResult;
   }
 
   syncToWallClock(nowMs = Date.now()): GroupMember[] {
@@ -178,10 +185,17 @@ export class MountainSimulator {
     );
     const graph = this.safeGetGraph(DEFAULT_RESORT_ID);
     const updated = this.buildMembersAtWallClock(nowMs, graph);
+    const activeResult: GroupMember[] = [];
     for (const member of updated) {
+      const existing = this.db.getGroupMember(DEFAULT_GROUP_CODE, member.id);
+      if (existing && !existing.sharingActive) {
+        activeResult.push(existing);
+        continue;
+      }
       this.db.upsertGroupMember(DEFAULT_GROUP_CODE, member);
+      activeResult.push(member);
     }
-    return updated;
+    return activeResult;
   }
 
   triggerOpsIncident(
@@ -258,7 +272,7 @@ export class MountainSimulator {
             etaMin: Math.max(1, 5 - ptIdx0),
             bearingDeg: track.bearingDeg,
             speedKmh: track.speedKmh,
-            summary: `${track.label} -> ${track.targetName}`,
+            summary: `${track.label} toward ${track.targetName}`,
           };
 
       const coreBase = coreDemoById.get(track.memberId);
@@ -324,7 +338,7 @@ export class MountainSimulator {
             etaMin: Math.max(1, 5 - ptIdx),
             bearingDeg: track.bearingDeg,
             speedKmh: track.speedKmh,
-            summary: `${track.label} -> ${track.targetName}`,
+            summary: `${track.label} toward ${track.targetName}`,
           };
 
       const coreBase = coreDemoById.get(track.memberId);

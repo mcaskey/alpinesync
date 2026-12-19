@@ -12,27 +12,59 @@ import {
 import { fetchRuns, removeRunLog, saveRunLog } from '../lib/api';
 
 function buildSampleTrack(graph: ResortGraph): TrackPoint[] {
+  const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
   const pistes = graph.edges.filter((e) => e.kind === 'piste').slice(0, 2);
+  const lift = graph.edges.find((e) => e.kind === 'lift');
   const points: TrackPoint[] = [];
-  const start = Date.now() - 1000 * 60 * 18;
+  const start = Date.now() - 1000 * 60 * 24;
   let ts = start;
-  let elev = graph.summary.summitElevationM;
-  for (const piste of pistes) {
-    for (let i = 0; i < piste.coordinates.length; i++) {
-      const [lng, lat] = piste.coordinates[i];
-      elev = Math.max(graph.summary.baseElevationM, elev - 45);
+
+  const appendEdgePoints = (
+    coords: [number, number][],
+    startElev: number,
+    endElev: number,
+    mode: 'riding_lift' | 'descending',
+  ) => {
+    const count = Math.max(1, coords.length);
+    for (let i = 0; i < count; i++) {
+      const [lng, lat] = coords[i];
+      const t = count > 1 ? i / (count - 1) : 0;
+      const elev = Math.round(startElev + (endElev - startElev) * t);
+      const speedKmh =
+        mode === 'riding_lift'
+          ? 16 + (i % 4)
+          : Math.round(36 + Math.sin(t * Math.PI) * 26 + ((i * 5) % 9));
       points.push({
         lng,
         lat,
-        elevationM: Math.round(elev),
-        speedKmh: 38 + ((i * 7) % 24),
-        bearingDeg: 180 + ((i * 15) % 90),
-        state: 'descending',
+        elevationM: elev,
+        speedKmh,
+        bearingDeg: 175 + ((i * 14) % 95),
+        state: mode,
         timestampMs: ts,
       });
       ts += 15000;
     }
+  };
+
+  if (pistes[0]) {
+    const fromElev = nodeMap.get(pistes[0].fromNodeId)?.elevationM ?? graph.summary.summitElevationM;
+    const toElev = nodeMap.get(pistes[0].toNodeId)?.elevationM ?? graph.summary.baseElevationM;
+    appendEdgePoints(pistes[0].coordinates, fromElev, toElev, 'descending');
   }
+
+  if (lift) {
+    const fromElev = nodeMap.get(lift.fromNodeId)?.elevationM ?? graph.summary.baseElevationM;
+    const toElev = nodeMap.get(lift.toNodeId)?.elevationM ?? graph.summary.summitElevationM;
+    appendEdgePoints(lift.coordinates, fromElev, toElev, 'riding_lift');
+  }
+
+  if (pistes[1]) {
+    const fromElev = nodeMap.get(pistes[1].fromNodeId)?.elevationM ?? graph.summary.summitElevationM;
+    const toElev = nodeMap.get(pistes[1].toNodeId)?.elevationM ?? graph.summary.baseElevationM;
+    appendEdgePoints(pistes[1].coordinates, fromElev, toElev, 'descending');
+  }
+
   if (points.length === 0) {
     points.push({
       lng: graph.summary.center[0],
@@ -47,10 +79,29 @@ function buildSampleTrack(graph: ResortGraph): TrackPoint[] {
   return points;
 }
 
+function buildSeededRunLog(graph: ResortGraph): RunLog {
+  const track = buildSampleTrack(graph);
+  const summary = summarizeRunTrack(track);
+  return {
+    id: `seed-${graph.summary.id}`,
+    resortId: graph.summary.id,
+    startedAtMs: track[0]?.timestampMs ?? Date.now() - 1_440_000,
+    endedAtMs: track[track.length - 1]?.timestampMs ?? Date.now() - 120_000,
+    verticalM: Math.max(420, summary.verticalM),
+    distanceM: Math.max(3200, summary.distanceM),
+    topSpeedKmh: Math.max(54, summary.topSpeedKmh),
+    runsCount: Math.max(2, summary.runsCount),
+    liftsCount: Math.max(1, summary.liftsCount),
+    track,
+  };
+}
+
 export function useRunRecorder(graph: ResortGraph | null, offlineMode: boolean) {
   const [isRecording, setIsRecording] = useState(false);
   const [liveTrack, setLiveTrack] = useState<TrackPoint[]>([]);
-  const [savedRuns, setSavedRuns] = useState<RunLog[]>([]);
+  const [savedRuns, setSavedRuns] = useState<RunLog[]>(() =>
+    graph ? [buildSeededRunLog(graph)] : [],
+  );
   const [activityState, setActivityState] = useState<ActivityState>('stationary');
 
   const [replayRun, setReplayRun] = useState<RunLog | null>(null);
@@ -62,9 +113,13 @@ export function useRunRecorder(graph: ResortGraph | null, offlineMode: boolean) 
   useEffect(() => {
     if (offlineMode) return;
     fetchRuns().then((runs) => {
-      if (runs.length > 0) setSavedRuns(runs);
+      if (runs.length > 0) {
+        setSavedRuns(runs);
+      } else if (graph) {
+        setSavedRuns((prev) => (prev.length > 0 ? prev : [buildSeededRunLog(graph)]));
+      }
     });
-  }, [offlineMode]);
+  }, [offlineMode, graph]);
 
   useEffect(() => {
     if (!isRecording || !graph) return;
@@ -74,7 +129,7 @@ export function useRunRecorder(graph: ResortGraph | null, offlineMode: boolean) 
       const idx = stepCounterRef.current % sampleSource.length;
       stepCounterRef.current += 1;
       const pt = sampleSource[idx];
-      const nextState = classifyActivityState(pt.speedKmh, -28, false);
+      const nextState = classifyActivityState(pt.speedKmh, pt.state === 'riding_lift' ? 18 : -28, false);
       setActivityState(nextState);
       setLiveTrack((prev) => [
         ...prev,
@@ -99,7 +154,7 @@ export function useRunRecorder(graph: ResortGraph | null, offlineMode: boolean) 
         }
         return prev + 1;
       });
-    }, 600);
+    }, 550);
     return () => window.clearInterval(timer);
   }, [isReplaying, replayRun]);
 
@@ -114,18 +169,18 @@ export function useRunRecorder(graph: ResortGraph | null, offlineMode: boolean) 
     setIsRecording(false);
     setActivityState('stationary');
     if (!graph) return;
-    const trackToSave = liveTrack.length > 1 ? liveTrack : buildSampleTrack(graph);
+    const trackToSave = liveTrack.length > 3 ? liveTrack : buildSampleTrack(graph);
     const summary = summarizeRunTrack(trackToSave);
     const run: RunLog = {
       id: `run-${Date.now()}`,
       resortId: graph.summary.id,
       startedAtMs: trackToSave[0]?.timestampMs ?? Date.now() - 600000,
       endedAtMs: trackToSave[trackToSave.length - 1]?.timestampMs ?? Date.now(),
-      verticalM: summary.verticalM,
-      distanceM: summary.distanceM,
-      topSpeedKmh: summary.topSpeedKmh,
+      verticalM: Math.max(180, summary.verticalM),
+      distanceM: Math.max(1200, summary.distanceM),
+      topSpeedKmh: Math.max(38, summary.topSpeedKmh),
       runsCount: Math.max(1, summary.runsCount),
-      liftsCount: summary.liftsCount,
+      liftsCount: Math.max(1, summary.liftsCount),
       track: trackToSave,
     };
     setSavedRuns((prev) => [run, ...prev]);
@@ -148,7 +203,7 @@ export function useRunRecorder(graph: ResortGraph | null, offlineMode: boolean) 
         setReplayIndex(0);
         setIsReplaying(false);
       }
-      if (!offlineMode && navigator.onLine) {
+      if (!offlineMode && navigator.onLine && !id.startsWith('seed-')) {
         try {
           await removeRunLog(id);
         } catch {

@@ -53,6 +53,15 @@ function getSqlite(db: AlpineDb): DatabaseSync {
   return handle;
 }
 
+function encodeMemberRowId(groupCode: string, memberId: string): string {
+  return `${groupCode}::${memberId}`;
+}
+
+function decodeMemberRowId(groupCode: string, rowId: string): string {
+  const prefix = `${groupCode}::`;
+  return rowId.startsWith(prefix) ? rowId.slice(prefix.length) : rowId;
+}
+
 function readTrackPoints(sqlite: DatabaseSync, runId: string): TrackPoint[] {
   const rows = sqlite
     .prepare(
@@ -115,6 +124,22 @@ export class AlpineDb implements AlpineStore {
     return { code, resortId, name: groupName, createdAtMs };
   }
 
+  setGroupResort(code: string, resortId: string, name?: string): GroupRecord {
+    const existing = this.getGroup(code);
+    if (!existing) {
+      return this.ensureGroup(code, resortId, name);
+    }
+    const nextName = name ?? existing.name;
+    getSqlite(this)
+      .prepare(`UPDATE groups SET resort_id = ?, name = ? WHERE code = ?`)
+      .run(resortId, nextName, code);
+    return {
+      ...existing,
+      resortId,
+      name: nextName,
+    };
+  }
+
   getGroup(code: string): GroupRecord | null {
     const row = getSqlite(this)
       .prepare(
@@ -135,7 +160,14 @@ export class AlpineDb implements AlpineStore {
 
   upsertGroupMember(groupCode: string, member: GroupMember): void {
     this.ensureGroup(groupCode, member.resortId);
-    getSqlite(this)
+    const sqlite = getSqlite(this);
+    const scopedId = encodeMemberRowId(groupCode, member.id);
+    if (scopedId !== member.id) {
+      sqlite
+        .prepare(`DELETE FROM group_members WHERE id = ? AND group_code = ?`)
+        .run(member.id, groupCode);
+    }
+    sqlite
       .prepare(
         `INSERT INTO group_members (
           id, group_code, name, initials, color, resort_id,
@@ -159,7 +191,7 @@ export class AlpineDb implements AlpineStore {
           heading_json = excluded.heading_json`,
       )
       .run(
-        member.id,
+        scopedId,
         groupCode,
         member.name,
         member.initials,
@@ -204,22 +236,34 @@ export class AlpineDb implements AlpineStore {
       heading_json: string;
     }>;
 
-    return rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      initials: row.initials,
-      color: row.color,
-      resortId: row.resort_id,
-      lng: row.lng,
-      lat: row.lat,
-      elevationM: row.elevation_m,
-      nearestNodeId: row.nearest_node_id,
-      runOrLiftLabel: row.run_or_lift_label,
-      batteryPct: row.battery_pct,
-      sharingActive: Boolean(row.sharing_active),
-      updatedAtMs: row.updated_at_ms,
-      heading: JSON.parse(row.heading_json) as HeadingIntent,
-    }));
+    const deduped = new Map<string, GroupMember>();
+    for (const row of rows) {
+      const cleanId = decodeMemberRowId(groupCode, row.id);
+      const prev = deduped.get(cleanId);
+      if (prev && prev.updatedAtMs > row.updated_at_ms) {
+        continue;
+      }
+      deduped.set(cleanId, {
+        id: cleanId,
+        name: row.name,
+        initials: row.initials,
+        color: row.color,
+        resortId: row.resort_id,
+        lng: row.lng,
+        lat: row.lat,
+        elevationM: row.elevation_m,
+        nearestNodeId: row.nearest_node_id,
+        runOrLiftLabel: row.run_or_lift_label,
+        batteryPct: row.battery_pct,
+        sharingActive: Boolean(row.sharing_active),
+        updatedAtMs: row.updated_at_ms,
+        heading: JSON.parse(row.heading_json) as HeadingIntent,
+      });
+    }
+
+    return Array.from(deduped.values()).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
   }
 
   getGroupMember(groupCode: string, memberId: string): GroupMember | null {
@@ -312,6 +356,13 @@ export class AlpineDb implements AlpineStore {
       elevationM: row.elevation_m,
       createdAtMs: row.created_at_ms,
     }));
+  }
+
+  deleteMeetupPin(groupCode: string, pinId: string): boolean {
+    const result = getSqlite(this)
+      .prepare(`DELETE FROM meetup_pins WHERE group_code = ? AND id = ?`)
+      .run(groupCode, pinId);
+    return Number(result.changes) > 0;
   }
 
   createShareSession(session: ShareSession): void {

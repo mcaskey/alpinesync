@@ -94,6 +94,8 @@ export interface MountainPoi {
   phone?: string;
   dietaryTags: DietaryTag[];
   summary: string;
+  pedestrianAccessible?: boolean;
+  specialtyDish?: string;
 }
 
 export interface WebcamFeed {
@@ -164,6 +166,8 @@ export interface RouteStep {
   waitMin: number;
   elevationDeltaM: number;
   coordinates: [number, number][];
+  pisteMarkerRange?: string;
+  nextHint?: string;
 }
 
 export interface RouteResult {
@@ -296,6 +300,16 @@ export interface RunLog {
   runsCount: number;
   liftsCount: number;
   track: TrackPoint[];
+}
+
+export interface SeasonStats {
+  totalVerticalM: number;
+  totalDistanceM: number;
+  topSpeedKmh: number;
+  totalRuns: number;
+  totalLifts: number;
+  daysCount: number;
+  resortsCount: number;
 }
 
 export interface OfflinePackManifest {

@@ -1,5 +1,5 @@
 import { haversineMeters } from '../geo.js';
-import type { ActivityState, BatteryEstimate, TrackPoint } from '../types.js';
+import type { ActivityState, BatteryEstimate, RunLog, SeasonStats, TrackPoint } from '../types.js';
 
 const POLLING_BY_STATE: Record<ActivityState, { pollingSec: number; sixHourDrainPct: number }> = {
   descending: { pollingSec: 1, sixHourDrainPct: 13.8 },
@@ -93,5 +93,46 @@ export function summarizeRunTrack(track: TrackPoint[]): {
     topSpeedKmh: Number(topSpeedKmh.toFixed(1)),
     runsCount,
     liftsCount,
+  };
+}
+
+export function aggregateSeasonStats(runs: RunLog[]): SeasonStats {
+  if (runs.length === 0) {
+    return {
+      totalVerticalM: 0,
+      totalDistanceM: 0,
+      topSpeedKmh: 0,
+      totalRuns: 0,
+      totalLifts: 0,
+      daysCount: 0,
+      resortsCount: 0,
+    };
+  }
+  const days = new Set<string>();
+  const resorts = new Set<string>();
+  let totalVerticalM = 0;
+  let totalDistanceM = 0;
+  let topSpeedKmh = 0;
+  let totalRuns = 0;
+  let totalLifts = 0;
+
+  for (const run of runs) {
+    totalVerticalM += run.verticalM;
+    totalDistanceM += run.distanceM;
+    if (run.topSpeedKmh > topSpeedKmh) topSpeedKmh = run.topSpeedKmh;
+    totalRuns += run.runsCount;
+    totalLifts += run.liftsCount;
+    resorts.add(run.resortId);
+    days.add(new Date(run.startedAtMs).toISOString().slice(0, 10));
+  }
+
+  return {
+    totalVerticalM: Math.round(totalVerticalM),
+    totalDistanceM: Math.round(totalDistanceM),
+    topSpeedKmh: Number(topSpeedKmh.toFixed(1)),
+    totalRuns,
+    totalLifts,
+    daysCount: days.size,
+    resortsCount: resorts.size,
   };
 }

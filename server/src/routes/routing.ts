@@ -5,10 +5,10 @@ import {
   type InterceptRequest,
   type RouteRequest,
 } from '@alpinesync/core';
-import type { AlpineDb } from '../db.js';
+import type { AlpineStore } from '../db.js';
 import { computeWaitEstimates, safeGetResortGraph } from '../snapshot.js';
 
-export function createRoutingRouter(db: AlpineDb): Router {
+export function createRoutingRouter(db: AlpineStore): Router {
   const router = Router();
 
   router.post('/route', (req, res) => {

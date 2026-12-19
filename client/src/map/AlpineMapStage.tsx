@@ -8,9 +8,12 @@ import {
   buildActiveRouteGeoJson,
   buildInterceptGeoJson,
   buildLiftsGeoJson,
+  buildLiftTicksGeoJson,
   buildNodesGeoJson,
   buildPistesGeoJson,
   buildReplayGeoJson,
+  buildSelectedEdgeGeoJson,
+  getPolylineMidpoint,
 } from './geojsonBuilders';
 import {
   createInterceptRendezvousElement,
@@ -66,6 +69,8 @@ function rectsOverlap(a: BoxRect, b: BoxRect): boolean {
 const SOURCE_IDS = {
   pistes: 'alpinesync-pistes',
   lifts: 'alpinesync-lifts',
+  liftTicks: 'alpinesync-lift-ticks',
+  selectedEdge: 'alpinesync-selected-edge',
   nodes: 'alpinesync-nodes',
   activeRoute: 'alpinesync-active-route',
   intercept: 'alpinesync-intercept',
@@ -90,7 +95,11 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     userPosition,
     focusTarget,
     selectedPoiId,
+    selectedEdgeId,
+    topHudOffsetPx,
+    unitSystem = 'metric',
     onSelectNode,
+    onSelectEdge,
     onSelectMember,
     onSelectPoi,
     onMapReady,
@@ -103,22 +112,42 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
   const declutterRafRef = useRef<number | null>(null);
   const styleReadyRef = useRef(false);
   const lastResortIdRef = useRef<string>(graph.summary.id);
+  const focusOverrideAtRef = useRef<number>(0);
+  const lastFramedStepKeyRef = useRef<string | null>(null);
+
   const onSelectNodeRef = useRef(onSelectNode);
+  const onSelectEdgeRef = useRef(onSelectEdge);
   const onMapReadyRef = useRef(onMapReady);
+  const topHudOffsetPxRef = useRef(topHudOffsetPx);
+  const is3DRef = useRef(is3D);
 
   onSelectNodeRef.current = onSelectNode;
+  onSelectEdgeRef.current = onSelectEdge;
   onMapReadyRef.current = onMapReady;
+  topHudOffsetPxRef.current = topHudOffsetPx;
+  is3DRef.current = is3D;
 
   const geojsonData = useMemo(
     () => ({
       pistes: buildPistesGeoJson(graph, opsOverrides),
       lifts: buildLiftsGeoJson(graph, opsOverrides),
+      liftTicks: buildLiftTicksGeoJson(graph, opsOverrides),
+      selectedEdge: buildSelectedEdgeGeoJson(graph, selectedEdgeId),
       nodes: buildNodesGeoJson(graph),
       activeRoute: buildActiveRouteGeoJson(activeRoute, activeStepIndex),
       intercept: buildInterceptGeoJson(interceptResult),
       replay: buildReplayGeoJson(replayTrack, replayIndex),
     }),
-    [graph, opsOverrides, activeRoute, activeStepIndex, interceptResult, replayTrack, replayIndex],
+    [
+      graph,
+      opsOverrides,
+      selectedEdgeId,
+      activeRoute,
+      activeStepIndex,
+      interceptResult,
+      replayTrack,
+      replayIndex,
+    ],
   );
 
   const geojsonRef = useRef(geojsonData);
@@ -142,10 +171,27 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
 
     ensureSource(SOURCE_IDS.pistes, data.pistes);
     ensureSource(SOURCE_IDS.lifts, data.lifts);
+    ensureSource(SOURCE_IDS.liftTicks, data.liftTicks);
+    ensureSource(SOURCE_IDS.selectedEdge, data.selectedEdge);
     ensureSource(SOURCE_IDS.nodes, data.nodes);
     ensureSource(SOURCE_IDS.activeRoute, data.activeRoute);
     ensureSource(SOURCE_IDS.intercept, data.intercept);
     ensureSource(SOURCE_IDS.replay, data.replay);
+
+    if (!map.getLayer('selected-edge-halo')) {
+      map.addLayer({
+        id: 'selected-edge-halo',
+        type: 'line',
+        source: SOURCE_IDS.selectedEdge,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': isDark ? '#F4F6F9' : '#1D5FA8',
+          'line-width': 13,
+          'line-blur': 2,
+          'line-opacity': isDark ? 0.5 : 0.42,
+        },
+      });
+    }
 
     if (!map.getLayer('pistes-casing')) {
       map.addLayer({
@@ -154,9 +200,9 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         source: SOURCE_IDS.pistes,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': isDark ? 'rgba(11, 18, 32, 0.88)' : 'rgba(255, 255, 255, 0.92)',
+          'line-color': isDark ? 'rgba(11, 18, 32, 0.9)' : 'rgba(255, 255, 255, 0.94)',
           'line-width': ['case', ['==', ['get', 'difficulty'], 'double_black'], 6.8, 5.6],
-          'line-opacity': ['case', ['get', 'isClosed'], 0.35, 0.9],
+          'line-opacity': ['case', ['get', 'isClosed'], 0.35, 0.92],
         },
       });
     }
@@ -214,10 +260,24 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         filter: ['==', ['get', 'isClosed'], true],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': ['case', ['==', ['get', 'status'], 'wind_hold'], '#D97706', '#94A3B8'],
+          'line-color': ['case', ['==', ['get', 'status'], 'wind_hold'], '#B4690E', '#94A3B8'],
           'line-width': 2.4,
           'line-dasharray': [2, 2],
-          'line-opacity': 0.45,
+          'line-opacity': 0.48,
+        },
+      });
+    }
+
+    if (!map.getLayer('lifts-casing')) {
+      map.addLayer({
+        id: 'lifts-casing',
+        type: 'line',
+        source: SOURCE_IDS.lifts,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': isDark ? 'rgba(15, 19, 24, 0.85)' : 'rgba(255, 255, 255, 0.9)',
+          'line-width': 4.4,
+          'line-opacity': ['case', ['==', ['get', 'status'], 'closed'], 0.3, 0.85],
         },
       });
     }
@@ -230,9 +290,9 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         filter: ['==', ['get', 'status'], 'open'],
         layout: { 'line-cap': 'butt', 'line-join': 'round' },
         paint: {
-          'line-color': isDark ? '#94A3B8' : '#334155',
-          'line-width': 2.5,
-          'line-opacity': 0.9,
+          'line-color': isDark ? '#CBD5E1' : '#1E293B',
+          'line-width': 2.3,
+          'line-opacity': 0.94,
         },
       });
     }
@@ -245,10 +305,67 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         filter: ['!=', ['get', 'status'], 'open'],
         layout: { 'line-cap': 'butt', 'line-join': 'round' },
         paint: {
-          'line-color': ['case', ['==', ['get', 'status'], 'wind_hold'], '#D97706', '#94A3B8'],
+          'line-color': ['case', ['==', ['get', 'status'], 'wind_hold'], '#B4690E', '#94A3B8'],
           'line-width': 2.2,
           'line-dasharray': [2.4, 2],
-          'line-opacity': ['case', ['==', ['get', 'status'], 'wind_hold'], 0.8, 0.42],
+          'line-opacity': ['case', ['==', ['get', 'status'], 'wind_hold'], 0.84, 0.42],
+        },
+      });
+    }
+
+    if (!map.getLayer('lifts-ticks')) {
+      map.addLayer({
+        id: 'lifts-ticks',
+        type: 'line',
+        source: SOURCE_IDS.liftTicks,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': [
+            'case',
+            ['==', ['get', 'status'], 'wind_hold'],
+            '#B4690E',
+            ['!=', ['get', 'status'], 'open'],
+            '#94A3B8',
+            isDark ? '#E2E8F0' : '#1E293B',
+          ],
+          'line-width': ['case', ['==', ['get', 'tickKind'], 'terminal'], 2.7, 1.85],
+          'line-opacity': [
+            'case',
+            ['==', ['get', 'status'], 'open'],
+            0.94,
+            ['==', ['get', 'status'], 'wind_hold'],
+            0.84,
+            0.42,
+          ],
+        },
+      });
+    }
+
+    // Wide 16px glove-friendly transparent touch hit corridors for pistes & lifts
+    if (!map.getLayer('pistes-hit-area')) {
+      map.addLayer({
+        id: 'pistes-hit-area',
+        type: 'line',
+        source: SOURCE_IDS.pistes,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#000000',
+          'line-width': 16,
+          'line-opacity': 0.005,
+        },
+      });
+    }
+
+    if (!map.getLayer('lifts-hit-area')) {
+      map.addLayer({
+        id: 'lifts-hit-area',
+        type: 'line',
+        source: SOURCE_IDS.lifts,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#000000',
+          'line-width': 16,
+          'line-opacity': 0.005,
         },
       });
     }
@@ -260,7 +377,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         source: SOURCE_IDS.intercept,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#10B981',
+          'line-color': '#1F7A4C',
           'line-width': 9,
           'line-blur': 3,
           'line-opacity': 0.25,
@@ -275,7 +392,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         source: SOURCE_IDS.intercept,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#10B981',
+          'line-color': '#1F7A4C',
           'line-width': 4,
           'line-dasharray': [2.2, 1.5],
           'line-opacity': 0.95,
@@ -305,13 +422,8 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         source: SOURCE_IDS.activeRoute,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': [
-            'case',
-            ['get', 'isActiveStep'],
-            '#38BDF8',
-            isDark ? '#4A8FE7' : '#1D5FA8',
-          ],
-          'line-width': ['case', ['get', 'isActiveStep'], 5.2, 3.8],
+          'line-color': isDark ? '#4A8FE7' : '#1D5FA8',
+          'line-width': ['case', ['get', 'isActiveStep'], 5.4, 3.8],
           'line-opacity': 0.98,
         },
       });
@@ -325,7 +437,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         filter: ['==', ['get', 'segment'], 'full'],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': isDark ? 'rgba(56, 189, 248, 0.32)' : 'rgba(2, 132, 199, 0.28)',
+          'line-color': isDark ? 'rgba(74, 143, 231, 0.34)' : 'rgba(29, 95, 168, 0.28)',
           'line-width': 3,
         },
       });
@@ -339,7 +451,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         filter: ['==', ['get', 'segment'], 'travelled'],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#38BDF8',
+          'line-color': isDark ? '#4A8FE7' : '#1D5FA8',
           'line-width': 4.5,
         },
       });
@@ -355,16 +467,16 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
             'match',
             ['get', 'kind'],
             'summit',
-            6,
+            5.8,
             'village',
-            6,
+            5.8,
             'hut',
             5,
             4,
           ],
-          'circle-color': isDark ? '#1E293B' : '#FFFFFF',
-          'circle-stroke-color': isDark ? '#4A8FE7' : '#1D5FA8',
-          'circle-stroke-width': 2,
+          'circle-color': isDark ? '#1E252F' : '#FFFFFF',
+          'circle-stroke-color': isDark ? '#F4F6F9' : '#101418',
+          'circle-stroke-width': 1.9,
         },
       });
     }
@@ -378,10 +490,11 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     const containerRect = container.getBoundingClientRect();
     if (containerRect.width === 0 || containerRect.height === 0) return;
 
-    const safeTop = containerRect.height > 280 ? 64 : 8;
-    const safeBottom = containerRect.height > 280 ? 84 : 8;
-    const safeLeft = 8;
-    const safeRight = 8;
+    const safeTop =
+      containerRect.height > 280 ? Math.max(68, topHudOffsetPxRef.current ?? 68) : 8;
+    const safeBottom = containerRect.height > 280 ? 88 : 8;
+    const safeLeft = 18;
+    const safeRight = 18;
 
     const sorted = [...markersRef.current].sort((a, b) => a.priority - b.priority);
     const placed: BoxRect[] = [];
@@ -408,7 +521,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
       const rect = entry.element.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
 
-      // Cull any marker whose label/box clips outside the safe viewport bounds
+      // Cull any marker whose label/box clips outside the safe HUD-cleared viewport bounds
       if (
         rect.left < containerRect.left + safeLeft ||
         rect.right > containerRect.right - safeRight ||
@@ -478,6 +591,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     map.on('style.load', () => {
       styleReadyRef.current = true;
       attachOverlayLayers(map);
+      scheduleDeclutter();
     });
 
     map.on('load', () => {
@@ -491,19 +605,39 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     map.on('zoom', scheduleDeclutter);
     map.on('resize', scheduleDeclutter);
 
-    map.on('click', 'nodes-circles', (e) => {
-      const feature = e.features?.[0];
-      const nodeId = feature?.properties?.id as string | undefined;
-      if (nodeId) {
-        onSelectNodeRef.current?.(nodeId);
+    // Unified glove-friendly hit resolution: station nodes first, then 16px lift/piste corridors
+    map.on('click', (e) => {
+      if (!styleReadyRef.current) return;
+
+      if (onSelectNodeRef.current && map.getLayer('nodes-circles')) {
+        const nodeFeatures = map.queryRenderedFeatures(e.point, { layers: ['nodes-circles'] });
+        const nodeId = nodeFeatures[0]?.properties?.id as string | undefined;
+        if (nodeId) {
+          onSelectNodeRef.current(nodeId);
+          return;
+        }
+      }
+
+      const edgeHitLayers = ['lifts-hit-area', 'pistes-hit-area'].filter((layerId) =>
+        Boolean(map.getLayer(layerId)),
+      );
+      if (edgeHitLayers.length > 0 && onSelectEdgeRef.current) {
+        const edgeFeatures = map.queryRenderedFeatures(e.point, { layers: edgeHitLayers });
+        const edgeId = edgeFeatures[0]?.properties?.id as string | undefined;
+        if (edgeId) {
+          onSelectEdgeRef.current(edgeId);
+        }
       }
     });
 
-    map.on('mouseenter', 'nodes-circles', () => {
-      map.getCanvas().style.cursor = 'pointer';
-    });
-    map.on('mouseleave', 'nodes-circles', () => {
-      map.getCanvas().style.cursor = '';
+    map.on('mousemove', (e) => {
+      if (!styleReadyRef.current) return;
+      const interactiveLayers = ['nodes-circles', 'lifts-hit-area', 'pistes-hit-area'].filter(
+        (layerId) => Boolean(map.getLayer(layerId)),
+      );
+      if (interactiveLayers.length === 0) return;
+      const hovered = map.queryRenderedFeatures(e.point, { layers: interactiveLayers });
+      map.getCanvas().style.cursor = hovered.length > 0 ? 'pointer' : '';
     });
 
     return () => {
@@ -530,16 +664,17 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
 
     if (lastResortIdRef.current !== graph.summary.id) {
       lastResortIdRef.current = graph.summary.id;
+      lastFramedStepKeyRef.current = null;
       map.flyTo({
         center: graph.summary.center,
         zoom: 13.4,
-        pitch: is3D ? 56 : 0,
-        bearing: is3D ? -18 : 0,
+        pitch: is3DRef.current ? 56 : 0,
+        bearing: is3DRef.current ? -18 : 0,
         duration: 900,
         essential: true,
       });
     }
-  }, [theme, showOnlineTerrain, graph, is3D]);
+  }, [theme, showOnlineTerrain, graph]);
 
   // 60fps GeoJSON source updates without style reload
   useEffect(() => {
@@ -553,11 +688,20 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
 
     update(SOURCE_IDS.pistes, geojsonData.pistes);
     update(SOURCE_IDS.lifts, geojsonData.lifts);
+    update(SOURCE_IDS.liftTicks, geojsonData.liftTicks);
+    update(SOURCE_IDS.selectedEdge, geojsonData.selectedEdge);
     update(SOURCE_IDS.nodes, geojsonData.nodes);
     update(SOURCE_IDS.activeRoute, geojsonData.activeRoute);
     update(SOURCE_IDS.intercept, geojsonData.intercept);
     update(SOURCE_IDS.replay, geojsonData.replay);
   }, [geojsonData]);
+
+  // Re-run marker decluttering whenever top HUD clearance offset changes
+  useEffect(() => {
+    declutterMarkers();
+    scheduleDeclutter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topHudOffsetPx]);
 
   // Smooth 2D / 3D pitch transition
   useEffect(() => {
@@ -570,10 +714,11 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     });
   }, [is3D]);
 
-  // FlyTo focusTarget
+  // FlyTo explicit focusTarget
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focusTarget) return;
+    focusOverrideAtRef.current = Date.now();
     map.flyTo({
       center: [focusTarget.lng, focusTarget.lat],
       zoom: focusTarget.zoom ?? 15.2,
@@ -581,6 +726,36 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
       essential: true,
     });
   }, [focusTarget]);
+
+  // Smooth 3D route camera framing when active route step changes (unless focusTarget just overrode it)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !activeRoute?.found || activeRoute.steps.length === 0) {
+      lastFramedStepKeyRef.current = null;
+      return;
+    }
+
+    const clampedIdx = Math.max(0, Math.min(activeStepIndex, activeRoute.steps.length - 1));
+    const step = activeRoute.steps[clampedIdx];
+    if (!step) return;
+
+    const stepKey = `${activeRoute.steps.map((s) => s.edgeId).join('>')}#${clampedIdx}`;
+    if (lastFramedStepKeyRef.current === stepKey) return;
+    lastFramedStepKeyRef.current = stepKey;
+
+    if (Date.now() - focusOverrideAtRef.current < 180) return;
+
+    const midpoint = getPolylineMidpoint(step.coordinates);
+    if (!midpoint) return;
+
+    map.easeTo({
+      center: midpoint,
+      zoom: Math.max(map.getZoom(), 14.1),
+      pitch: is3DRef.current ? 56 : 0,
+      duration: 650,
+      essential: true,
+    });
+  }, [activeRoute, activeStepIndex]);
 
   // Sync crisp HTML MapLibre Markers (zero external glyph PBF dependency)
   useEffect(() => {
@@ -608,13 +783,15 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     if (replayTrack && replayTrack.length > 0) {
       const clampedIdx = Math.max(0, Math.min(replayIndex, replayTrack.length - 1));
       const pt = replayTrack[clampedIdx];
-      addManaged(createReplayCursorElement(pt), [pt.lng, pt.lat], 1, { anchor: 'center' });
+      addManaged(createReplayCursorElement(pt, unitSystem, theme), [pt.lng, pt.lat], 1, {
+        anchor: 'center',
+      });
     }
 
     // User GPS puck (priority 2)
     if (userPosition) {
       addManaged(
-        createUserPuckElement(userPosition.bearingDeg),
+        createUserPuckElement(userPosition.bearingDeg, theme),
         [userPosition.lng, userPosition.lat],
         2,
         { anchor: 'center' },
@@ -626,7 +803,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
       const rNode = nodeById.get(interceptResult.rendezvousNodeId);
       if (rNode) {
         addManaged(
-          createInterceptRendezvousElement(interceptResult, onSelectNode),
+          createInterceptRendezvousElement(interceptResult, onSelectNode, theme),
           [rNode.lng, rNode.lat],
           3,
           { anchor: 'bottom', offset: [0, -10] },
@@ -654,7 +831,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
       );
     }
 
-    // Mountain huts / POIs (priority 6)
+    // Mountain huts / restrooms / viewpoints / patrol POIs (priority 6)
     for (const poi of graph.pois) {
       addManaged(
         createPoiMarkerElement(poi, selectedPoiId === poi.id, theme, onSelectPoi),
@@ -679,7 +856,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
 
     // Peak labels (priority 8)
     for (const peak of graph.peaks) {
-      addManaged(createPeakLabelElement(peak, theme), [peak.lng, peak.lat], 8, {
+      addManaged(createPeakLabelElement(peak, theme, unitSystem), [peak.lng, peak.lat], 8, {
         anchor: 'bottom',
       });
     }
@@ -687,12 +864,14 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     markersRef.current = nextMarkers;
     declutterMarkers();
     scheduleDeclutter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     graph.nodes,
     graph.peaks,
     graph.pois,
     graph.edges,
     theme,
+    unitSystem,
     waitEstimates,
     selectedPoiId,
     meetupPins,
@@ -715,6 +894,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
       ref={containerRef}
       className="relative w-full h-full overflow-hidden"
       data-testid="alpine-map-stage"
+      data-stage="true"
       aria-label={`${graph.summary.name} Alpine Map`}
     />
   );

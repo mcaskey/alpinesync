@@ -8,8 +8,12 @@ import type {
   WsClientEvent,
   WsServerEvent,
 } from '@alpinesync/core';
-import type { AlpineDb } from './db.js';
-import { applyMemberTelemetry, buildGroupSnapshot } from './snapshot.js';
+import type { AlpineStore } from './db.js';
+import {
+  applyMemberTelemetry,
+  buildGroupSnapshot,
+  normalizeGroupCode,
+} from './snapshot.js';
 
 interface ClientSubscription {
   groupCode: string;
@@ -30,9 +34,9 @@ interface CompactTelemetryPacket {
 export class AlpineWsHub {
   readonly wss: WebSocketServer;
   private readonly subscriptions = new Map<WebSocket, ClientSubscription>();
-  private readonly db: AlpineDb;
+  private readonly db: AlpineStore;
 
-  constructor(httpServer: HttpServer, db: AlpineDb) {
+  constructor(httpServer: HttpServer, db: AlpineStore) {
     this.db = db;
     this.wss = new WebSocketServer({ server: httpServer, path: '/ws' });
 
@@ -58,7 +62,8 @@ export class AlpineWsHub {
     }
 
     if ('type' in parsed && parsed.type === 'subscribe') {
-      const groupCode = parsed.groupCode?.trim();
+      const groupCode =
+        normalizeGroupCode(parsed.groupCode) || parsed.groupCode?.trim();
       const resortId = parsed.resortId?.trim();
       if (!groupCode || !resortId) return;
 
@@ -81,11 +86,16 @@ export class AlpineWsHub {
     if (!telemetry) return;
 
     const sub = this.subscriptions.get(socket);
+    const normalizedGroup =
+      normalizeGroupCode(telemetry.groupCode) || telemetry.groupCode;
     const member = applyMemberTelemetry(this.db, {
       ...telemetry,
+      groupCode: normalizedGroup,
       resortId: sub?.resortId,
     });
-    this.broadcastMemberUpdate(telemetry.groupCode, member);
+    if (member.sharingActive) {
+      this.broadcastMemberUpdate(normalizedGroup, member);
+    }
   }
 
   private normalizeTelemetry(

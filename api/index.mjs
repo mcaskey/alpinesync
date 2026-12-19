@@ -25220,39 +25220,52 @@ var import_express8 = __toESM(require_express2(), 1);
 
 // server/src/routes/downloads.ts
 var import_express = __toESM(require_express2(), 1);
-var RELEASE_VERSION = "1.0.0";
+var RELEASE_VERSION = "1.1.0";
 var RELEASE_TAG = `v${RELEASE_VERSION}`;
-var GITHUB_RELEASE_API_URL = `https://api.github.com/repos/mcaskey/alpinesync/releases/tags/${RELEASE_TAG}`;
+var FALLBACK_LEGACY_TAG = "v1.0.0";
+var GITHUB_REPO_SLUG = "mcaskey/alpinesync";
+var GITHUB_LATEST_RELEASE_API_URL = `https://api.github.com/repos/${GITHUB_REPO_SLUG}/releases/latest`;
 var ANDROID_ASSET_NAME = "AlpineSync-android.apk";
 var IOS_ASSET_NAME = "AlpineSync-ios.ipa";
-var ANDROID_RELEASE_URL = `https://github.com/mcaskey/alpinesync/releases/download/${RELEASE_TAG}/${ANDROID_ASSET_NAME}`;
-var IOS_RELEASE_URL = `https://github.com/mcaskey/alpinesync/releases/download/${RELEASE_TAG}/${IOS_ASSET_NAME}`;
+var ANDROID_RELEASE_URL = `https://github.com/${GITHUB_REPO_SLUG}/releases/download/${RELEASE_TAG}/${ANDROID_ASSET_NAME}`;
+var IOS_RELEASE_URL = `https://github.com/${GITHUB_REPO_SLUG}/releases/download/${RELEASE_TAG}/${IOS_ASSET_NAME}`;
 var IOS_MOBILECONFIG_PATH = "/downloads/AlpineSync-iOS.mobileconfig";
 var CACHE_TTL_MS = 5 * 60 * 1e3;
 var cachedManifest = null;
-function buildFallbackManifest(nowMs = Date.now()) {
+function buildAssetUrl(tag, assetName) {
+  return `https://github.com/${GITHUB_REPO_SLUG}/releases/download/${tag}/${assetName}`;
+}
+function buildFallbackManifest(nowMs = Date.now(), fallbackTag = RELEASE_TAG) {
+  const version = fallbackTag.replace(/^v/i, "") || RELEASE_VERSION;
   return {
-    version: RELEASE_VERSION,
-    tag: RELEASE_TAG,
-    releaseUrl: `https://github.com/mcaskey/alpinesync/releases/tag/${RELEASE_TAG}`,
+    version,
+    tag: fallbackTag,
+    releaseUrl: `https://github.com/${GITHUB_REPO_SLUG}/releases/tag/${fallbackTag}`,
     publishedAt: null,
     cachedAtMs: nowMs,
     android: {
+      version,
       packageFormat: "apk",
       fileName: ANDROID_ASSET_NAME,
-      url: ANDROID_RELEASE_URL,
-      sizeBytes: null,
-      sha256: null,
-      published: false
-    },
-    ios: {
-      packageFormat: "ipa",
-      fileName: IOS_ASSET_NAME,
-      url: IOS_RELEASE_URL,
+      filename: ANDROID_ASSET_NAME,
+      url: buildAssetUrl(fallbackTag, ANDROID_ASSET_NAME),
       sizeBytes: null,
       sha256: null,
       published: false,
-      mobileconfigPath: IOS_MOBILECONFIG_PATH
+      available: false
+    },
+    ios: {
+      version,
+      packageFormat: "ipa",
+      fileName: IOS_ASSET_NAME,
+      filename: IOS_ASSET_NAME,
+      url: buildAssetUrl(fallbackTag, IOS_ASSET_NAME),
+      sizeBytes: null,
+      sha256: null,
+      published: false,
+      available: false,
+      mobileconfigPath: IOS_MOBILECONFIG_PATH,
+      mobileconfigUrl: IOS_MOBILECONFIG_PATH
     }
   };
 }
@@ -25260,50 +25273,81 @@ function normalizeDigest(digest) {
   if (!digest || typeof digest !== "string") return null;
   return digest.replace(/^sha256:/i, "").trim() || null;
 }
+async function fetchReleaseEndpoint(fetchImpl, url) {
+  return fetchImpl(url, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      "User-Agent": "AlpineSync-Server/1.1"
+    },
+    signal: AbortSignal.timeout(3500)
+  });
+}
 async function getDownloadsManifest(fetchImpl = fetch) {
   const nowMs = Date.now();
   if (cachedManifest && cachedManifest.expiresAtMs > nowMs) {
     return cachedManifest.manifest;
   }
-  const manifest = buildFallbackManifest(nowMs);
+  const manifest = buildFallbackManifest(nowMs, RELEASE_TAG);
   try {
-    const response = await fetchImpl(GITHUB_RELEASE_API_URL, {
-      headers: {
-        Accept: "application/vnd.github+json",
-        "User-Agent": "AlpineSync-Server/1.0"
-      },
-      signal: AbortSignal.timeout(3500)
-    });
+    let response = await fetchReleaseEndpoint(
+      fetchImpl,
+      GITHUB_LATEST_RELEASE_API_URL
+    );
+    if (!response.ok && response.status === 404) {
+      for (const candidateTag of [RELEASE_TAG, FALLBACK_LEGACY_TAG]) {
+        const tagUrl = `https://api.github.com/repos/${GITHUB_REPO_SLUG}/releases/tags/${candidateTag}`;
+        const candidateRes = await fetchReleaseEndpoint(fetchImpl, tagUrl);
+        if (candidateRes.ok) {
+          response = candidateRes;
+          break;
+        }
+      }
+    }
     if (response.ok) {
       const data = await response.json();
-      if (data.html_url) {
-        manifest.releaseUrl = data.html_url;
-      }
+      const resolvedTag = typeof data.tag_name === "string" && data.tag_name.trim() ? data.tag_name.trim() : RELEASE_TAG;
+      const resolvedVersion = resolvedTag.replace(/^v/i, "") || RELEASE_VERSION;
+      manifest.tag = resolvedTag;
+      manifest.version = resolvedVersion;
+      manifest.releaseUrl = data.html_url || `https://github.com/${GITHUB_REPO_SLUG}/releases/tag/${resolvedTag}`;
       if (data.published_at) {
         manifest.publishedAt = data.published_at;
       }
+      const defaultAndroidUrl = buildAssetUrl(resolvedTag, ANDROID_ASSET_NAME);
+      const defaultIosUrl = buildAssetUrl(resolvedTag, IOS_ASSET_NAME);
+      manifest.android.version = resolvedVersion;
+      manifest.android.url = defaultAndroidUrl;
+      manifest.ios.version = resolvedVersion;
+      manifest.ios.url = defaultIosUrl;
       const assets = Array.isArray(data.assets) ? data.assets : [];
       const apkAsset = assets.find((a) => a.name === ANDROID_ASSET_NAME);
       if (apkAsset) {
         manifest.android = {
+          version: resolvedVersion,
           packageFormat: "apk",
           fileName: apkAsset.name,
-          url: apkAsset.browser_download_url || ANDROID_RELEASE_URL,
+          filename: apkAsset.name,
+          url: apkAsset.browser_download_url || defaultAndroidUrl,
           sizeBytes: typeof apkAsset.size === "number" ? apkAsset.size : null,
           sha256: normalizeDigest(apkAsset.digest),
-          published: true
+          published: true,
+          available: true
         };
       }
       const ipaAsset = assets.find((a) => a.name === IOS_ASSET_NAME);
       if (ipaAsset) {
         manifest.ios = {
+          version: resolvedVersion,
           packageFormat: "ipa",
           fileName: ipaAsset.name,
-          url: ipaAsset.browser_download_url || IOS_RELEASE_URL,
+          filename: ipaAsset.name,
+          url: ipaAsset.browser_download_url || defaultIosUrl,
           sizeBytes: typeof ipaAsset.size === "number" ? ipaAsset.size : null,
           sha256: normalizeDigest(ipaAsset.digest),
           published: true,
-          mobileconfigPath: IOS_MOBILECONFIG_PATH
+          available: true,
+          mobileconfigPath: IOS_MOBILECONFIG_PATH,
+          mobileconfigUrl: IOS_MOBILECONFIG_PATH
         };
       }
     }
@@ -25361,26 +25405,83 @@ function angularDiffDeg(a, b) {
   const diff = Math.abs(((a - b) % 360 + 540) % 360 - 180);
   return diff;
 }
-function buildCurvedCoordinates(fromLng, fromLat, toLng, toLat, curveOffset = 0, segments = 4) {
-  if (curveOffset === 0 || segments <= 1) {
-    return [
-      [Number(fromLng.toFixed(5)), Number(fromLat.toFixed(5))],
-      [Number(toLng.toFixed(5)), Number(toLat.toFixed(5))]
-    ];
+function deterministicHash(seedKey) {
+  let hash = 2166136261;
+  for (let i = 0; i < seedKey.length; i++) {
+    hash ^= seedKey.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
   }
-  const dx = toLng - fromLng;
-  const dy = toLat - fromLat;
-  const len = Math.hypot(dx, dy) || 1;
-  const nx = -dy / len;
-  const ny = dx / len;
+  return hash >>> 0;
+}
+function buildLiftCableCoordinates(fromLng, fromLat, toLng, toLat, seedKey = "") {
+  const segments = 4;
+  const cosLat = Math.max(0.35, Math.cos(toRad((fromLat + toLat) / 2)));
+  const dxIso = (toLng - fromLng) * cosLat;
+  const dyIso = toLat - fromLat;
+  const chordIso = Math.hypot(dxIso, dyIso) || 1e-6;
+  const nxIso = -dyIso / chordIso;
+  const nyIso = dxIso / chordIso;
+  const h = deterministicHash(seedKey || `${fromLng},${fromLat},${toLng},${toLat}`);
+  const sign = h % 2 === 0 ? 1 : -1;
+  const deflection = Math.min(18e-5, chordIso * 0.014) * sign;
   const coords = [];
   for (let i = 0; i <= segments; i++) {
+    if (i === 0) {
+      coords.push([fromLng, fromLat]);
+      continue;
+    }
+    if (i === segments) {
+      coords.push([toLng, toLat]);
+      continue;
+    }
     const t = i / segments;
-    const wave = Math.sin(t * Math.PI) * curveOffset;
-    coords.push([
-      Number((fromLng + dx * t + nx * wave).toFixed(5)),
-      Number((fromLat + dy * t + ny * wave).toFixed(5))
-    ]);
+    const offset = Math.sin(Math.PI * t) * deflection;
+    const lng = fromLng + (toLng - fromLng) * t + nxIso * offset / cosLat;
+    const lat = fromLat + (toLat - fromLat) * t + nyIso * offset;
+    coords.push([Number(lng.toFixed(5)), Number(lat.toFixed(5))]);
+  }
+  return coords;
+}
+function buildAlpinePisteCoordinates(fromLng, fromLat, toLng, toLat, options = {}) {
+  const h = deterministicHash(options.seedKey ?? `${fromLng}:${fromLat}:${toLng}:${toLat}`);
+  const segments = options.segments ?? 15 + h % 2;
+  const cosLat = Math.max(0.35, Math.cos(toRad((fromLat + toLat) / 2)));
+  const dxIso = (toLng - fromLng) * cosLat;
+  const dyIso = toLat - fromLat;
+  const chordIso = Math.hypot(dxIso, dyIso) || 1e-6;
+  const uxIso = dxIso / chordIso;
+  const uyIso = dyIso / chordIso;
+  const nxIso = -uyIso;
+  const nyIso = uxIso;
+  const sign = options.curveOffset !== void 0 && options.curveOffset !== 0 ? Math.sign(options.curveOffset) : h % 2 === 0 ? 1 : -1;
+  const requestedAmp = options.curveOffset !== void 0 ? Math.abs(options.curveOffset) : chordIso * 0.1;
+  const primaryAmp = Math.min(Math.max(requestedAmp, chordIso * 0.055), Math.max(5e-4, chordIso * 0.24));
+  const intensity = options.switchbackIntensity ?? 1;
+  const turns = 2.5 + (h >>> 4) % 3 * 0.5;
+  const phase2 = (h >>> 8) % 360 * Math.PI / 180;
+  const secondaryAmp = primaryAmp * 0.42 * intensity;
+  const switchbackAmp = primaryAmp * 0.36 * intensity;
+  const coords = [];
+  for (let i = 0; i <= segments; i++) {
+    if (i === 0) {
+      coords.push([fromLng, fromLat]);
+      continue;
+    }
+    if (i === segments) {
+      coords.push([toLng, toLat]);
+      continue;
+    }
+    const t = i / segments;
+    const envelope = Math.sin(Math.PI * t);
+    const taperedEnvelope = Math.pow(envelope, 0.85);
+    const contourArc = sign * primaryAmp * envelope;
+    const sBend = sign * secondaryAmp * Math.sin(2 * Math.PI * t);
+    const switchback = switchbackAmp * taperedEnvelope * Math.sin(turns * 2 * Math.PI * t + phase2);
+    const lateralIso = contourArc + sBend + switchback;
+    const alongEase = 0.018 * chordIso * taperedEnvelope * Math.cos(turns * 2 * Math.PI * t + phase2);
+    const lng = fromLng + (toLng - fromLng) * t + (nxIso * lateralIso + uxIso * alongEase) / cosLat;
+    const lat = fromLat + (toLat - fromLat) * t + (nyIso * lateralIso + uyIso * alongEase);
+    coords.push([Number(lng.toFixed(5)), Number(lat.toFixed(5))]);
   }
   return coords;
 }
@@ -25410,11 +25511,19 @@ var PISTE_SPEED_MPS = {
   double_black: 7.5,
   yellow: 7
 };
+var SWITCHBACK_INTENSITY_BY_DIFFICULTY = {
+  green: 1.15,
+  blue: 1.05,
+  red: 0.92,
+  black: 0.76,
+  double_black: 0.62,
+  yellow: 0.84
+};
 function createLiftEdge(input, nodeMap) {
   const from = nodeMap.get(input.fromNodeId);
   const to = nodeMap.get(input.toNodeId);
   if (!from || !to) {
-    throw new Error(`Missing node for lift ${input.id}: ${input.fromNodeId} -> ${input.toNodeId}`);
+    throw new Error(`Missing node for lift ${input.id}: ${input.fromNodeId} to ${input.toNodeId}`);
   }
   const horiz = haversineMeters(from.lng, from.lat, to.lng, to.lat);
   const dz = to.elevationM - from.elevationM;
@@ -25436,18 +25545,18 @@ function createLiftEdge(input, nodeMap) {
     closesAt: input.closesAt ?? "16:15",
     isCrossBorderReturn: input.isCrossBorderReturn,
     crossBorderPair: input.crossBorderPair,
-    coordinates: buildCurvedCoordinates(from.lng, from.lat, to.lng, to.lat, 0, 1)
+    coordinates: buildLiftCableCoordinates(from.lng, from.lat, to.lng, to.lat, input.id)
   };
 }
 function createPisteEdge(input, nodeMap) {
   const from = nodeMap.get(input.fromNodeId);
   const to = nodeMap.get(input.toNodeId);
   if (!from || !to) {
-    throw new Error(`Missing node for piste ${input.id}: ${input.fromNodeId} -> ${input.toNodeId}`);
+    throw new Error(`Missing node for piste ${input.id}: ${input.fromNodeId} to ${input.toNodeId}`);
   }
   const horiz = haversineMeters(from.lng, from.lat, to.lng, to.lat);
   const dz = Math.abs(to.elevationM - from.elevationM);
-  const curveFactor = 1.18;
+  const curveFactor = 1.22;
   const lengthM = Math.max(180, Math.round(Math.hypot(horiz, dz) * curveFactor));
   const speed = PISTE_SPEED_MPS[input.difficulty] ?? 8.5;
   const durationSec = input.durationSec ?? Math.max(90, Math.round(lengthM / speed));
@@ -25463,32 +25572,74 @@ function createPisteEdge(input, nodeMap) {
     status: input.status ?? "open",
     lengthM,
     durationSec,
-    coordinates: buildCurvedCoordinates(from.lng, from.lat, to.lng, to.lat, input.curveOffset ?? 12e-4, 4)
+    coordinates: buildAlpinePisteCoordinates(from.lng, from.lat, to.lng, to.lat, {
+      seedKey: input.id,
+      curveOffset: input.curveOffset,
+      switchbackIntensity: SWITCHBACK_INTENSITY_BY_DIFFICULTY[input.difficulty] ?? 1
+    })
   };
+}
+function resolveCrossBorderReturnPair(seed) {
+  if (!seed.isCrossBorder)
+    return void 0;
+  if (seed.crossBorderReturnPair)
+    return seed.crossBorderReturnPair;
+  if (seed.crossBorderLabel?.includes("France") && seed.crossBorderLabel?.includes("Switzerland")) {
+    return "Switzerland to France";
+  }
+  if (seed.crossBorderLabel?.includes("Austria") && seed.crossBorderLabel?.includes("Switzerland")) {
+    return "Switzerland to Austria";
+  }
+  return "Cross-Border Valley Return";
 }
 function buildProceduralResortGraph(seed, index) {
   const [cLng, cLat] = seed.center;
   const baseEl = seed.baseElevationM;
   const sumEl = seed.summitElevationM;
-  const midEl = Math.round(baseEl + (sumEl - baseEl) * 0.42);
-  const ridgeEl = Math.round(baseEl + (sumEl - baseEl) * 0.72);
-  const eastEl = Math.round(baseEl + (sumEl - baseEl) * 0.65);
+  const span = Math.max(300, sumEl - baseEl);
+  const beginnerEl = Math.round(baseEl + span * 0.14);
+  const westBaseEl = Math.round(baseEl + span * 0.08);
+  const midEl = Math.round(baseEl + span * 0.42);
+  const hutEl = Math.round(baseEl + span * 0.49);
+  const westLodgeEl = Math.round(baseEl + span * 0.54);
+  const ridgeEl = Math.round(baseEl + span * 0.76);
+  const bowlMidEl = Math.round(baseEl + span * 0.66);
+  const eastBaseEl = Math.round(baseEl + span * 0.34);
+  const eastSaddleEl = Math.round(baseEl + span * 0.71);
   const nodes = [
     {
       id: `${seed.id}-base`,
       name: `${seed.name} Base Village`,
       kind: "village",
       sector: "Base",
-      lng: Number((cLng - 0.012).toFixed(5)),
-      lat: Number((cLat - 0.012).toFixed(5)),
+      lng: Number((cLng - 0.013).toFixed(5)),
+      lat: Number((cLat - 0.015).toFixed(5)),
       elevationM: baseEl
+    },
+    {
+      id: `${seed.id}-beginner`,
+      name: `${seed.name} Learning Meadow`,
+      kind: "junction",
+      sector: "Base",
+      lng: Number((cLng - 6e-3).toFixed(5)),
+      lat: Number((cLat - 0.012).toFixed(5)),
+      elevationM: beginnerEl
+    },
+    {
+      id: `${seed.id}-west-base`,
+      name: "West Creek Station",
+      kind: "lift_base",
+      sector: "Base",
+      lng: Number((cLng - 0.022).toFixed(5)),
+      lat: Number((cLat - 8e-3).toFixed(5)),
+      elevationM: westBaseEl
     },
     {
       id: `${seed.id}-mid`,
       name: "Mid-Mountain Lodge",
       kind: "junction",
       sector: "Mid-Mountain",
-      lng: Number((cLng - 3e-3).toFixed(5)),
+      lng: Number((cLng - 4e-3).toFixed(5)),
       lat: Number((cLat - 3e-3).toFixed(5)),
       elevationM: midEl
     },
@@ -25499,33 +25650,62 @@ function buildProceduralResortGraph(seed, index) {
       sector: "Mid-Mountain",
       lng: Number((cLng + 5e-3).toFixed(5)),
       lat: Number((cLat - 5e-3).toFixed(5)),
-      elevationM: Math.round(midEl + (ridgeEl - midEl) * 0.3)
+      elevationM: hutEl
+    },
+    {
+      id: `${seed.id}-west-lodge`,
+      name: "Timberline Panorama Bistro",
+      kind: "hut",
+      sector: "Mid-Mountain",
+      lng: Number((cLng - 0.016).toFixed(5)),
+      lat: Number((cLat + 3e-3).toFixed(5)),
+      elevationM: westLodgeEl
     },
     {
       id: `${seed.id}-ridge`,
       name: "Alpine Ridge",
       kind: "lift_top",
       sector: "Upper Bowl",
-      lng: Number((cLng + 4e-3).toFixed(5)),
-      lat: Number((cLat + 6e-3).toFixed(5)),
+      lng: Number((cLng + 3e-3).toFixed(5)),
+      lat: Number((cLat + 7e-3).toFixed(5)),
       elevationM: ridgeEl
     },
     {
-      id: `${seed.id}-east`,
-      name: "East Bowl Saddle",
+      id: `${seed.id}-bowl-mid`,
+      name: "High Bowl Bench",
       kind: "junction",
+      sector: "Upper Bowl",
+      lng: Number((cLng - 6e-3).toFixed(5)),
+      lat: Number((cLat + 9e-3).toFixed(5)),
+      elevationM: bowlMidEl
+    },
+    {
+      id: `${seed.id}-east-base`,
+      name: seed.isCrossBorder ? "Border Valley Station" : "East Valley Station",
+      kind: "lift_base",
       sector: "East Bowl",
-      lng: Number((cLng + 0.015).toFixed(5)),
-      lat: Number((cLat + 2e-3).toFixed(5)),
-      elevationM: eastEl
+      lng: Number((cLng + 0.024).toFixed(5)),
+      lat: Number((cLat - 2e-3).toFixed(5)),
+      elevationM: eastBaseEl,
+      isCrossBorder: seed.isCrossBorder
+    },
+    {
+      id: `${seed.id}-east`,
+      name: seed.isCrossBorder ? "Border Saddle Terrace" : "East Bowl Saddle",
+      kind: "hut",
+      sector: "East Bowl",
+      lng: Number((cLng + 0.017).toFixed(5)),
+      lat: Number((cLat + 6e-3).toFixed(5)),
+      elevationM: eastSaddleEl,
+      isCrossBorder: seed.isCrossBorder
     },
     {
       id: `${seed.id}-summit`,
       name: `${seed.name} Summit`,
       kind: "summit",
-      sector: "Summit",
-      lng: Number((cLng + 0.01).toFixed(5)),
-      lat: Number((cLat + 0.014).toFixed(5)),
+      sector: "Upper Bowl",
+      lng: Number((cLng + 9e-3).toFixed(5)),
+      lat: Number((cLat + 0.017).toFixed(5)),
       elevationM: sumEl
     }
   ];
@@ -25533,6 +25713,7 @@ function buildProceduralResortGraph(seed, index) {
   const mainGondola = seed.mainGondolaName ?? `${seed.name} Express Gondola`;
   const summitLift = seed.summitLiftName ?? "Summit Express";
   const sigRun = seed.signatureRunName ?? "Summit Panorama";
+  const crossBorderPair = resolveCrossBorderReturnPair(seed);
   const edges = [
     createLiftEdge({
       id: `${seed.id}-lift-main`,
@@ -25545,6 +25726,26 @@ function buildProceduralResortGraph(seed, index) {
       closesAt: "16:30"
     }, nodeMap),
     createLiftEdge({
+      id: `${seed.id}-lift-meadow`,
+      name: "Learning Meadow Quad",
+      fromNodeId: `${seed.id}-base`,
+      toNodeId: `${seed.id}-beginner`,
+      sector: "Base",
+      liftType: "chairlift",
+      baseWaitMin: 2,
+      closesAt: "16:30"
+    }, nodeMap),
+    createLiftEdge({
+      id: `${seed.id}-lift-west`,
+      name: "Timberline Express",
+      fromNodeId: `${seed.id}-west-base`,
+      toNodeId: `${seed.id}-west-lodge`,
+      sector: "Mid-Mountain",
+      liftType: "chairlift",
+      baseWaitMin: 3,
+      closesAt: "16:15"
+    }, nodeMap),
+    createLiftEdge({
       id: `${seed.id}-lift-ridge`,
       name: "Ridge Quad",
       fromNodeId: `${seed.id}-mid`,
@@ -25555,13 +25756,13 @@ function buildProceduralResortGraph(seed, index) {
       closesAt: "16:15"
     }, nodeMap),
     createLiftEdge({
-      id: `${seed.id}-lift-east`,
-      name: "East Bowl Chair",
-      fromNodeId: `${seed.id}-hut`,
-      toNodeId: `${seed.id}-east`,
-      sector: "East Bowl",
-      liftType: "chairlift",
-      baseWaitMin: 2,
+      id: `${seed.id}-lift-bowl`,
+      name: "High Bowl Express",
+      fromNodeId: `${seed.id}-mid`,
+      toNodeId: `${seed.id}-bowl-mid`,
+      sector: "Upper Bowl",
+      liftType: index % 4 === 0 ? "t_bar" : "chairlift",
+      baseWaitMin: 3,
       closesAt: "16:00"
     }, nodeMap),
     createLiftEdge({
@@ -25569,30 +25770,72 @@ function buildProceduralResortGraph(seed, index) {
       name: summitLift,
       fromNodeId: `${seed.id}-ridge`,
       toNodeId: `${seed.id}-summit`,
-      sector: "Summit",
-      liftType: index % 3 === 0 ? "t_bar" : "chairlift",
+      sector: "Upper Bowl",
+      liftType: index % 3 === 0 ? "cable_car" : "chairlift",
       baseWaitMin: 5,
       closesAt: "15:45"
     }, nodeMap),
     createLiftEdge({
-      id: `${seed.id}-lift-east-summit`,
-      name: "Glacier Link T-Bar",
-      fromNodeId: `${seed.id}-east`,
-      toNodeId: `${seed.id}-summit`,
-      sector: "Summit",
-      liftType: "t_bar",
+      id: `${seed.id}-lift-east`,
+      name: seed.isCrossBorder ? "Border Saddle Return Gondola" : "East Bowl Gondola",
+      fromNodeId: `${seed.id}-east-base`,
+      toNodeId: `${seed.id}-east`,
+      sector: "East Bowl",
+      liftType: "gondola",
       baseWaitMin: 4,
-      closesAt: "15:45"
+      closesAt: seed.isCrossBorder ? "15:35" : "16:00",
+      isCrossBorderReturn: seed.isCrossBorder,
+      crossBorderPair
+    }, nodeMap),
+    createPisteEdge({
+      id: `${seed.id}-piste-beginner-green`,
+      name: "Park Meadow Green",
+      number: "1",
+      fromNodeId: `${seed.id}-beginner`,
+      toNodeId: `${seed.id}-base`,
+      sector: "Base",
+      difficulty: "green",
+      curveOffset: 9e-4
     }, nodeMap),
     createPisteEdge({
       id: `${seed.id}-piste-home-green`,
       name: "Meadow Cruiser",
-      number: "1",
+      number: "2",
       fromNodeId: `${seed.id}-mid`,
-      toNodeId: `${seed.id}-base`,
+      toNodeId: `${seed.id}-beginner`,
       sector: "Base",
       difficulty: "green",
       curveOffset: 14e-4
+    }, nodeMap),
+    createPisteEdge({
+      id: `${seed.id}-piste-west-blue`,
+      name: "Creekside Blue",
+      number: "3",
+      fromNodeId: `${seed.id}-west-lodge`,
+      toNodeId: `${seed.id}-west-base`,
+      sector: "Mid-Mountain",
+      difficulty: "blue",
+      curveOffset: -13e-4
+    }, nodeMap),
+    createPisteEdge({
+      id: `${seed.id}-piste-west-return`,
+      name: "Village Glide",
+      number: "3B",
+      fromNodeId: `${seed.id}-west-base`,
+      toNodeId: `${seed.id}-base`,
+      sector: "Base",
+      difficulty: "green",
+      curveOffset: 1e-3
+    }, nodeMap),
+    createPisteEdge({
+      id: `${seed.id}-piste-ridge-west`,
+      name: "Timberline Traverse",
+      number: "6",
+      fromNodeId: `${seed.id}-ridge`,
+      toNodeId: `${seed.id}-west-lodge`,
+      sector: "Mid-Mountain",
+      difficulty: "blue",
+      curveOffset: -12e-4
     }, nodeMap),
     createPisteEdge({
       id: `${seed.id}-piste-hut-blue`,
@@ -25602,7 +25845,7 @@ function buildProceduralResortGraph(seed, index) {
       toNodeId: `${seed.id}-hut`,
       sector: "Mid-Mountain",
       difficulty: "blue",
-      curveOffset: -12e-4
+      curveOffset: 12e-4
     }, nodeMap),
     createPisteEdge({
       id: `${seed.id}-piste-hut-mid`,
@@ -25615,70 +25858,140 @@ function buildProceduralResortGraph(seed, index) {
       curveOffset: 8e-4
     }, nodeMap),
     createPisteEdge({
-      id: `${seed.id}-piste-ridge-mid`,
-      name: sigRun,
-      number: "12",
-      fromNodeId: `${seed.id}-ridge`,
+      id: `${seed.id}-piste-bowl-chute`,
+      name: "High Bowl Chute",
+      number: "19",
+      fromNodeId: `${seed.id}-bowl-mid`,
       toNodeId: `${seed.id}-mid`,
       sector: "Upper Bowl",
-      difficulty: "red",
-      curveOffset: 16e-4
+      difficulty: index % 2 === 0 ? "black" : "double_black",
+      curveOffset: -14e-4
     }, nodeMap),
     createPisteEdge({
       id: `${seed.id}-piste-summit-ridge`,
-      name: "Apex Bowl",
-      number: "21",
+      name: sigRun,
+      number: "12",
       fromNodeId: `${seed.id}-summit`,
       toNodeId: `${seed.id}-ridge`,
-      sector: "Summit",
-      difficulty: "black",
-      curveOffset: -15e-4
+      sector: "Upper Bowl",
+      difficulty: "red",
+      curveOffset: 15e-4
     }, nodeMap),
     createPisteEdge({
       id: `${seed.id}-piste-summit-east`,
-      name: "East Chute",
-      number: "28",
+      name: seed.isCrossBorder ? "Border Glacier Descent" : "East Bowl Run",
+      number: "24",
       fromNodeId: `${seed.id}-summit`,
-      toNodeId: `${seed.id}-east`,
+      toNodeId: `${seed.id}-east-base`,
       sector: "East Bowl",
-      difficulty: "double_black",
+      difficulty: index % 3 === 0 ? "yellow" : "red",
       curveOffset: 18e-4
     }, nodeMap),
     createPisteEdge({
-      id: `${seed.id}-piste-east-base`,
-      name: "Valley Return",
+      id: `${seed.id}-piste-east-hut`,
+      name: "Saddle Panorama",
       number: "8",
       fromNodeId: `${seed.id}-east`,
-      toNodeId: `${seed.id}-base`,
+      toNodeId: `${seed.id}-hut`,
       sector: "East Bowl",
       difficulty: "blue",
-      curveOffset: -2e-3
+      curveOffset: -15e-4
     }, nodeMap)
   ];
+  const hutNode = nodeMap.get(`${seed.id}-hut`);
+  const westLodgeNode = nodeMap.get(`${seed.id}-west-lodge`);
+  const eastNode = nodeMap.get(`${seed.id}-east`);
+  const midNode = nodeMap.get(`${seed.id}-mid`);
+  const ridgeNode = nodeMap.get(`${seed.id}-ridge`);
+  const summitNode = nodeMap.get(`${seed.id}-summit`);
   const pois = [
     {
       id: `${seed.id}-poi-hut`,
-      name: seed.hutName ?? `${seed.name} Alpine Hut`,
+      name: hutNode.name,
       kind: "restaurant",
       sector: "Mid-Mountain",
-      nodeId: `${seed.id}-hut`,
-      lng: nodes[2].lng,
-      lat: nodes[2].lat,
-      elevationM: nodes[2].elevationM,
-      hours: "09:00-16:00",
+      nodeId: hutNode.id,
+      lng: hutNode.lng,
+      lat: hutNode.lat,
+      elevationM: hutNode.elevationM,
+      hours: "09:00-16:15",
       isOpenNow: true,
       dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"],
-      summary: "Sun terrace mountain hut with plant-based bowls, gluten-free soup, and walk-in seating."
+      pedestrianAccessible: true,
+      specialtyDish: "Roasted Root Vegetable & Quinoa Alpine Bowl",
+      summary: "Gondola-accessible sun terrace with plant-based bowls, gluten-free soup, and walk-in seating."
+    },
+    {
+      id: `${seed.id}-poi-bistro`,
+      name: westLodgeNode.name,
+      kind: "restaurant",
+      sector: "Mid-Mountain",
+      nodeId: westLodgeNode.id,
+      lng: westLodgeNode.lng,
+      lat: westLodgeNode.lat,
+      elevationM: westLodgeNode.elevationM,
+      hours: "11:00-15:30",
+      isOpenNow: true,
+      dietaryTags: ["vegetarian", "gluten_free"],
+      pedestrianAccessible: false,
+      specialtyDish: "Mountain Herb Polenta & Aged Cheese Fondue (Reservations)",
+      summary: "Table-service timber chalet on Creekside Blue; reservations recommended for lunch."
+    },
+    {
+      id: `${seed.id}-poi-saddle`,
+      name: seed.isCrossBorder ? `${seed.name} Border Saddle Caf\xE9` : `${seed.name} Saddle Sun Deck`,
+      kind: "restaurant",
+      sector: "East Bowl",
+      nodeId: eastNode.id,
+      lng: eastNode.lng,
+      lat: eastNode.lat,
+      elevationM: eastNode.elevationM,
+      hours: "09:30-15:45",
+      isOpenNow: true,
+      dietaryTags: ["vegetarian", "walk_in_friendly"],
+      pedestrianAccessible: true,
+      specialtyDish: "Artisan Barley Soup Kettle & Warm Apple Strudel",
+      summary: "Panoramic gondola-top espresso bar and walk-in deck overlooking the eastern bowl."
+    },
+    {
+      id: `${seed.id}-poi-wc-mid`,
+      name: "Mid-Mountain Station Restrooms",
+      kind: "restroom",
+      sector: "Mid-Mountain",
+      nodeId: midNode.id,
+      lng: midNode.lng,
+      lat: midNode.lat,
+      elevationM: midNode.elevationM,
+      hours: "08:30-16:45",
+      isOpenNow: true,
+      dietaryTags: [],
+      pedestrianAccessible: true,
+      summary: "Heated gondola terminal restrooms, water refill station, and boot warmers."
+    },
+    {
+      id: `${seed.id}-poi-wc-ridge`,
+      name: "Alpine Ridge Summit WC",
+      kind: "restroom",
+      sector: "Upper Bowl",
+      nodeId: ridgeNode.id,
+      lng: ridgeNode.lng,
+      lat: ridgeNode.lat,
+      elevationM: ridgeNode.elevationM,
+      hours: "08:45-16:00",
+      isOpenNow: true,
+      dietaryTags: [],
+      pedestrianAccessible: false,
+      summary: "Upper bowl lift-top public restrooms adjacent to ski patrol."
     },
     {
       id: `${seed.id}-poi-patrol`,
       name: `${seed.name} Ski Patrol`,
       kind: "patrol",
       sector: "Upper Bowl",
-      nodeId: `${seed.id}-ridge`,
-      lng: nodes[3].lng,
-      lat: nodes[3].lat,
-      elevationM: nodes[3].elevationM,
+      nodeId: ridgeNode.id,
+      lng: ridgeNode.lng,
+      lat: ridgeNode.lat,
+      elevationM: ridgeNode.elevationM,
       hours: "08:30-17:00",
       isOpenNow: true,
       phone: seed.patrolPhone,
@@ -25689,14 +26002,15 @@ function buildProceduralResortGraph(seed, index) {
       id: `${seed.id}-poi-view`,
       name: `${seed.name} Summit Overlook`,
       kind: "viewpoint",
-      sector: "Summit",
-      nodeId: `${seed.id}-summit`,
-      lng: nodes[5].lng,
-      lat: nodes[5].lat,
-      elevationM: nodes[5].elevationM,
+      sector: "Upper Bowl",
+      nodeId: summitNode.id,
+      lng: summitNode.lng,
+      lat: summitNode.lat,
+      elevationM: summitNode.elevationM,
       hours: "08:30-16:00",
       isOpenNow: true,
       dietaryTags: [],
+      pedestrianAccessible: true,
       summary: "360-degree alpine panorama deck."
     }
   ];
@@ -25713,14 +26027,36 @@ function buildProceduralResortGraph(seed, index) {
       avalancheLevel: 2
     },
     {
-      sector: "Summit",
+      sector: "Mid-Mountain",
+      summitTempC: -5 - index % 4,
+      baseTempC: -1 - index % 3,
+      windKmh: 17 + index % 12,
+      windDirection: "W",
+      visibilityKm: 16,
+      snowDepthCm: 185 + index % 60,
+      newSnow24hCm: 11 + index % 16,
+      avalancheLevel: 2
+    },
+    {
+      sector: "Upper Bowl",
       summitTempC: -9 - index % 5,
-      baseTempC: -2,
+      baseTempC: -3,
       windKmh: 24 + index % 16,
       windDirection: "W",
       visibilityKm: 12,
       snowDepthCm: 230 + index % 70,
       newSnow24hCm: 14 + index % 18,
+      avalancheLevel: 3
+    },
+    {
+      sector: "East Bowl",
+      summitTempC: -7 - index % 4,
+      baseTempC: -2,
+      windKmh: 20 + index % 14,
+      windDirection: "NW",
+      visibilityKm: 15,
+      snowDepthCm: 205 + index % 65,
+      newSnow24hCm: 12 + index % 15,
       avalancheLevel: 3
     }
   ];
@@ -25737,9 +26073,20 @@ function buildProceduralResortGraph(seed, index) {
       skyHue: "#7dd3fc"
     },
     {
+      id: `${seed.id}-cam-mid`,
+      name: `${seed.name} Mid-Mountain`,
+      sector: "Mid-Mountain",
+      elevationM: midEl,
+      visibility: "Clear",
+      windKmh: 16,
+      tempC: -4,
+      updatedAt: "3m ago",
+      skyHue: "#60a5fa"
+    },
+    {
       id: `${seed.id}-cam-summit`,
       name: `${seed.name} Summit`,
-      sector: "Summit",
+      sector: "Upper Bowl",
       elevationM: sumEl,
       visibility: index % 4 === 0 ? "Partly Cloudy" : "Clear",
       windKmh: 26,
@@ -25774,7 +26121,7 @@ function buildProceduralResortGraph(seed, index) {
     crossBorderLabel: seed.crossBorderLabel,
     liftCount,
     pisteCount,
-    packSizeKb: 180 + index % 90
+    packSizeKb: 220 + index % 110
   };
   return {
     summary,
@@ -25786,8 +26133,8 @@ function buildProceduralResortGraph(seed, index) {
     peaks: [
       {
         name: `${seed.name} Peak`,
-        lng: nodes[5].lng,
-        lat: nodes[5].lat,
+        lng: summitNode.lng,
+        lat: summitNode.lat,
         elevationM: sumEl
       }
     ]
@@ -25817,6 +26164,7 @@ function finalizeGraph(partial) {
 }
 function buildZermattCervinia() {
   const nodes = [
+    // Preserved core 16 nodes
     { id: "zermatt-village", name: "Zermatt Village", kind: "village", sector: "Sunnegga", lng: 7.7491, lat: 46.0207, elevationM: 1620 },
     { id: "sunnegga", name: "Sunnegga", kind: "lift_top", sector: "Sunnegga", lng: 7.7712, lat: 46.0241, elevationM: 2288 },
     { id: "chez-vrony", name: "Chez Vrony", kind: "hut", sector: "Sunnegga", lng: 7.769, lat: 46.0203, elevationM: 2130 },
@@ -25832,10 +26180,28 @@ function buildZermattCervinia() {
     { id: "klein-matterhorn", name: "Klein Matterhorn (Glacier Paradise)", kind: "summit", sector: "Matterhorn Glacier", lng: 7.7165, lat: 45.9383, elevationM: 3883, isCrossBorder: true },
     { id: "plateau-rosa", name: "Plateau Rosa", kind: "junction", sector: "Cervinia", lng: 7.7115, lat: 45.9348, elevationM: 3480, isCrossBorder: true },
     { id: "cervinia-plan-maison", name: "Cervinia Plan Maison", kind: "lift_top", sector: "Cervinia", lng: 7.6512, lat: 45.9385, elevationM: 2555, isCrossBorder: true },
+    // Multi-valley Zermatt-Cervinia-Valtournenche expansion (16 additional authentic nodes -> 32 total)
+    { id: "wolli-park", name: "Wolli Park Leisee", kind: "junction", sector: "Sunnegga", lng: 7.774, lat: 46.0225, elevationM: 2234 },
+    { id: "adler-hitta", name: "Adler Hitta", kind: "hut", sector: "Sunnegga", lng: 7.7628, lat: 46.0152, elevationM: 2195 },
+    { id: "patrullarve", name: "Patrullarve", kind: "lift_base", sector: "Blauherd-Rothorn", lng: 7.7635, lat: 46.0272, elevationM: 2e3 },
+    { id: "tuftern", name: "Tuftern", kind: "hut", sector: "Blauherd-Rothorn", lng: 7.7768, lat: 46.0342, elevationM: 2215 },
+    { id: "kumme", name: "Kumme", kind: "lift_base", sector: "Blauherd-Rothorn", lng: 7.7898, lat: 46.0365, elevationM: 2145 },
+    { id: "hohtalli", name: "Hoht\xE4lli", kind: "lift_top", sector: "Gornergrat", lng: 7.7955, lat: 45.9988, elevationM: 3286 },
+    { id: "rotenboden", name: "Rotenboden", kind: "junction", sector: "Gornergrat", lng: 7.7718, lat: 45.9862, elevationM: 2815 },
+    { id: "riffelberg", name: "Riffelberg", kind: "lift_top", sector: "Gornergrat", lng: 7.7575, lat: 45.9896, elevationM: 2582 },
+    { id: "schwarzsee", name: "Schwarzsee", kind: "lift_top", sector: "Matterhorn Glacier", lng: 7.7078, lat: 45.9898, elevationM: 2583 },
+    { id: "hirli", name: "Hirli", kind: "lift_top", sector: "Matterhorn Glacier", lng: 7.698, lat: 45.9835, elevationM: 2776 },
+    { id: "furgg", name: "Furgg", kind: "junction", sector: "Matterhorn Glacier", lng: 7.7008, lat: 45.9776, elevationM: 2432 },
+    { id: "sandiger-boden", name: "Sandiger Boden", kind: "lift_base", sector: "Matterhorn Glacier", lng: 7.7035, lat: 45.9718, elevationM: 2780 },
+    { id: "theodulpass", name: "Theodulpass", kind: "lift_top", sector: "Matterhorn Glacier", lng: 7.7088, lat: 45.9452, elevationM: 3301, isCrossBorder: true },
+    { id: "fornet", name: "Plan Torrette - Fornet", kind: "hut", sector: "Cervinia", lng: 7.6745, lat: 45.9428, elevationM: 2750, isCrossBorder: true },
+    { id: "cime-bianche", name: "Cime Bianche Laghi", kind: "lift_top", sector: "Cervinia", lng: 7.6845, lat: 45.9255, elevationM: 2812, isCrossBorder: true },
+    { id: "valtournenche-salette", name: "Valtournenche Salette", kind: "lift_top", sector: "Cervinia", lng: 7.6468, lat: 45.8955, elevationM: 2245, isCrossBorder: true },
     { id: "cervinia-village", name: "Breuil-Cervinia", kind: "village", sector: "Cervinia", lng: 7.6312, lat: 45.9338, elevationM: 2050, isCrossBorder: true }
   ];
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const edges = [
+    // Preserved core 13 lifts
     createLiftEdge({ id: "lift-sunnegga-funicular", name: "Sunnegga Funicular", fromNodeId: "zermatt-village", toNodeId: "sunnegga", sector: "Sunnegga", liftType: "funicular", durationSec: 270, baseWaitMin: 4, closesAt: "16:30" }, nodeMap),
     createLiftEdge({ id: "lift-gant-blauherd-gondola", name: "Gant-Blauherd Gondola", fromNodeId: "gant", toNodeId: "blauherd", sector: "Blauherd-Rothorn", liftType: "gondola", durationSec: 420, baseWaitMin: 6, closesAt: "16:15" }, nodeMap),
     createLiftEdge({ id: "lift-sunnegga-blauherd-chair", name: "Patrullarve Express", fromNodeId: "sunnegga", toNodeId: "blauherd", sector: "Blauherd-Rothorn", liftType: "chairlift", durationSec: 390, baseWaitMin: 4, closesAt: "16:15" }, nodeMap),
@@ -25846,9 +26212,28 @@ function buildZermattCervinia() {
     createLiftEdge({ id: "lift-furi-express", name: "Matterhorn Express", fromNodeId: "zermatt-village", toNodeId: "furi", sector: "Matterhorn Glacier", liftType: "gondola", durationSec: 360, baseWaitMin: 5, closesAt: "16:30" }, nodeMap),
     createLiftEdge({ id: "lift-furi-trockener", name: "Matterhorn Express II", fromNodeId: "furi", toNodeId: "trockener-steg", sector: "Matterhorn Glacier", liftType: "gondola", durationSec: 660, baseWaitMin: 6, closesAt: "16:00" }, nodeMap),
     createLiftEdge({ id: "lift-mgp-cable", name: "Matterhorn Glacier Paradise", fromNodeId: "trockener-steg", toNodeId: "klein-matterhorn", sector: "Matterhorn Glacier", liftType: "cable_car", durationSec: 540, baseWaitMin: 11, closesAt: "15:45" }, nodeMap),
-    createLiftEdge({ id: "lift-plateau-rosa-tbar", name: "T-Bar Plateau Rosa", fromNodeId: "plateau-rosa", toNodeId: "klein-matterhorn", sector: "Cervinia", liftType: "t_bar", durationSec: 420, baseWaitMin: 5, closesAt: "15:30", isCrossBorderReturn: true, crossBorderPair: "Cervinia -> Zermatt" }, nodeMap),
-    createLiftEdge({ id: "lift-plan-maison-plateau", name: "Plan Maison - Plateau Rosa Cable", fromNodeId: "cervinia-plan-maison", toNodeId: "plateau-rosa", sector: "Cervinia", liftType: "cable_car", durationSec: 660, baseWaitMin: 9, closesAt: "15:20", isCrossBorderReturn: true, crossBorderPair: "Cervinia -> Zermatt" }, nodeMap),
+    createLiftEdge({ id: "lift-plateau-rosa-tbar", name: "T-Bar Plateau Rosa", fromNodeId: "plateau-rosa", toNodeId: "klein-matterhorn", sector: "Cervinia", liftType: "t_bar", durationSec: 420, baseWaitMin: 5, closesAt: "15:30", isCrossBorderReturn: true, crossBorderPair: "Cervinia to Zermatt" }, nodeMap),
+    createLiftEdge({ id: "lift-plan-maison-plateau", name: "Plan Maison - Plateau Rosa Cable", fromNodeId: "cervinia-plan-maison", toNodeId: "plateau-rosa", sector: "Cervinia", liftType: "cable_car", durationSec: 660, baseWaitMin: 9, closesAt: "15:20", isCrossBorderReturn: true, crossBorderPair: "Cervinia to Zermatt" }, nodeMap),
     createLiftEdge({ id: "lift-cervinia-plan-maison", name: "Cervinia Plan Maison Gondola", fromNodeId: "cervinia-village", toNodeId: "cervinia-plan-maison", sector: "Cervinia", liftType: "gondola", durationSec: 420, baseWaitMin: 5, closesAt: "16:00" }, nodeMap),
+    // Additional 17 multi-valley lifts (30 lifts total)
+    createLiftEdge({ id: "lift-leisee-shuttle", name: "Leisee Wolli Shuttle", fromNodeId: "wolli-park", toNodeId: "sunnegga", sector: "Sunnegga", liftType: "funicular", durationSec: 120, baseWaitMin: 2, closesAt: "16:30" }, nodeMap),
+    createLiftEdge({ id: "lift-findeln-chair", name: "Findeln Breitboden Chair", fromNodeId: "findlerhof", toNodeId: "sunnegga", sector: "Sunnegga", liftType: "chairlift", durationSec: 330, baseWaitMin: 3, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "lift-patrullarve-lower", name: "Hublot Patrullarve Chair", fromNodeId: "patrullarve", toNodeId: "blauherd", sector: "Blauherd-Rothorn", liftType: "chairlift", durationSec: 420, baseWaitMin: 4, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "lift-kumme-gondola", name: "Kumme Gondola", fromNodeId: "kumme", toNodeId: "rothorn", sector: "Blauherd-Rothorn", liftType: "gondola", durationSec: 540, baseWaitMin: 4, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "lift-gornergrat-bahn-1", name: "Gornergrat Bahn I", fromNodeId: "zermatt-village", toNodeId: "riffelberg", sector: "Gornergrat", liftType: "funicular", durationSec: 900, baseWaitMin: 5, closesAt: "16:40" }, nodeMap),
+    createLiftEdge({ id: "lift-gornergrat-bahn-2", name: "Gornergrat Bahn II", fromNodeId: "riffelberg", toNodeId: "gornergrat", sector: "Gornergrat", liftType: "funicular", durationSec: 660, baseWaitMin: 4, closesAt: "16:30" }, nodeMap),
+    createLiftEdge({ id: "lift-riffelberg-express", name: "Riffelberg Express", fromNodeId: "furi", toNodeId: "riffelberg", sector: "Gornergrat", liftType: "gondola", durationSec: 480, baseWaitMin: 4, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "lift-rote-nase-cable", name: "Rote Nase Cable Car", fromNodeId: "gornergrat", toNodeId: "hohtalli", sector: "Gornergrat", liftType: "cable_car", durationSec: 300, baseWaitMin: 5, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "lift-schwarzsee-gondola", name: "Matterhorn Express Schwarzsee", fromNodeId: "furi", toNodeId: "schwarzsee", sector: "Matterhorn Glacier", liftType: "gondola", durationSec: 420, baseWaitMin: 4, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "lift-hirli-express", name: "Hirli Express", fromNodeId: "furgg", toNodeId: "hirli", sector: "Matterhorn Glacier", liftType: "chairlift", durationSec: 360, baseWaitMin: 3, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "lift-furgg-sandiger", name: "Furgg-Sandiger Boden Gondola", fromNodeId: "furgg", toNodeId: "sandiger-boden", sector: "Matterhorn Glacier", liftType: "gondola", durationSec: 300, baseWaitMin: 3, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "lift-furggsattel-chair", name: "Furggsattel Glacier Chair", fromNodeId: "sandiger-boden", toNodeId: "theodulpass", sector: "Matterhorn Glacier", liftType: "chairlift", durationSec: 480, baseWaitMin: 5, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "lift-fornet-chair", name: "Plan Maison - Fornet Chair", fromNodeId: "cervinia-plan-maison", toNodeId: "fornet", sector: "Cervinia", liftType: "chairlift", durationSec: 360, baseWaitMin: 4, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "lift-bontadini-chair", name: "Bontadini Lift", fromNodeId: "fornet", toNodeId: "theodulpass", sector: "Cervinia", liftType: "chairlift", durationSec: 450, baseWaitMin: 6, closesAt: "15:30", isCrossBorderReturn: true, crossBorderPair: "Cervinia to Zermatt" }, nodeMap),
+    createLiftEdge({ id: "lift-cime-bianche-gondola", name: "Plan Maison - Cime Bianche Gondola", fromNodeId: "cervinia-plan-maison", toNodeId: "cime-bianche", sector: "Cervinia", liftType: "gondola", durationSec: 420, baseWaitMin: 5, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "lift-cime-plateau-cable", name: "Cime Bianche - Plateau Rosa Cable", fromNodeId: "cime-bianche", toNodeId: "plateau-rosa", sector: "Cervinia", liftType: "cable_car", durationSec: 420, baseWaitMin: 8, closesAt: "15:25", isCrossBorderReturn: true, crossBorderPair: "Cervinia to Zermatt" }, nodeMap),
+    createLiftEdge({ id: "lift-valtournenche-gondola", name: "Valtournenche Gondola", fromNodeId: "valtournenche-salette", toNodeId: "cime-bianche", sector: "Cervinia", liftType: "gondola", durationSec: 540, baseWaitMin: 4, closesAt: "15:40", isCrossBorderReturn: true, crossBorderPair: "Cervinia to Zermatt" }, nodeMap),
+    // Preserved core 17 pistes
     createPisteEdge({ id: "piste-blue-6-findlerhof", name: "Blue #6 to Findlerhof", number: "6", fromNodeId: "sunnegga", toNodeId: "findlerhof", sector: "Sunnegga", difficulty: "blue", curveOffset: 14e-4 }, nodeMap),
     createPisteEdge({ id: "piste-blue-6b-chez-vrony", name: "Blue #6 Chez Vrony", number: "6B", fromNodeId: "sunnegga", toNodeId: "chez-vrony", sector: "Sunnegga", difficulty: "blue", curveOffset: -1e-3 }, nodeMap),
     createPisteEdge({ id: "piste-blue-vrony-findlerhof", name: "Vrony Meadow", number: "6", fromNodeId: "chez-vrony", toNodeId: "findlerhof", sector: "Sunnegga", difficulty: "blue", curveOffset: 8e-4 }, nodeMap),
@@ -25865,7 +26250,35 @@ function buildZermattCervinia() {
     createPisteEdge({ id: "piste-blue-furi-zermatt", name: "Furi Valley Blue", number: "50", fromNodeId: "furi", toNodeId: "zermatt-village", sector: "Matterhorn Glacier", difficulty: "blue", curveOffset: 12e-4 }, nodeMap),
     createPisteEdge({ id: "piste-blue-klein-plateau", name: "Plateau Rosa Link", number: "81", fromNodeId: "klein-matterhorn", toNodeId: "plateau-rosa", sector: "Cervinia", difficulty: "blue", curveOffset: 8e-4 }, nodeMap),
     createPisteEdge({ id: "piste-red-ventina", name: "Ventina - Cervinia Plan Maison", number: "7", fromNodeId: "plateau-rosa", toNodeId: "cervinia-plan-maison", sector: "Cervinia", difficulty: "red", curveOffset: 22e-4 }, nodeMap),
-    createPisteEdge({ id: "piste-blue-plan-maison-cervinia", name: "Plan Maison Blue", number: "5", fromNodeId: "cervinia-plan-maison", toNodeId: "cervinia-village", sector: "Cervinia", difficulty: "blue", curveOffset: -14e-4 }, nodeMap)
+    createPisteEdge({ id: "piste-blue-plan-maison-cervinia", name: "Plan Maison Blue", number: "5", fromNodeId: "cervinia-plan-maison", toNodeId: "cervinia-village", sector: "Cervinia", difficulty: "blue", curveOffset: -14e-4 }, nodeMap),
+    // Additional 27 multi-valley pistes (44 pistes + 30 lifts = 74 edges!)
+    createPisteEdge({ id: "piste-green-1-wolli", name: "Wolli Beginner Green #1", number: "1", fromNodeId: "sunnegga", toNodeId: "wolli-park", sector: "Sunnegga", difficulty: "green", curveOffset: 8e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-blue-adler-findeln", name: "Adler Findeln Cruiser", number: "8", fromNodeId: "sunnegga", toNodeId: "adler-hitta", sector: "Sunnegga", difficulty: "blue", curveOffset: -13e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-blue-adler-findlerhof", name: "Findeln Hamlet Link", number: "8B", fromNodeId: "adler-hitta", toNodeId: "findlerhof", sector: "Sunnegga", difficulty: "blue", curveOffset: 7e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-red-15-national", name: "National #15", number: "15", fromNodeId: "blauherd", toNodeId: "kumme", sector: "Blauherd-Rothorn", difficulty: "red", curveOffset: 16e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-double-black-14-kumme", name: "Unterrothorn Chute", number: "14", fromNodeId: "rothorn", toNodeId: "kumme", sector: "Blauherd-Rothorn", difficulty: "double_black", curveOffset: -17e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-blue-kumme-patrullarve", name: "Kumme Forest Traverse", number: "16", fromNodeId: "kumme", toNodeId: "patrullarve", sector: "Blauherd-Rothorn", difficulty: "blue", curveOffset: 13e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-red-blauherd-tuftern", name: "Tuftern Ridge", number: "17", fromNodeId: "blauherd", toNodeId: "tuftern", sector: "Blauherd-Rothorn", difficulty: "red", curveOffset: -11e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-red-tuftern-patrullarve", name: "Patrullarve Descent", number: "15B", fromNodeId: "tuftern", toNodeId: "patrullarve", sector: "Blauherd-Rothorn", difficulty: "red", curveOffset: 11e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-red-patrullarve-zermatt", name: "Ried Valley Run", number: "3", fromNodeId: "patrullarve", toNodeId: "zermatt-village", sector: "Blauherd-Rothorn", difficulty: "red", curveOffset: -14e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-yellow-hohtalli-gant", name: "Hoht\xE4lli Freeride Itinerary", number: "32", fromNodeId: "hohtalli", toNodeId: "gant", sector: "Gornergrat", difficulty: "yellow", curveOffset: 19e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-red-hohtalli-gornergrat", name: "Kelle Red", number: "33", fromNodeId: "hohtalli", toNodeId: "gornergrat", sector: "Gornergrat", difficulty: "red", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-blue-gornergrat-rotenboden", name: "Igloo Glacier Blue", number: "36B", fromNodeId: "gornergrat", toNodeId: "rotenboden", sector: "Gornergrat", difficulty: "blue", curveOffset: 11e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-blue-rotenboden-riffelberg", name: "Rotenboden Cruiser", number: "39", fromNodeId: "rotenboden", toNodeId: "riffelberg", sector: "Gornergrat", difficulty: "blue", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-green-37-riffelberg", name: "Riffelberg Beginner Green #37", number: "37", fromNodeId: "riffelberg", toNodeId: "riffelalp", sector: "Gornergrat", difficulty: "green", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-red-weisse-perle", name: "Weisse Perle", number: "52", fromNodeId: "schwarzsee", toNodeId: "furi", sector: "Matterhorn Glacier", difficulty: "red", curveOffset: 16e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-blue-schwarzsee-furgg", name: "Momatt Blue", number: "54", fromNodeId: "schwarzsee", toNodeId: "furgg", sector: "Matterhorn Glacier", difficulty: "blue", curveOffset: -11e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-black-27-white-hare", name: "White Hare #27", number: "27", fromNodeId: "hirli", toNodeId: "furgg", sector: "Matterhorn Glacier", difficulty: "black", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-red-hirli-furi", name: "Aroleid Descent", number: "57", fromNodeId: "hirli", toNodeId: "furi", sector: "Matterhorn Glacier", difficulty: "red", curveOffset: -15e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-blue-63-theodul", name: "Theodul #63", number: "63", fromNodeId: "theodulpass", toNodeId: "sandiger-boden", sector: "Matterhorn Glacier", difficulty: "blue", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-blue-theodul-trockener", name: "Theodul Glacier Link", number: "64", fromNodeId: "theodulpass", toNodeId: "trockener-steg", sector: "Matterhorn Glacier", difficulty: "blue", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-red-sandiger-furgg", name: "Sandiger Boden Run", number: "65", fromNodeId: "sandiger-boden", toNodeId: "furgg", sector: "Matterhorn Glacier", difficulty: "red", curveOffset: 12e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-black-62b-garten", name: "Garten Black", number: "62B", fromNodeId: "furgg", toNodeId: "furi", sector: "Matterhorn Glacier", difficulty: "black", curveOffset: -16e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-blue-bontadini", name: "Bontadini Cruiser", number: "6", fromNodeId: "theodulpass", toNodeId: "fornet", sector: "Cervinia", difficulty: "blue", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-blue-fornet-plan-maison", name: "Fornet Meadow", number: "6B", fromNodeId: "fornet", toNodeId: "cervinia-plan-maison", sector: "Cervinia", difficulty: "blue", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-red-ventina-upper", name: "Ventina Upper Glacier", number: "7A", fromNodeId: "plateau-rosa", toNodeId: "cime-bianche", sector: "Cervinia", difficulty: "red", curveOffset: -18e-4 }, nodeMap),
+    createPisteEdge({ id: "piste-red-7b-ventina-lower", name: "Ventina Lower #7B", number: "7B", fromNodeId: "cime-bianche", toNodeId: "cervinia-village", sector: "Cervinia", difficulty: "red", curveOffset: 2e-3 }, nodeMap),
+    createPisteEdge({ id: "piste-red-1-reine-blanche", name: "Reine Blanche #1", number: "1", fromNodeId: "cime-bianche", toNodeId: "valtournenche-salette", sector: "Cervinia", difficulty: "red", curveOffset: -19e-4 }, nodeMap)
   ];
   return finalizeGraph({
     summary: {
@@ -25881,12 +26294,13 @@ function buildZermattCervinia() {
       airRescuePhone: "+41 27 966 86 86",
       timezone: "Europe/Zurich",
       isCrossBorder: true,
-      crossBorderLabel: "Switzerland <-> Italy",
-      packSizeKb: 420
+      crossBorderLabel: "Switzerland and Italy",
+      packSizeKb: 580
     },
     nodes,
     edges,
     pois: [
+      // 8 differentiated restaurants
       {
         id: "poi-chez-vrony",
         name: "Chez Vrony",
@@ -25900,7 +26314,9 @@ function buildZermattCervinia() {
         isOpenNow: true,
         phone: "+41 27 967 25 52",
         dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"],
-        summary: "Iconic Findeln alpine terrace with vegan alpine lentil bowls, gluten-free polenta, and walk-in sun deck."
+        pedestrianAccessible: true,
+        specialtyDish: "Organic Alpine Lentil Ragout & Gluten-Free Polenta",
+        summary: "Iconic Findeln alpine terrace reachable via winter footpath from Sunnegga with vegan bowls and sun deck."
       },
       {
         id: "poi-findlerhof",
@@ -25911,11 +26327,63 @@ function buildZermattCervinia() {
         lng: 7.7662,
         lat: 46.0176,
         elevationM: 2051,
-        hours: "10:00-16:30",
+        hours: "11:30-16:15",
         isOpenNow: true,
         phone: "+41 27 967 25 88",
-        dietaryTags: ["vegetarian", "gluten_free", "walk_in_friendly"],
-        summary: "Classic Matterhorn-view chalet on Blue #6 with vegetarian r\xF6sti and walk-in bar."
+        dietaryTags: ["vegetarian", "gluten_free"],
+        pedestrianAccessible: false,
+        specialtyDish: "Truffle R\xF6sti & Valais Herb Tart (Reservations Recommended)",
+        summary: "Classic Matterhorn-view gourmet chalet on Blue #6; reservations strongly recommended for lunch."
+      },
+      {
+        id: "poi-adler-hitta",
+        name: "Adler Hitta",
+        kind: "restaurant",
+        sector: "Sunnegga",
+        nodeId: "adler-hitta",
+        lng: 7.7628,
+        lat: 46.0152,
+        elevationM: 2195,
+        hours: "10:00-16:30",
+        isOpenNow: true,
+        phone: "+41 27 967 10 58",
+        dietaryTags: ["vegan", "vegetarian", "walk_in_friendly"],
+        pedestrianAccessible: false,
+        specialtyDish: "Wood-Fired Vegan Chickpea Stew & Roasted Cauliflower",
+        summary: "Sun-drenched Findeln slope terrace with outdoor rotisserie, plant-based stews, and walk-in deck loungers."
+      },
+      {
+        id: "poi-buffet-sunnegga",
+        name: "Buffet Bar Sunnegga",
+        kind: "restaurant",
+        sector: "Sunnegga",
+        nodeId: "sunnegga",
+        lng: 7.7712,
+        lat: 46.0241,
+        elevationM: 2288,
+        hours: "08:30-16:45",
+        isOpenNow: true,
+        dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"],
+        pedestrianAccessible: true,
+        specialtyDish: "Plant-Based Valais Barley Soup & Self-Service Salad Bowl",
+        summary: "Direct funicular-top sightseeing terrace ideal for meeting non-skiing family over quick alpine lunch."
+      },
+      {
+        id: "poi-kulmhotel-gornergrat",
+        name: "Kulmhotel Gornergrat",
+        kind: "restaurant",
+        sector: "Gornergrat",
+        nodeId: "gornergrat",
+        lng: 7.7847,
+        lat: 45.9836,
+        elevationM: 3089,
+        hours: "09:00-16:30",
+        isOpenNow: true,
+        phone: "+41 27 966 64 00",
+        dietaryTags: ["vegetarian", "gluten_free"],
+        pedestrianAccessible: true,
+        specialtyDish: "3100m Glacier Cheese Fondue & Gluten-Free Buckwheat R\xF6sti",
+        summary: "Cog-railway summit hotel dining room overlooking 29 four-thousand-meter peaks; table reservations advised."
       },
       {
         id: "poi-mgp-restaurant",
@@ -25929,7 +26397,9 @@ function buildZermattCervinia() {
         hours: "09:00-15:45",
         isOpenNow: true,
         dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"],
-        summary: "Europe\u2019s highest glacier dining room with vegan soup bar, GF options, and walk-in seating."
+        pedestrianAccessible: true,
+        specialtyDish: "3883m Spiced Red Lentil Dahl & Quinoa Power Bowl",
+        summary: "Europe\u2019s highest glacier dining room with cable-car sightseeing access, vegan soup bar, and GF plates."
       },
       {
         id: "poi-plan-maison-rifugio",
@@ -25943,8 +26413,120 @@ function buildZermattCervinia() {
         hours: "09:00-16:00",
         isOpenNow: true,
         dietaryTags: ["vegan", "vegetarian", "walk_in_friendly"],
-        summary: "Italian-side sun terrace at Cervinia Plan Maison with fast espresso and plant-based pasta."
+        pedestrianAccessible: true,
+        specialtyDish: "Aosta Tomato Paccheri & Espresso Walk-In Counter",
+        summary: "Italian-side gondola sun terrace at Cervinia Plan Maison with fast espresso and plant-based pasta."
       },
+      {
+        id: "poi-chalet-etoile",
+        name: "Chalet Etoile Cervinia",
+        kind: "restaurant",
+        sector: "Cervinia",
+        nodeId: "fornet",
+        lng: 7.6745,
+        lat: 45.9428,
+        elevationM: 2750,
+        hours: "11:30-15:30",
+        isOpenNow: true,
+        phone: "+39 0166 940220",
+        dietaryTags: ["vegetarian", "gluten_free"],
+        pedestrianAccessible: false,
+        specialtyDish: "Valdostana Porcini Polenta & Homemade Lemon Sorbet (Reservations)",
+        summary: "Celebrated Italian mountain restaurant below Bontadini Lift; advance lunch reservations recommended."
+      },
+      // 4 on-mountain restrooms
+      {
+        id: "poi-wc-sunnegga",
+        name: "Sunnegga Station Restrooms",
+        kind: "restroom",
+        sector: "Sunnegga",
+        nodeId: "sunnegga",
+        lng: 7.7715,
+        lat: 46.0243,
+        elevationM: 2288,
+        hours: "08:30-16:45",
+        isOpenNow: true,
+        dietaryTags: [],
+        pedestrianAccessible: true,
+        summary: "Heated underground funicular terminal restrooms, lockers, and drinking water refill."
+      },
+      {
+        id: "poi-wc-blauherd",
+        name: "Blauherd Summit WC",
+        kind: "restroom",
+        sector: "Blauherd-Rothorn",
+        nodeId: "blauherd",
+        lng: 7.7818,
+        lat: 46.03,
+        elevationM: 2571,
+        hours: "08:45-16:20",
+        isOpenNow: true,
+        dietaryTags: [],
+        pedestrianAccessible: true,
+        summary: "Gondola-level public restrooms connecting Patrullarve Express and Rothorn Cable Car."
+      },
+      {
+        id: "poi-wc-trockener",
+        name: "Trockener Steg Glacier WC",
+        kind: "restroom",
+        sector: "Matterhorn Glacier",
+        nodeId: "trockener-steg",
+        lng: 7.7075,
+        lat: 45.9677,
+        elevationM: 2939,
+        hours: "08:30-16:15",
+        isOpenNow: true,
+        dietaryTags: [],
+        pedestrianAccessible: true,
+        summary: "High-alpine glacier terminal restrooms before boarding Matterhorn Glacier Paradise."
+      },
+      {
+        id: "poi-wc-plan-maison",
+        name: "Plan Maison Station WC",
+        kind: "restroom",
+        sector: "Cervinia",
+        nodeId: "cervinia-plan-maison",
+        lng: 7.6515,
+        lat: 45.9387,
+        elevationM: 2555,
+        hours: "08:45-16:15",
+        isOpenNow: true,
+        dietaryTags: [],
+        pedestrianAccessible: true,
+        summary: "Cervinia Plan Maison gondola terminal public WC and warm waiting hall."
+      },
+      // 2 viewpoints
+      {
+        id: "poi-view-mgp",
+        name: "Matterhorn Glacier Viewpoint 3883m",
+        kind: "viewpoint",
+        sector: "Matterhorn Glacier",
+        nodeId: "klein-matterhorn",
+        lng: 7.7168,
+        lat: 45.9385,
+        elevationM: 3883,
+        hours: "08:45-15:45",
+        isOpenNow: true,
+        dietaryTags: [],
+        pedestrianAccessible: true,
+        summary: "360-degree viewing platform across 38 four-thousand-meter peaks in Switzerland, Italy, and France."
+      },
+      {
+        id: "poi-view-gornergrat",
+        name: "Gornergrat Monte Rosa Panorama",
+        kind: "viewpoint",
+        sector: "Gornergrat",
+        nodeId: "gornergrat",
+        lng: 7.785,
+        lat: 45.9838,
+        elevationM: 3089,
+        hours: "08:30-16:45",
+        isOpenNow: true,
+        dietaryTags: [],
+        pedestrianAccessible: true,
+        summary: "Iconic ridge overlook facing the Gorner Glacier, Monte Rosa massif, and Matterhorn."
+      },
+      // 2 patrol stations
       {
         id: "poi-air-zermatt",
         name: "Air Zermatt Ski Patrol",
@@ -25959,6 +26541,21 @@ function buildZermattCervinia() {
         phone: "+41 27 966 86 86",
         dietaryTags: [],
         summary: "Air Zermatt helicopter rescue & ski patrol dispatch."
+      },
+      {
+        id: "poi-soccorso-cervinia",
+        name: "Soccorso Alpino Cervinia",
+        kind: "patrol",
+        sector: "Cervinia",
+        nodeId: "cervinia-plan-maison",
+        lng: 7.651,
+        lat: 45.9383,
+        elevationM: 2555,
+        hours: "08:15-17:00",
+        isOpenNow: true,
+        phone: "+39 0166 949111",
+        dietaryTags: [],
+        summary: "Aosta Valley Italian ski patrol and cross-border glacier rescue base."
       }
     ],
     weather: [
@@ -25971,6 +26568,7 @@ function buildZermattCervinia() {
     webcams: [
       { id: "cam-sunnegga", name: "Sunnegga Terrace", sector: "Sunnegga", elevationM: 2288, visibility: "Clear", windKmh: 14, tempC: -3, updatedAt: "2m ago", skyHue: "#38bdf8" },
       { id: "cam-blauherd", name: "Blauherd Summit", sector: "Blauherd-Rothorn", elevationM: 2571, visibility: "Clear", windKmh: 21, tempC: -6, updatedAt: "3m ago", skyHue: "#60a5fa" },
+      { id: "cam-gornergrat", name: "Gornergrat Ridge", sector: "Gornergrat", elevationM: 3089, visibility: "Clear", windKmh: 25, tempC: -8, updatedAt: "2m ago", skyHue: "#38bdf8" },
       { id: "cam-mgp", name: "Matterhorn Glacier Paradise", sector: "Matterhorn Glacier", elevationM: 3883, visibility: "Partly Cloudy", windKmh: 38, tempC: -14, updatedAt: "1m ago", skyHue: "#93c5fd" },
       { id: "cam-plan-maison", name: "Cervinia Plan Maison", sector: "Cervinia", elevationM: 2555, visibility: "Clear", windKmh: 24, tempC: -5, updatedAt: "4m ago", skyHue: "#7dd3fc" }
     ],
@@ -25978,36 +26576,55 @@ function buildZermattCervinia() {
       { name: "Matterhorn", lng: 7.6586, lat: 45.9763, elevationM: 4478 },
       { name: "Klein Matterhorn", lng: 7.7165, lat: 45.9383, elevationM: 3883 },
       { name: "Rothorn", lng: 7.7965, lat: 46.0245, elevationM: 3103 },
-      { name: "Stockhorn", lng: 7.812, lat: 45.9865, elevationM: 3532 }
+      { name: "Stockhorn", lng: 7.812, lat: 45.9865, elevationM: 3532 },
+      { name: "Gornergrat", lng: 7.7847, lat: 45.9836, elevationM: 3089 }
     ]
   });
 }
 function buildWhistlerBlackcomb() {
   const nodes = [
     { id: "whistler-village", name: "Whistler Village", kind: "village", sector: "Whistler", lng: -122.9574, lat: 50.1149, elevationM: 675 },
+    { id: "creekside", name: "Creekside Base", kind: "village", sector: "Creekside", lng: -122.9875, lat: 50.0942, elevationM: 653 },
+    { id: "garbanzo-mid", name: "Olympic Mid-Station", kind: "junction", sector: "Whistler", lng: -122.9542, lat: 50.0968, elevationM: 1310 },
     { id: "roundhouse", name: "Roundhouse Lodge", kind: "hut", sector: "Whistler", lng: -122.9482, lat: 50.0772, elevationM: 1850 },
     { id: "whistler-peak", name: "Whistler Peak", kind: "summit", sector: "Whistler", lng: -122.9565, lat: 50.0598, elevationM: 2182 },
     { id: "harmony-ridge", name: "Harmony Ridge", kind: "lift_top", sector: "Harmony", lng: -122.9261, lat: 50.0688, elevationM: 1960 },
+    { id: "symphony-bowl", name: "Symphony Amphitheatre", kind: "junction", sector: "Harmony", lng: -122.9108, lat: 50.0615, elevationM: 1620 },
     { id: "rendezvous", name: "Rendezvous Lodge", kind: "hut", sector: "Blackcomb", lng: -122.9225, lat: 50.0975, elevationM: 1860 },
-    { id: "blackcomb-peak", name: "7th Heaven / Blackcomb Peak", kind: "summit", sector: "Blackcomb", lng: -122.9052, lat: 50.0884, elevationM: 2284 },
-    { id: "creekside", name: "Creekside Base", kind: "village", sector: "Creekside", lng: -122.9875, lat: 50.0942, elevationM: 653 }
+    { id: "glacier-bowl", name: "Jersey Cream / Glacier Base", kind: "junction", sector: "Blackcomb", lng: -122.9122, lat: 50.0928, elevationM: 1615 },
+    { id: "crystal-hut", name: "Crystal Ridge Hut", kind: "hut", sector: "Blackcomb", lng: -122.9315, lat: 50.1048, elevationM: 1945 },
+    { id: "blackcomb-peak", name: "7th Heaven / Blackcomb Peak", kind: "summit", sector: "Blackcomb", lng: -122.9052, lat: 50.0884, elevationM: 2284 }
   ];
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const edges = [
     createLiftEdge({ id: "wb-whistler-gondola", name: "Whistler Village Gondola", fromNodeId: "whistler-village", toNodeId: "roundhouse", sector: "Whistler", liftType: "gondola", baseWaitMin: 9, closesAt: "15:30" }, nodeMap),
+    createLiftEdge({ id: "wb-fitzsimmons", name: "Fitzsimmons 8 Express", fromNodeId: "whistler-village", toNodeId: "garbanzo-mid", sector: "Whistler", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "wb-garbanzo-express", name: "Garbanzo Express", fromNodeId: "garbanzo-mid", toNodeId: "roundhouse", sector: "Whistler", liftType: "chairlift", baseWaitMin: 5, closesAt: "15:30" }, nodeMap),
     createLiftEdge({ id: "wb-peak-express", name: "Peak Express", fromNodeId: "roundhouse", toNodeId: "whistler-peak", sector: "Whistler", liftType: "chairlift", baseWaitMin: 8, closesAt: "15:15" }, nodeMap),
     createLiftEdge({ id: "wb-harmony-express", name: "Harmony 6 Express", fromNodeId: "roundhouse", toNodeId: "harmony-ridge", sector: "Harmony", liftType: "chairlift", baseWaitMin: 6, closesAt: "15:15" }, nodeMap),
+    createLiftEdge({ id: "wb-symphony-express", name: "Symphony Express", fromNodeId: "symphony-bowl", toNodeId: "harmony-ridge", sector: "Harmony", liftType: "chairlift", baseWaitMin: 4, closesAt: "14:45" }, nodeMap),
     createLiftEdge({ id: "wb-peak2peak", name: "PEAK 2 PEAK Gondola", fromNodeId: "roundhouse", toNodeId: "rendezvous", sector: "Blackcomb", liftType: "gondola", baseWaitMin: 5, closesAt: "15:30" }, nodeMap),
+    createLiftEdge({ id: "wb-peak2peak-return", name: "PEAK 2 PEAK Westbound", fromNodeId: "rendezvous", toNodeId: "roundhouse", sector: "Whistler", liftType: "gondola", baseWaitMin: 5, closesAt: "15:30" }, nodeMap),
     createLiftEdge({ id: "wb-blackcomb-gondola", name: "Blackcomb Gondola", fromNodeId: "whistler-village", toNodeId: "rendezvous", sector: "Blackcomb", liftType: "gondola", baseWaitMin: 7, closesAt: "15:30" }, nodeMap),
     createLiftEdge({ id: "wb-7th-heaven", name: "7th Heaven Express", fromNodeId: "rendezvous", toNodeId: "blackcomb-peak", sector: "Blackcomb", liftType: "chairlift", baseWaitMin: 6, closesAt: "15:00" }, nodeMap),
+    createLiftEdge({ id: "wb-glacier-express", name: "Glacier Express", fromNodeId: "glacier-bowl", toNodeId: "blackcomb-peak", sector: "Blackcomb", liftType: "chairlift", baseWaitMin: 5, closesAt: "15:00" }, nodeMap),
+    createLiftEdge({ id: "wb-crystal-express", name: "Crystal Ridge Express", fromNodeId: "glacier-bowl", toNodeId: "crystal-hut", sector: "Blackcomb", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:15" }, nodeMap),
     createLiftEdge({ id: "wb-creekside-gondola", name: "Creekside Gondola", fromNodeId: "creekside", toNodeId: "roundhouse", sector: "Creekside", liftType: "gondola", baseWaitMin: 5, closesAt: "15:30" }, nodeMap),
-    createPisteEdge({ id: "wb-peak-to-creek", name: "Peak to Creek", number: "4", fromNodeId: "whistler-peak", toNodeId: "creekside", sector: "Creekside", difficulty: "blue" }, nodeMap),
-    createPisteEdge({ id: "wb-whistler-bowl", name: "Whistler Bowl", number: "31", fromNodeId: "whistler-peak", toNodeId: "roundhouse", sector: "Whistler", difficulty: "black" }, nodeMap),
-    createPisteEdge({ id: "wb-harmony-ridge-run", name: "Harmony Piste", number: "18", fromNodeId: "harmony-ridge", toNodeId: "roundhouse", sector: "Harmony", difficulty: "blue" }, nodeMap),
-    createPisteEdge({ id: "wb-burnt-stew", name: "Burnt Stew Trail", number: "22", fromNodeId: "whistler-peak", toNodeId: "harmony-ridge", sector: "Harmony", difficulty: "blue" }, nodeMap),
-    createPisteEdge({ id: "wb-ego-bowl", name: "Ego Bowl", number: "10", fromNodeId: "roundhouse", toNodeId: "whistler-village", sector: "Whistler", difficulty: "green" }, nodeMap),
-    createPisteEdge({ id: "wb-cougar-chutes", name: "Cougar Chutes", number: "72", fromNodeId: "blackcomb-peak", toNodeId: "rendezvous", sector: "Blackcomb", difficulty: "double_black" }, nodeMap),
-    createPisteEdge({ id: "wb-green-line", name: "Green Line", number: "12", fromNodeId: "rendezvous", toNodeId: "whistler-village", sector: "Blackcomb", difficulty: "green" }, nodeMap)
+    createPisteEdge({ id: "wb-peak-to-creek", name: "Peak to Creek", number: "4", fromNodeId: "whistler-peak", toNodeId: "creekside", sector: "Creekside", difficulty: "blue", curveOffset: -2e-3 }, nodeMap),
+    createPisteEdge({ id: "wb-dave-murray", name: "Dave Murray Downhill", number: "1", fromNodeId: "roundhouse", toNodeId: "creekside", sector: "Creekside", difficulty: "black", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "wb-whistler-bowl", name: "Whistler Bowl", number: "31", fromNodeId: "whistler-peak", toNodeId: "roundhouse", sector: "Whistler", difficulty: "black", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "wb-saddle-blue", name: "The Saddle", number: "29", fromNodeId: "whistler-peak", toNodeId: "roundhouse", sector: "Whistler", difficulty: "blue", curveOffset: -13e-4 }, nodeMap),
+    createPisteEdge({ id: "wb-burnt-stew", name: "Burnt Stew Trail", number: "22", fromNodeId: "whistler-peak", toNodeId: "symphony-bowl", sector: "Harmony", difficulty: "green", curveOffset: 16e-4 }, nodeMap),
+    createPisteEdge({ id: "wb-adagio", name: "Adagio Bowl", number: "25", fromNodeId: "harmony-ridge", toNodeId: "symphony-bowl", sector: "Harmony", difficulty: "blue", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "wb-harmony-ridge-run", name: "Harmony Piste", number: "18", fromNodeId: "harmony-ridge", toNodeId: "roundhouse", sector: "Harmony", difficulty: "blue", curveOffset: 12e-4 }, nodeMap),
+    createPisteEdge({ id: "wb-ego-bowl", name: "Upper Whiskey Jack", number: "10", fromNodeId: "roundhouse", toNodeId: "garbanzo-mid", sector: "Whistler", difficulty: "green", curveOffset: 11e-4 }, nodeMap),
+    createPisteEdge({ id: "wb-olympic-run", name: "Olympic Run", number: "6", fromNodeId: "garbanzo-mid", toNodeId: "whistler-village", sector: "Whistler", difficulty: "green", curveOffset: -11e-4 }, nodeMap),
+    createPisteEdge({ id: "wb-cougar-chutes", name: "Cougar Chutes", number: "72", fromNodeId: "blackcomb-peak", toNodeId: "rendezvous", sector: "Blackcomb", difficulty: "double_black", curveOffset: 16e-4 }, nodeMap),
+    createPisteEdge({ id: "wb-spankys-ladder", name: "Spanky's Ladder", number: "80", fromNodeId: "blackcomb-peak", toNodeId: "glacier-bowl", sector: "Blackcomb", difficulty: "yellow", curveOffset: -18e-4 }, nodeMap),
+    createPisteEdge({ id: "wb-cloud-nine", name: "Cloud Nine", number: "64", fromNodeId: "blackcomb-peak", toNodeId: "rendezvous", sector: "Blackcomb", difficulty: "blue", curveOffset: -13e-4 }, nodeMap),
+    createPisteEdge({ id: "wb-ridge-runner", name: "Ridge Runner", number: "51", fromNodeId: "crystal-hut", toNodeId: "glacier-bowl", sector: "Blackcomb", difficulty: "blue", curveOffset: 12e-4 }, nodeMap),
+    createPisteEdge({ id: "wb-crystal-traverse", name: "Crystal Road", number: "50", fromNodeId: "rendezvous", toNodeId: "glacier-bowl", sector: "Blackcomb", difficulty: "green", curveOffset: 9e-4 }, nodeMap),
+    createPisteEdge({ id: "wb-green-line", name: "Green Line", number: "12", fromNodeId: "rendezvous", toNodeId: "whistler-village", sector: "Blackcomb", difficulty: "green", curveOffset: 17e-4 }, nodeMap)
   ];
   return finalizeGraph({
     summary: {
@@ -26021,22 +26638,29 @@ function buildWhistlerBlackcomb() {
       summitElevationM: 2284,
       patrolPhone: "+1 604 935 5555",
       timezone: "America/Vancouver",
-      packSizeKb: 380
+      packSizeKb: 420
     },
     nodes,
     edges,
     pois: [
-      { id: "wb-poi-roundhouse", name: "Roundhouse Lodge", kind: "restaurant", sector: "Whistler", nodeId: "roundhouse", lng: -122.9482, lat: 50.0772, elevationM: 1850, hours: "08:30-15:30", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], summary: "High-alpine food hall with vegan curry bowls and walk-in seating." },
-      { id: "wb-poi-rendezvous", name: "Rendezvous Lodge", kind: "restaurant", sector: "Blackcomb", nodeId: "rendezvous", lng: -122.9225, lat: 50.0975, elevationM: 1860, hours: "08:30-15:30", isOpenNow: true, dietaryTags: ["vegetarian", "gluten_free", "walk_in_friendly"], summary: "Blackcomb hub dining with mountain views." },
+      { id: "wb-poi-roundhouse", name: "Roundhouse Lodge", kind: "restaurant", sector: "Whistler", nodeId: "roundhouse", lng: -122.9482, lat: 50.0772, elevationM: 1850, hours: "08:30-15:30", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "Pacific Tofu Coconut Curry & Quinoa Bowl", summary: "Gondola-top food hall reachable by sightseers with vegan curry bowls and walk-in seating." },
+      { id: "wb-poi-rendezvous", name: "Rendezvous Lodge", kind: "restaurant", sector: "Blackcomb", nodeId: "rendezvous", lng: -122.9225, lat: 50.0975, elevationM: 1860, hours: "08:30-15:30", isOpenNow: true, dietaryTags: ["vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "Okanagan Squash Bisque & Three-Cheese Gratin", summary: "Blackcomb PEAK 2 PEAK hub dining with panoramic mountain views." },
+      { id: "wb-poi-christines", name: "Christine's on Blackcomb", kind: "restaurant", sector: "Blackcomb", nodeId: "rendezvous", lng: -122.9222, lat: 50.0977, elevationM: 1860, hours: "11:00-15:00", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free"], pedestrianAccessible: true, specialtyDish: "Wild BC Mushroom Risotto & Truffle Polenta (Reservations)", summary: "Full-service white-tablecloth dining room inside Rendezvous; reservations recommended." },
+      { id: "wb-poi-crystal", name: "Crystal Hut", kind: "restaurant", sector: "Blackcomb", nodeId: "crystal-hut", lng: -122.9315, lat: 50.1048, elevationM: 1945, hours: "09:30-15:00", isOpenNow: true, dietaryTags: ["vegetarian", "walk_in_friendly"], pedestrianAccessible: false, specialtyDish: "Famous Belgian Berry & Maple Waffles", summary: "Rustic log cabin perched atop Crystal Ridge serving fresh hot waffles." },
+      { id: "wb-poi-wc-roundhouse", name: "Roundhouse Gondola Restrooms", kind: "restroom", sector: "Whistler", nodeId: "roundhouse", lng: -122.948, lat: 50.077, elevationM: 1850, hours: "08:30-16:00", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Main Whistler gondola & PEAK 2 PEAK terminal restrooms." },
+      { id: "wb-poi-wc-rendezvous", name: "Rendezvous Station WC", kind: "restroom", sector: "Blackcomb", nodeId: "rendezvous", lng: -122.9227, lat: 50.0973, elevationM: 1860, hours: "08:30-16:00", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Blackcomb Gondola & PEAK 2 PEAK public restrooms and warming lobby." },
+      { id: "wb-poi-view-peak", name: "Top of the World Summit Viewpoint 2182m", kind: "viewpoint", sector: "Whistler", nodeId: "whistler-peak", lng: -122.9565, lat: 50.0598, elevationM: 2182, hours: "09:00-15:15", isOpenNow: true, dietaryTags: [], pedestrianAccessible: false, summary: "Cloudraker Skybridge & Coast Mountains panorama overlooking Black Tusk." },
       { id: "wb-poi-patrol", name: "Whistler Ski Patrol", kind: "patrol", sector: "Whistler", nodeId: "roundhouse", lng: -122.9482, lat: 50.0772, elevationM: 1850, hours: "08:00-16:30", isOpenNow: true, phone: "+1 604 935 5555", dietaryTags: [], summary: "Central Whistler patrol & rescue dispatch." }
     ],
     weather: [
       { sector: "Whistler", summitTempC: -8, baseTempC: 1, windKmh: 24, windDirection: "SW", visibilityKm: 14, snowDepthCm: 280, newSnow24hCm: 22, avalancheLevel: 3 },
+      { sector: "Harmony", summitTempC: -9, baseTempC: -2, windKmh: 28, windDirection: "SW", visibilityKm: 13, snowDepthCm: 290, newSnow24hCm: 24, avalancheLevel: 3 },
       { sector: "Blackcomb", summitTempC: -9, baseTempC: 1, windKmh: 26, windDirection: "SW", visibilityKm: 15, snowDepthCm: 295, newSnow24hCm: 24, avalancheLevel: 3 }
     ],
     webcams: [
       { id: "wb-cam-roundhouse", name: "Roundhouse Deck", sector: "Whistler", elevationM: 1850, visibility: "Partly Cloudy", windKmh: 22, tempC: -5, updatedAt: "2m ago", skyHue: "#7dd3fc" },
-      { id: "wb-cam-peak", name: "Whistler Peak", sector: "Whistler", elevationM: 2182, visibility: "Snowing", windKmh: 34, tempC: -8, updatedAt: "1m ago", skyHue: "#94a3b8" }
+      { id: "wb-cam-peak", name: "Whistler Peak", sector: "Whistler", elevationM: 2182, visibility: "Snowing", windKmh: 34, tempC: -8, updatedAt: "1m ago", skyHue: "#94a3b8" },
+      { id: "wb-cam-7th", name: "7th Heaven Ridge", sector: "Blackcomb", elevationM: 2284, visibility: "Clear", windKmh: 25, tempC: -9, updatedAt: "3m ago", skyHue: "#38bdf8" }
     ],
     peaks: [
       { name: "Whistler Peak", lng: -122.9565, lat: 50.0598, elevationM: 2182 },
@@ -26050,23 +26674,40 @@ function buildVail() {
     { id: "lionshead", name: "Lionshead Village", kind: "village", sector: "Front Side", lng: -106.391, lat: 39.6431, elevationM: 2480 },
     { id: "mid-vail", name: "Mid-Vail", kind: "hut", sector: "Front Side", lng: -106.3645, lat: 39.6222, elevationM: 3124 },
     { id: "eagle-nest", name: "Eagle's Nest", kind: "hut", sector: "Front Side", lng: -106.3855, lat: 39.6185, elevationM: 3150 },
+    { id: "game-creek", name: "Game Creek Bowl Base", kind: "junction", sector: "Front Side", lng: -106.3925, lat: 39.6052, elevationM: 2990 },
     { id: "mountaintop", name: "Mountaintop", kind: "summit", sector: "Back Bowls", lng: -106.3578, lat: 39.6062, elevationM: 3433 },
     { id: "sun-up-bowl", name: "Sun Up Bowl Base", kind: "junction", sector: "Back Bowls", lng: -106.3425, lat: 39.596, elevationM: 3020 },
+    { id: "two-elk", name: "Two Elk Lodge", kind: "hut", sector: "China Bowl", lng: -106.3255, lat: 39.6085, elevationM: 3426 },
+    { id: "china-bowl-base", name: "China Bowl & Tea Cup Base", kind: "lift_base", sector: "China Bowl", lng: -106.3248, lat: 39.5968, elevationM: 2985 },
+    { id: "earls-bowl", name: "Pete's & Earl's Base", kind: "lift_base", sector: "Blue Sky Basin", lng: -106.3145, lat: 39.5865, elevationM: 3060 },
     { id: "petes-express", name: "Blue Sky Basin", kind: "summit", sector: "Blue Sky Basin", lng: -106.329, lat: 39.584, elevationM: 3527 }
   ];
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const edges = [
     createLiftEdge({ id: "vail-gondola-one", name: "Gondola One", fromNodeId: "vail-village", toNodeId: "mid-vail", sector: "Front Side", liftType: "gondola", baseWaitMin: 8, closesAt: "16:00" }, nodeMap),
     createLiftEdge({ id: "vail-eagle-bahn", name: "Eagle Bahn Gondola", fromNodeId: "lionshead", toNodeId: "eagle-nest", sector: "Front Side", liftType: "gondola", baseWaitMin: 7, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "vail-game-creek-express", name: "Game Creek Express #7", fromNodeId: "game-creek", toNodeId: "eagle-nest", sector: "Front Side", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:30" }, nodeMap),
     createLiftEdge({ id: "vail-mountaintop-express", name: "Mountaintop Express #4", fromNodeId: "mid-vail", toNodeId: "mountaintop", sector: "Front Side", liftType: "chairlift", baseWaitMin: 6, closesAt: "15:45" }, nodeMap),
     createLiftEdge({ id: "vail-sun-up-express", name: "Sun Up Express #9", fromNodeId: "sun-up-bowl", toNodeId: "mountaintop", sector: "Back Bowls", liftType: "chairlift", baseWaitMin: 5, closesAt: "15:15" }, nodeMap),
+    createLiftEdge({ id: "vail-tea-cup-express", name: "Tea Cup Express #36", fromNodeId: "china-bowl-base", toNodeId: "mountaintop", sector: "China Bowl", liftType: "chairlift", baseWaitMin: 5, closesAt: "15:15" }, nodeMap),
+    createLiftEdge({ id: "vail-orient-express", name: "Orient Express #21", fromNodeId: "china-bowl-base", toNodeId: "two-elk", sector: "China Bowl", liftType: "chairlift", baseWaitMin: 5, closesAt: "15:00" }, nodeMap),
     createLiftEdge({ id: "vail-skyline-express", name: "Skyline Express #37", fromNodeId: "sun-up-bowl", toNodeId: "petes-express", sector: "Blue Sky Basin", liftType: "chairlift", baseWaitMin: 5, closesAt: "15:00" }, nodeMap),
-    createPisteEdge({ id: "vail-riva-ridge", name: "Riva Ridge", number: "4", fromNodeId: "mid-vail", toNodeId: "vail-village", sector: "Front Side", difficulty: "black" }, nodeMap),
-    createPisteEdge({ id: "vail-lionshead-green", name: "Born Free", number: "2", fromNodeId: "eagle-nest", toNodeId: "lionshead", sector: "Front Side", difficulty: "blue" }, nodeMap),
-    createPisteEdge({ id: "vail-swingsville", name: "Swingsville", number: "1", fromNodeId: "mountaintop", toNodeId: "mid-vail", sector: "Front Side", difficulty: "blue" }, nodeMap),
-    createPisteEdge({ id: "vail-cappuccino", name: "Simba", number: "6", fromNodeId: "eagle-nest", toNodeId: "mid-vail", sector: "Front Side", difficulty: "blue" }, nodeMap),
-    createPisteEdge({ id: "vail-sleepytime", name: "Sleepytime Road", number: "15", fromNodeId: "mountaintop", toNodeId: "sun-up-bowl", sector: "Back Bowls", difficulty: "blue" }, nodeMap),
-    createPisteEdge({ id: "vail-lovers-leap", name: "Lover's Leap", number: "31", fromNodeId: "petes-express", toNodeId: "sun-up-bowl", sector: "Blue Sky Basin", difficulty: "double_black" }, nodeMap)
+    createLiftEdge({ id: "vail-petes-express-lift", name: "Pete's Express #39", fromNodeId: "earls-bowl", toNodeId: "petes-express", sector: "Blue Sky Basin", liftType: "chairlift", baseWaitMin: 4, closesAt: "14:45" }, nodeMap),
+    createPisteEdge({ id: "vail-riva-ridge", name: "Riva Ridge", number: "4", fromNodeId: "mid-vail", toNodeId: "vail-village", sector: "Front Side", difficulty: "black", curveOffset: 16e-4 }, nodeMap),
+    createPisteEdge({ id: "vail-bear-tree", name: "Bear Tree", number: "3", fromNodeId: "mid-vail", toNodeId: "vail-village", sector: "Front Side", difficulty: "blue", curveOffset: -14e-4 }, nodeMap),
+    createPisteEdge({ id: "vail-lionshead-green", name: "Born Free", number: "2", fromNodeId: "eagle-nest", toNodeId: "lionshead", sector: "Front Side", difficulty: "blue", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "vail-lost-boy", name: "Lost Boy", number: "9", fromNodeId: "eagle-nest", toNodeId: "game-creek", sector: "Front Side", difficulty: "blue", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "vail-swingsville", name: "Swingsville", number: "1", fromNodeId: "mountaintop", toNodeId: "mid-vail", sector: "Front Side", difficulty: "blue", curveOffset: 13e-4 }, nodeMap),
+    createPisteEdge({ id: "vail-ridge-route", name: "Ridge Route", number: "11", fromNodeId: "mountaintop", toNodeId: "eagle-nest", sector: "Front Side", difficulty: "blue", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "vail-cappuccino", name: "Simba", number: "6", fromNodeId: "eagle-nest", toNodeId: "mid-vail", sector: "Front Side", difficulty: "blue", curveOffset: 11e-4 }, nodeMap),
+    createPisteEdge({ id: "vail-two-elk-traverse", name: "Sleepytime Crest", number: "14", fromNodeId: "mountaintop", toNodeId: "two-elk", sector: "China Bowl", difficulty: "green", curveOffset: 1e-3 }, nodeMap),
+    createPisteEdge({ id: "vail-sleepytime", name: "Sleepytime Road", number: "15", fromNodeId: "mountaintop", toNodeId: "sun-up-bowl", sector: "Back Bowls", difficulty: "blue", curveOffset: -14e-4 }, nodeMap),
+    createPisteEdge({ id: "vail-forever", name: "Forever", number: "18", fromNodeId: "mountaintop", toNodeId: "sun-up-bowl", sector: "Back Bowls", difficulty: "black", curveOffset: 16e-4 }, nodeMap),
+    createPisteEdge({ id: "vail-poppyfields", name: "Poppyfields", number: "22", fromNodeId: "two-elk", toNodeId: "china-bowl-base", sector: "China Bowl", difficulty: "blue", curveOffset: -13e-4 }, nodeMap),
+    createPisteEdge({ id: "vail-genghis-khan", name: "Genghis Khan", number: "25", fromNodeId: "two-elk", toNodeId: "china-bowl-base", sector: "China Bowl", difficulty: "black", curveOffset: 17e-4 }, nodeMap),
+    createPisteEdge({ id: "vail-lovers-leap", name: "Lover's Leap", number: "31", fromNodeId: "petes-express", toNodeId: "sun-up-bowl", sector: "Blue Sky Basin", difficulty: "double_black", curveOffset: 17e-4 }, nodeMap),
+    createPisteEdge({ id: "vail-cloud-9", name: "Cloud 9", number: "35", fromNodeId: "petes-express", toNodeId: "china-bowl-base", sector: "Blue Sky Basin", difficulty: "blue", curveOffset: -15e-4 }, nodeMap),
+    createPisteEdge({ id: "vail-grand-review", name: "Grand Review", number: "39", fromNodeId: "petes-express", toNodeId: "earls-bowl", sector: "Blue Sky Basin", difficulty: "blue", curveOffset: 14e-4 }, nodeMap)
   ];
   return finalizeGraph({
     summary: {
@@ -26075,29 +26716,38 @@ function buildVail() {
       region: "Colorado",
       country: "USA",
       continent: "NA",
-      center: [-106.365, 39.618],
+      center: [-106.355, 39.612],
       baseElevationM: 2475,
       summitElevationM: 3527,
       patrolPhone: "+1 970 754 3000",
       timezone: "America/Denver",
-      packSizeKb: 360
+      packSizeKb: 410
     },
     nodes,
     edges,
     pois: [
-      { id: "vail-poi-mid", name: "Mid-Vail Terrace", kind: "restaurant", sector: "Front Side", nodeId: "mid-vail", lng: -106.3645, lat: 39.6222, elevationM: 3124, hours: "08:30-15:30", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], summary: "Central slope-side lodge with plant-based chili and walk-in deck." },
+      { id: "vail-poi-mid", name: "Mid-Vail Terrace", kind: "restaurant", sector: "Front Side", nodeId: "mid-vail", lng: -106.3645, lat: 39.6222, elevationM: 3124, hours: "08:30-15:30", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "Colorado Three-Bean Vegan Chili & Baked Sweet Potato", summary: "Central Gondola One lodge with plant-based chili, GF options, and sightseeing deck." },
+      { id: "vail-poi-two-elk", name: "Two Elk Lodge", kind: "restaurant", sector: "China Bowl", nodeId: "two-elk", lng: -106.3255, lat: 39.6085, elevationM: 3426, hours: "09:30-15:00", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "walk_in_friendly"], pedestrianAccessible: false, specialtyDish: "Roasted Pobleno & Jackfruit Tacos overlooking China Bowl", summary: "Iconic timber lodge perched above China Bowl & Blue Sky Basin." },
+      { id: "vail-poi-bistro14", name: "Bistro Fourteen at Eagle's Nest", kind: "restaurant", sector: "Front Side", nodeId: "eagle-nest", lng: -106.3855, lat: 39.6185, elevationM: 3150, hours: "11:00-16:00", isOpenNow: true, dietaryTags: ["vegetarian", "gluten_free"], pedestrianAccessible: true, specialtyDish: "Rocky Mountain Wild Mushroom Polenta (Table Service)", summary: "Eagle Bahn Gondola summit restaurant ideal for meeting sightseeing family; reservations suggested." },
+      { id: "vail-poi-wc-mid", name: "Mid-Vail Gondola Restrooms", kind: "restroom", sector: "Front Side", nodeId: "mid-vail", lng: -106.3643, lat: 39.6224, elevationM: 3124, hours: "08:30-16:15", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Lower-level heated restrooms and water bottle refill at Gondola One." },
+      { id: "vail-poi-wc-two-elk", name: "Two Elk Pass Restrooms", kind: "restroom", sector: "China Bowl", nodeId: "two-elk", lng: -106.3253, lat: 39.6083, elevationM: 3426, hours: "09:00-15:15", isOpenNow: true, dietaryTags: [], pedestrianAccessible: false, summary: "Back Bowls & China Bowl crest public restrooms." },
+      { id: "vail-poi-view-bsb", name: "Blue Sky Basin Gore Range Overlook", kind: "viewpoint", sector: "Blue Sky Basin", nodeId: "petes-express", lng: -106.329, lat: 39.584, elevationM: 3527, hours: "09:30-14:45", isOpenNow: true, dietaryTags: [], pedestrianAccessible: false, summary: "3527m panorama facing the jagged Gore Range and Mount of the Holy Cross." },
       { id: "vail-poi-patrol", name: "Vail Ski Patrol HQ", kind: "patrol", sector: "Back Bowls", nodeId: "mountaintop", lng: -106.3578, lat: 39.6062, elevationM: 3433, hours: "08:00-16:30", isOpenNow: true, phone: "+1 970 754 3000", dietaryTags: [], summary: "Mountaintop patrol and Back Bowls avalanche dispatch." }
     ],
     weather: [
       { sector: "Front Side", summitTempC: -7, baseTempC: -1, windKmh: 16, windDirection: "W", visibilityKm: 25, snowDepthCm: 190, newSnow24hCm: 14, avalancheLevel: 2 },
-      { sector: "Back Bowls", summitTempC: -10, baseTempC: -4, windKmh: 24, windDirection: "NW", visibilityKm: 20, snowDepthCm: 215, newSnow24hCm: 18, avalancheLevel: 3 }
+      { sector: "Back Bowls", summitTempC: -10, baseTempC: -4, windKmh: 24, windDirection: "NW", visibilityKm: 20, snowDepthCm: 215, newSnow24hCm: 18, avalancheLevel: 3 },
+      { sector: "China Bowl", summitTempC: -9, baseTempC: -3, windKmh: 22, windDirection: "NW", visibilityKm: 22, snowDepthCm: 210, newSnow24hCm: 17, avalancheLevel: 3 },
+      { sector: "Blue Sky Basin", summitTempC: -11, baseTempC: -5, windKmh: 26, windDirection: "NW", visibilityKm: 19, snowDepthCm: 228, newSnow24hCm: 20, avalancheLevel: 3 }
     ],
     webcams: [
       { id: "vail-cam-mid", name: "Mid-Vail", sector: "Front Side", elevationM: 3124, visibility: "Clear", windKmh: 15, tempC: -6, updatedAt: "3m ago", skyHue: "#38bdf8" },
-      { id: "vail-cam-bowls", name: "Sun Up Bowl", sector: "Back Bowls", elevationM: 3433, visibility: "Clear", windKmh: 24, tempC: -10, updatedAt: "2m ago", skyHue: "#60a5fa" }
+      { id: "vail-cam-bowls", name: "Sun Up Bowl", sector: "Back Bowls", elevationM: 3433, visibility: "Clear", windKmh: 24, tempC: -10, updatedAt: "2m ago", skyHue: "#60a5fa" },
+      { id: "vail-cam-bluesky", name: "Blue Sky Basin", sector: "Blue Sky Basin", elevationM: 3527, visibility: "Partly Cloudy", windKmh: 26, tempC: -11, updatedAt: "1m ago", skyHue: "#7dd3fc" }
     ],
     peaks: [
-      { name: "Blue Sky Basin", lng: -106.329, lat: 39.584, elevationM: 3527 }
+      { name: "Blue Sky Basin", lng: -106.329, lat: 39.584, elevationM: 3527 },
+      { name: "Two Elk Crest", lng: -106.3255, lat: 39.6085, elevationM: 3426 }
     ]
   });
 }
@@ -26108,7 +26758,12 @@ function buildChamonix() {
     { id: "aiguille-du-midi", name: "Aiguille du Midi", kind: "summit", sector: "Aiguille du Midi", lng: 6.8874, lat: 45.8788, elevationM: 3842 },
     { id: "planpraz", name: "Planpraz", kind: "lift_top", sector: "Br\xE9vent", lng: 6.8542, lat: 45.9325, elevationM: 1999 },
     { id: "brevent", name: "Le Br\xE9vent", kind: "summit", sector: "Br\xE9vent", lng: 6.8375, lat: 45.9332, elevationM: 2525 },
-    { id: "flegere", name: "La Fl\xE9g\xE8re", kind: "hut", sector: "Fl\xE9g\xE8re", lng: 6.885, lat: 45.9602, elevationM: 1877 }
+    { id: "les-praz", name: "Les Praz de Chamonix", kind: "lift_base", sector: "Fl\xE9g\xE8re", lng: 6.8888, lat: 45.9415, elevationM: 1060 },
+    { id: "flegere", name: "La Fl\xE9g\xE8re", kind: "hut", sector: "Fl\xE9g\xE8re", lng: 6.885, lat: 45.9602, elevationM: 1877 },
+    { id: "index-flegere", name: "L'Index", kind: "lift_top", sector: "Fl\xE9g\xE8re", lng: 6.8725, lat: 45.9695, elevationM: 2385 },
+    { id: "argentiere", name: "Argenti\xE8re Grands Montets Base", kind: "village", sector: "Grands Montets", lng: 6.9265, lat: 45.9815, elevationM: 1252 },
+    { id: "lognan", name: "Refuge de Lognan", kind: "hut", sector: "Grands Montets", lng: 6.9425, lat: 45.9658, elevationM: 1972 },
+    { id: "bochard", name: "Bochard & Grands Montets Ridge", kind: "summit", sector: "Grands Montets", lng: 6.9562, lat: 45.9518, elevationM: 2766 }
   ];
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const edges = [
@@ -26117,10 +26772,23 @@ function buildChamonix() {
     createLiftEdge({ id: "cham-planpraz", name: "Planpraz Gondola", fromNodeId: "chamonix-town", toNodeId: "planpraz", sector: "Br\xE9vent", liftType: "gondola", baseWaitMin: 6, closesAt: "16:15" }, nodeMap),
     createLiftEdge({ id: "cham-brevent", name: "Br\xE9vent Cable Car", fromNodeId: "planpraz", toNodeId: "brevent", sector: "Br\xE9vent", liftType: "cable_car", baseWaitMin: 7, closesAt: "16:00" }, nodeMap),
     createLiftEdge({ id: "cham-liaison", name: "Liaison Br\xE9vent-Fl\xE9g\xE8re", fromNodeId: "planpraz", toNodeId: "flegere", sector: "Fl\xE9g\xE8re", liftType: "gondola", baseWaitMin: 5, closesAt: "16:00" }, nodeMap),
-    createPisteEdge({ id: "cham-vallee-blanche", name: "Vall\xE9e Blanche", number: "VB", fromNodeId: "aiguille-du-midi", toNodeId: "chamonix-town", sector: "Aiguille du Midi", difficulty: "yellow" }, nodeMap),
-    createPisteEdge({ id: "cham-charles-bozon", name: "Charles Bozon", number: "12", fromNodeId: "brevent", toNodeId: "planpraz", sector: "Br\xE9vent", difficulty: "black" }, nodeMap),
-    createPisteEdge({ id: "cham-blanchots", name: "Les Blanchots", number: "4", fromNodeId: "planpraz", toNodeId: "chamonix-town", sector: "Br\xE9vent", difficulty: "blue" }, nodeMap),
-    createPisteEdge({ id: "cham-flegere-blue", name: "Trappe Blue", number: "6", fromNodeId: "flegere", toNodeId: "planpraz", sector: "Fl\xE9g\xE8re", difficulty: "blue" }, nodeMap)
+    createLiftEdge({ id: "cham-flegere-gondola", name: "Fl\xE9g\xE8re Gondola", fromNodeId: "les-praz", toNodeId: "flegere", sector: "Fl\xE9g\xE8re", liftType: "gondola", baseWaitMin: 5, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "cham-index-chair", name: "Index Express", fromNodeId: "flegere", toNodeId: "index-flegere", sector: "Fl\xE9g\xE8re", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "cham-valley-rail", name: "Mont-Blanc Express Ski Train", fromNodeId: "les-praz", toNodeId: "argentiere", sector: "Grands Montets", liftType: "funicular", baseWaitMin: 5, closesAt: "17:00" }, nodeMap),
+    createLiftEdge({ id: "cham-plan-joran", name: "Plan Joran Gondola", fromNodeId: "argentiere", toNodeId: "lognan", sector: "Grands Montets", liftType: "gondola", baseWaitMin: 6, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "cham-bochard-gondola", name: "Bochard Gondola", fromNodeId: "lognan", toNodeId: "bochard", sector: "Grands Montets", liftType: "gondola", baseWaitMin: 7, closesAt: "15:45" }, nodeMap),
+    createPisteEdge({ id: "cham-vallee-blanche", name: "Vall\xE9e Blanche", number: "VB", fromNodeId: "aiguille-du-midi", toNodeId: "chamonix-town", sector: "Aiguille du Midi", difficulty: "yellow", curveOffset: 22e-4 }, nodeMap),
+    createPisteEdge({ id: "cham-charles-bozon", name: "Charles Bozon", number: "12", fromNodeId: "brevent", toNodeId: "planpraz", sector: "Br\xE9vent", difficulty: "black", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "cham-cornu-red", name: "Vioz Panorama", number: "8", fromNodeId: "brevent", toNodeId: "planpraz", sector: "Br\xE9vent", difficulty: "red", curveOffset: -13e-4 }, nodeMap),
+    createPisteEdge({ id: "cham-blanchots", name: "Les Blanchots / Nants", number: "4", fromNodeId: "planpraz", toNodeId: "chamonix-town", sector: "Br\xE9vent", difficulty: "blue", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "cham-flegere-blue", name: "Trappe Liaison", number: "6", fromNodeId: "flegere", toNodeId: "planpraz", sector: "Fl\xE9g\xE8re", difficulty: "blue", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "cham-crochues", name: "Combe Lachenal", number: "15", fromNodeId: "index-flegere", toNodeId: "flegere", sector: "Fl\xE9g\xE8re", difficulty: "red", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "cham-praz-descent", name: "Praz Forest Trail", number: "5", fromNodeId: "flegere", toNodeId: "les-praz", sector: "Fl\xE9g\xE8re", difficulty: "red", curveOffset: -14e-4 }, nodeMap),
+    createPisteEdge({ id: "cham-praz-chamonix", name: "Arve Valley Glide", number: "1", fromNodeId: "les-praz", toNodeId: "chamonix-town", sector: "Chamonix Valley", difficulty: "green", curveOffset: 9e-4 }, nodeMap),
+    createPisteEdge({ id: "cham-bochard-piste", name: "Bochard Glacier Red", number: "21", fromNodeId: "bochard", toNodeId: "lognan", sector: "Grands Montets", difficulty: "red", curveOffset: 16e-4 }, nodeMap),
+    createPisteEdge({ id: "cham-pylones", name: "Pointe de Vue", number: "26", fromNodeId: "bochard", toNodeId: "lognan", sector: "Grands Montets", difficulty: "black", curveOffset: -17e-4 }, nodeMap),
+    createPisteEdge({ id: "cham-pierre-a-ric", name: "Pierre \xE0 Ric", number: "19", fromNodeId: "lognan", toNodeId: "argentiere", sector: "Grands Montets", difficulty: "red", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "cham-argentiere-praz", name: "Bois du Bouchet Cross", number: "2", fromNodeId: "argentiere", toNodeId: "les-praz", sector: "Grands Montets", difficulty: "blue", curveOffset: -12e-4 }, nodeMap)
   ];
   return finalizeGraph({
     summary: {
@@ -26129,55 +26797,82 @@ function buildChamonix() {
       region: "Haute-Savoie",
       country: "France",
       continent: "EU",
-      center: [6.869, 45.924],
+      center: [6.885, 45.932],
       baseElevationM: 1035,
       summitElevationM: 3842,
       patrolPhone: "+33 4 50 53 16 89",
       airRescuePhone: "112",
       timezone: "Europe/Paris",
-      packSizeKb: 350
+      packSizeKb: 410
     },
     nodes,
     edges,
     pois: [
-      { id: "cham-poi-berg", name: "La Bergerie de Planpraz", kind: "restaurant", sector: "Br\xE9vent", nodeId: "planpraz", lng: 6.8542, lat: 45.9325, elevationM: 1999, hours: "09:00-16:00", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], summary: "Mont-Blanc panorama terrace with Savoyard & plant-based plates." },
+      { id: "cham-poi-berg", name: "La Bergerie de Planpraz", kind: "restaurant", sector: "Br\xE9vent", nodeId: "planpraz", lng: 6.8542, lat: 45.9325, elevationM: 1999, hours: "09:00-16:00", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "Roasted Squash & Buckwheat Crozets Bowl", summary: "Mont-Blanc panorama gondola terrace with Savoyard & plant-based plates." },
+      { id: "cham-poi-lognan", name: "Refuge de Lognan (Grands Montets)", kind: "restaurant", sector: "Grands Montets", nodeId: "lognan", lng: 6.9425, lat: 45.9658, elevationM: 1972, hours: "09:30-15:45", isOpenNow: true, dietaryTags: ["vegetarian", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "Argenti\xE8re Glacier Soup & Toasted Beaufort Tartine", summary: "Sunny Grands Montets mid-mountain terrace beneath the Argenti\xE8re Glacier." },
+      { id: "cham-poi-3842", name: "Le 3842 Summit Restaurant", kind: "restaurant", sector: "Aiguille du Midi", nodeId: "aiguille-du-midi", lng: 6.8874, lat: 45.8788, elevationM: 3842, hours: "11:30-15:00", isOpenNow: true, dietaryTags: ["vegetarian", "gluten_free"], pedestrianAccessible: true, specialtyDish: "High-Alpine Chestnut Velout\xE9 (Reservations)", summary: "Cable-car summit restaurant overlooking Mont Blanc; lunch reservations required." },
+      { id: "cham-poi-wc-planpraz", name: "Planpraz Gondola Restrooms", kind: "restroom", sector: "Br\xE9vent", nodeId: "planpraz", lng: 6.8545, lat: 45.9327, elevationM: 1999, hours: "08:45-16:30", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Heated Planpraz gondola & Br\xE9vent cable car terminal WC." },
+      { id: "cham-poi-wc-lognan", name: "Lognan Grands Montets WC", kind: "restroom", sector: "Grands Montets", nodeId: "lognan", lng: 6.9422, lat: 45.966, elevationM: 1972, hours: "08:45-16:15", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Plan Joran & Bochard transfer terminal public restrooms." },
+      { id: "cham-poi-view-midi", name: "Aiguille du Midi Step Into the Void 3842m", kind: "viewpoint", sector: "Aiguille du Midi", nodeId: "aiguille-du-midi", lng: 6.8876, lat: 45.8786, elevationM: 3842, hours: "08:30-15:30", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Glass skywalk suspended above the Bossons and Mer de Glace glaciers." },
       { id: "cham-poi-pghm", name: "PGHM Chamonix Rescue", kind: "patrol", sector: "Aiguille du Midi", nodeId: "plan-de-laiguille", lng: 6.8855, lat: 45.9012, elevationM: 2317, hours: "08:00-18:00", isOpenNow: true, phone: "+33 4 50 53 16 89", dietaryTags: [], summary: "High-mountain rescue & ski patrol." }
     ],
     weather: [
       { sector: "Br\xE9vent", summitTempC: -6, baseTempC: 3, windKmh: 19, windDirection: "W", visibilityKm: 20, snowDepthCm: 195, newSnow24hCm: 15, avalancheLevel: 3 },
+      { sector: "Fl\xE9g\xE8re", summitTempC: -6, baseTempC: 2, windKmh: 18, windDirection: "W", visibilityKm: 20, snowDepthCm: 205, newSnow24hCm: 16, avalancheLevel: 3 },
+      { sector: "Grands Montets", summitTempC: -11, baseTempC: -1, windKmh: 28, windDirection: "NW", visibilityKm: 16, snowDepthCm: 295, newSnow24hCm: 24, avalancheLevel: 3 },
       { sector: "Aiguille du Midi", summitTempC: -15, baseTempC: -4, windKmh: 42, windDirection: "NW", visibilityKm: 12, snowDepthCm: 360, newSnow24hCm: 28, avalancheLevel: 4 }
     ],
     webcams: [
       { id: "cham-cam-midi", name: "Aiguille du Midi", sector: "Aiguille du Midi", elevationM: 3842, visibility: "Partly Cloudy", windKmh: 42, tempC: -15, updatedAt: "2m ago", skyHue: "#93c5fd" },
-      { id: "cham-cam-brevent", name: "Le Br\xE9vent", sector: "Br\xE9vent", elevationM: 2525, visibility: "Clear", windKmh: 19, tempC: -6, updatedAt: "3m ago", skyHue: "#38bdf8" }
+      { id: "cham-cam-brevent", name: "Le Br\xE9vent", sector: "Br\xE9vent", elevationM: 2525, visibility: "Clear", windKmh: 19, tempC: -6, updatedAt: "3m ago", skyHue: "#38bdf8" },
+      { id: "cham-cam-gm", name: "Grands Montets Bochard", sector: "Grands Montets", elevationM: 2766, visibility: "Clear", windKmh: 28, tempC: -11, updatedAt: "2m ago", skyHue: "#60a5fa" }
     ],
     peaks: [
       { name: "Mont Blanc", lng: 6.8652, lat: 45.8326, elevationM: 4807 },
-      { name: "Aiguille du Midi", lng: 6.8874, lat: 45.8788, elevationM: 3842 }
+      { name: "Aiguille du Midi", lng: 6.8874, lat: 45.8788, elevationM: 3842 },
+      { name: "Les Grands Montets", lng: 6.9562, lat: 45.9518, elevationM: 3275 }
     ]
   });
 }
 function buildStAnton() {
   const nodes = [
     { id: "st-anton-village", name: "St. Anton am Arlberg", kind: "village", sector: "Galzig", lng: 10.2637, lat: 47.1296, elevationM: 1304 },
+    { id: "gampen", name: "Gampen", kind: "hut", sector: "Kapall", lng: 10.2518, lat: 47.1392, elevationM: 1850 },
+    { id: "kapall", name: "Kapall Summit", kind: "lift_top", sector: "Kapall", lng: 10.2442, lat: 47.1495, elevationM: 2330 },
     { id: "galzig", name: "Galzig", kind: "lift_top", sector: "Galzig", lng: 10.2335, lat: 47.1312, elevationM: 2185 },
+    { id: "schindlergrat", name: "Schindlergrat", kind: "lift_top", sector: "Valluga", lng: 10.2055, lat: 47.1465, elevationM: 2660 },
     { id: "valluga-1", name: "Valluga Station I", kind: "junction", sector: "Valluga", lng: 10.2145, lat: 47.152, elevationM: 2650 },
     { id: "valluga-peak", name: "Valluga II Summit", kind: "summit", sector: "Valluga", lng: 10.2122, lat: 47.1578, elevationM: 2811 },
     { id: "st-christoph", name: "St. Christoph", kind: "hut", sector: "Galzig", lng: 10.213, lat: 47.1275, elevationM: 1793 },
+    { id: "alpe-rauz", name: "Alpe Rauz (Flexenbahn Hub)", kind: "lift_base", sector: "Flexen-Z\xFCrs", lng: 10.1912, lat: 47.1395, elevationM: 1620 },
+    { id: "trittkopf", name: "Trittkopf Flexenbahn Top", kind: "summit", sector: "Flexen-Z\xFCrs", lng: 10.1755, lat: 47.1612, elevationM: 2423 },
     { id: "rendl", name: "Rendl Beach", kind: "hut", sector: "Rendl", lng: 10.267, lat: 47.1145, elevationM: 2030 }
   ];
   const nodeMap = new Map(nodes.map((n) => [n.id, n]));
   const edges = [
     createLiftEdge({ id: "sa-galzigbahn", name: "Galzigbahn", fromNodeId: "st-anton-village", toNodeId: "galzig", sector: "Galzig", liftType: "gondola", baseWaitMin: 7, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "sa-gampenbahn", name: "Nasserein-Gampen Gondola", fromNodeId: "st-anton-village", toNodeId: "gampen", sector: "Kapall", liftType: "gondola", baseWaitMin: 5, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "sa-kapallbahn", name: "Kapallbahn", fromNodeId: "gampen", toNodeId: "kapall", sector: "Kapall", liftType: "chairlift", baseWaitMin: 4, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "sa-schindlergratbahn", name: "Schindlergratbahn", fromNodeId: "galzig", toNodeId: "schindlergrat", sector: "Valluga", liftType: "gondola", baseWaitMin: 6, closesAt: "15:45" }, nodeMap),
     createLiftEdge({ id: "sa-valluga-1", name: "Vallugabahn I", fromNodeId: "galzig", toNodeId: "valluga-1", sector: "Valluga", liftType: "cable_car", baseWaitMin: 8, closesAt: "15:45" }, nodeMap),
     createLiftEdge({ id: "sa-valluga-2", name: "Vallugabahn II", fromNodeId: "valluga-1", toNodeId: "valluga-peak", sector: "Valluga", liftType: "cable_car", baseWaitMin: 10, closesAt: "15:30" }, nodeMap),
     createLiftEdge({ id: "sa-st-christoph", name: "St. Christophbahn", fromNodeId: "st-christoph", toNodeId: "galzig", sector: "Galzig", liftType: "chairlift", baseWaitMin: 4, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "sa-valfagehrbahn", name: "Valfagehrbahn", fromNodeId: "alpe-rauz", toNodeId: "schindlergrat", sector: "Flexen-Z\xFCrs", liftType: "chairlift", baseWaitMin: 5, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "sa-flexenbahn", name: "Flexenbahn", fromNodeId: "alpe-rauz", toNodeId: "trittkopf", sector: "Flexen-Z\xFCrs", liftType: "gondola", baseWaitMin: 4, closesAt: "16:00" }, nodeMap),
     createLiftEdge({ id: "sa-rendlbahn", name: "Rendlbahn", fromNodeId: "st-anton-village", toNodeId: "rendl", sector: "Rendl", liftType: "gondola", baseWaitMin: 4, closesAt: "16:15" }, nodeMap),
-    createPisteEdge({ id: "sa-kandahar", name: "Kandahar Galzig", number: "50", fromNodeId: "galzig", toNodeId: "st-anton-village", sector: "Galzig", difficulty: "red" }, nodeMap),
-    createPisteEdge({ id: "sa-osthang", name: "Osthang Blue", number: "55", fromNodeId: "galzig", toNodeId: "st-christoph", sector: "Galzig", difficulty: "blue" }, nodeMap),
-    createPisteEdge({ id: "sa-mattun", name: "Mattun Skiroute", number: "100", fromNodeId: "valluga-1", toNodeId: "st-anton-village", sector: "Valluga", difficulty: "black" }, nodeMap),
-    createPisteEdge({ id: "sa-valluga-nord", name: "Valluga Nord", number: "101", fromNodeId: "valluga-peak", toNodeId: "valluga-1", sector: "Valluga", difficulty: "yellow" }, nodeMap),
-    createPisteEdge({ id: "sa-rendl-valley", name: "Rendl Talabfahrt", number: "1", fromNodeId: "rendl", toNodeId: "st-anton-village", sector: "Rendl", difficulty: "red" }, nodeMap)
+    createPisteEdge({ id: "sa-kandahar", name: "Kandahar Galzig", number: "50", fromNodeId: "galzig", toNodeId: "st-anton-village", sector: "Galzig", difficulty: "red", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "sa-wm-kapall", name: "WM-Abfahrt Kapall", number: "41", fromNodeId: "kapall", toNodeId: "gampen", sector: "Kapall", difficulty: "red", curveOffset: -13e-4 }, nodeMap),
+    createPisteEdge({ id: "sa-fang-black", name: "Fang Kandahar Steep", number: "35", fromNodeId: "kapall", toNodeId: "st-anton-village", sector: "Kapall", difficulty: "black", curveOffset: 16e-4 }, nodeMap),
+    createPisteEdge({ id: "sa-gampen-blue", name: "Gampen Familienabfahrt", number: "22", fromNodeId: "gampen", toNodeId: "st-anton-village", sector: "Kapall", difficulty: "blue", curveOffset: 12e-4 }, nodeMap),
+    createPisteEdge({ id: "sa-osthang", name: "Osthang Blue", number: "55", fromNodeId: "galzig", toNodeId: "st-christoph", sector: "Galzig", difficulty: "blue", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "sa-schindlerkar", name: "Schindlerkar", number: "85", fromNodeId: "schindlergrat", toNodeId: "galzig", sector: "Valluga", difficulty: "red", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "sa-valfagehr-blue", name: "Valfagehr Panorama", number: "100B", fromNodeId: "schindlergrat", toNodeId: "alpe-rauz", sector: "Flexen-Z\xFCrs", difficulty: "blue", curveOffset: -16e-4 }, nodeMap),
+    createPisteEdge({ id: "sa-rauz-christoph", name: "Maiensee Cruiser", number: "64", fromNodeId: "schindlergrat", toNodeId: "st-christoph", sector: "Galzig", difficulty: "blue", curveOffset: 13e-4 }, nodeMap),
+    createPisteEdge({ id: "sa-hexenboden", name: "Hexenboden Return", number: "134", fromNodeId: "trittkopf", toNodeId: "alpe-rauz", sector: "Flexen-Z\xFCrs", difficulty: "red", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "sa-mattun", name: "Mattun Skiroute", number: "100", fromNodeId: "valluga-1", toNodeId: "st-anton-village", sector: "Valluga", difficulty: "black", curveOffset: -17e-4 }, nodeMap),
+    createPisteEdge({ id: "sa-valluga-ulmer", name: "Ulmer H\xFCtte Red", number: "98", fromNodeId: "valluga-1", toNodeId: "alpe-rauz", sector: "Valluga", difficulty: "red", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "sa-valluga-nord", name: "Valluga Nord", number: "101", fromNodeId: "valluga-peak", toNodeId: "valluga-1", sector: "Valluga", difficulty: "yellow", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "sa-rendl-valley", name: "Rendl Talabfahrt", number: "1", fromNodeId: "rendl", toNodeId: "st-anton-village", sector: "Rendl", difficulty: "red", curveOffset: -15e-4 }, nodeMap)
   ];
   return finalizeGraph({
     summary: {
@@ -26186,54 +26881,642 @@ function buildStAnton() {
       region: "Tyrol",
       country: "Austria",
       continent: "EU",
-      center: [10.24, 47.132],
+      center: [10.232, 47.136],
       baseElevationM: 1304,
       summitElevationM: 2811,
       patrolPhone: "+43 5446 2352",
       airRescuePhone: "140",
       timezone: "Europe/Vienna",
-      packSizeKb: 340
+      packSizeKb: 400
     },
     nodes,
     edges,
     pois: [
-      { id: "sa-poi-rendl", name: "Rendl Beach Restaurant", kind: "restaurant", sector: "Rendl", nodeId: "rendl", lng: 10.267, lat: 47.1145, elevationM: 2030, hours: "09:00-16:00", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], summary: "Sunny Rendl terrace with vegan bowls and walk-in self-service." },
+      { id: "sa-poi-rendl", name: "Rendl Beach Restaurant", kind: "restaurant", sector: "Rendl", nodeId: "rendl", lng: 10.267, lat: 47.1145, elevationM: 2030, hours: "09:00-16:00", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "Tyrolean Spelt & Roasted Root Bowl", summary: "Sunny Rendl gondola terrace with vegan bowls and walk-in self-service." },
+      { id: "sa-poi-verwall", name: "Verwallstube Galzig", kind: "restaurant", sector: "Galzig", nodeId: "galzig", lng: 10.2335, lat: 47.1312, elevationM: 2185, hours: "11:30-16:00", isOpenNow: true, dietaryTags: ["vegetarian", "gluten_free"], pedestrianAccessible: true, specialtyDish: "Truffle Spinach Kn\xF6del & Champagne Pastry (Reservations)", summary: "Gourmet toque-awarded dining room at Galzigbahn top; advance booking recommended." },
+      { id: "sa-poi-kapall", name: "Kapallstube", kind: "restaurant", sector: "Kapall", nodeId: "kapall", lng: 10.2442, lat: 47.1495, elevationM: 2330, hours: "09:30-15:45", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "walk_in_friendly"], pedestrianAccessible: false, specialtyDish: "Smoked Paprika Lentil Goulash & Warm Pretzel", summary: "High-perched Kapall sun deck at the start of the World Cup downhill." },
+      { id: "sa-poi-wc-galzig", name: "Galzig Terminal Restrooms", kind: "restroom", sector: "Galzig", nodeId: "galzig", lng: 10.2337, lat: 47.1314, elevationM: 2185, hours: "08:30-16:30", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Heated Funitel Galzigbahn & Vallugabahn transfer restrooms." },
+      { id: "sa-poi-wc-rauz", name: "Flexenbahn Alpe Rauz WC", kind: "restroom", sector: "Flexen-Z\xFCrs", nodeId: "alpe-rauz", lng: 10.1914, lat: 47.1397, elevationM: 1620, hours: "08:45-16:30", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Modern Flexenbahn interchange restrooms connecting St. Anton and Z\xFCrs." },
+      { id: "sa-poi-view-valluga", name: "Valluga 2811m Five-Country Panorama", kind: "viewpoint", sector: "Valluga", nodeId: "valluga-peak", lng: 10.2122, lat: 47.1578, elevationM: 2811, hours: "09:00-15:30", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Highest point in Ski Arlberg with views into Austria, Switzerland, Italy, and Germany." },
       { id: "sa-poi-patrol", name: "Bergrettung St. Anton", kind: "patrol", sector: "Galzig", nodeId: "galzig", lng: 10.2335, lat: 47.1312, elevationM: 2185, hours: "08:00-17:00", isOpenNow: true, phone: "+43 5446 2352", dietaryTags: [], summary: "Arlberg mountain rescue & patrol station." }
     ],
     weather: [
       { sector: "Galzig", summitTempC: -5, baseTempC: 1, windKmh: 18, windDirection: "NW", visibilityKm: 18, snowDepthCm: 205, newSnow24hCm: 16, avalancheLevel: 2 },
-      { sector: "Valluga", summitTempC: -10, baseTempC: -2, windKmh: 32, windDirection: "NW", visibilityKm: 12, snowDepthCm: 275, newSnow24hCm: 22, avalancheLevel: 3 }
+      { sector: "Kapall", summitTempC: -6, baseTempC: 0, windKmh: 20, windDirection: "NW", visibilityKm: 18, snowDepthCm: 220, newSnow24hCm: 18, avalancheLevel: 2 },
+      { sector: "Valluga", summitTempC: -10, baseTempC: -2, windKmh: 32, windDirection: "NW", visibilityKm: 12, snowDepthCm: 275, newSnow24hCm: 22, avalancheLevel: 3 },
+      { sector: "Flexen-Z\xFCrs", summitTempC: -7, baseTempC: -1, windKmh: 24, windDirection: "W", visibilityKm: 15, snowDepthCm: 240, newSnow24hCm: 19, avalancheLevel: 3 }
     ],
     webcams: [
       { id: "sa-cam-galzig", name: "Galzig Panorama", sector: "Galzig", elevationM: 2185, visibility: "Clear", windKmh: 18, tempC: -5, updatedAt: "2m ago", skyHue: "#38bdf8" },
-      { id: "sa-cam-valluga", name: "Valluga Summit", sector: "Valluga", elevationM: 2811, visibility: "Partly Cloudy", windKmh: 32, tempC: -10, updatedAt: "3m ago", skyHue: "#60a5fa" }
+      { id: "sa-cam-valluga", name: "Valluga Summit", sector: "Valluga", elevationM: 2811, visibility: "Partly Cloudy", windKmh: 32, tempC: -10, updatedAt: "3m ago", skyHue: "#60a5fa" },
+      { id: "sa-cam-schindler", name: "Schindlergrat Ridge", sector: "Valluga", elevationM: 2660, visibility: "Clear", windKmh: 26, tempC: -8, updatedAt: "1m ago", skyHue: "#7dd3fc" }
     ],
     peaks: [
-      { name: "Valluga", lng: 10.2122, lat: 47.1578, elevationM: 2811 }
+      { name: "Valluga", lng: 10.2122, lat: 47.1578, elevationM: 2811 },
+      { name: "Schindlergrat", lng: 10.2055, lat: 47.1465, elevationM: 2660 }
     ]
   });
 }
-var TOP_5_RESORT_GRAPHS = [
+function buildBreckenridge() {
+  const nodes = [
+    { id: "breck-town", name: "Breckenridge Gondola Town Station", kind: "village", sector: "Peak 8", lng: -106.0458, lat: 39.4864, elevationM: 2926 },
+    { id: "breck-peak8-base", name: "Peak 8 Base", kind: "lift_base", sector: "Peak 8", lng: -106.0672, lat: 39.4796, elevationM: 3040 },
+    { id: "breck-vista-haus", name: "Vista Haus", kind: "hut", sector: "Peak 8", lng: -106.0865, lat: 39.4748, elevationM: 3476 },
+    { id: "breck-imperial-top", name: "Imperial Express Summit 3914m", kind: "summit", sector: "Peak 8", lng: -106.0985, lat: 39.4715, elevationM: 3914 },
+    { id: "breck-peak7-base", name: "Peak 7 Base & Sevens", kind: "hut", sector: "Peak 7", lng: -106.0695, lat: 39.4888, elevationM: 3045 },
+    { id: "breck-peak7-top", name: "Peak 7 Independence Top", kind: "lift_top", sector: "Peak 7", lng: -106.0912, lat: 39.4875, elevationM: 3490 },
+    { id: "breck-peak6-base", name: "Peak 6 Kensho Base", kind: "junction", sector: "Peak 6", lng: -106.0875, lat: 39.4982, elevationM: 3295 },
+    { id: "breck-peak6-top", name: "Peak 6 Bliss Bowl", kind: "summit", sector: "Peak 6", lng: -106.1035, lat: 39.4975, elevationM: 3750 },
+    { id: "breck-peak9-base", name: "Beaver Run / Peak 9 Base", kind: "village", sector: "Peak 9", lng: -106.0538, lat: 39.4722, elevationM: 2965 },
+    { id: "breck-tenmile", name: "TenMile Station", kind: "hut", sector: "Peak 9", lng: -106.0762, lat: 39.4648, elevationM: 3440 },
+    { id: "breck-peak9-top", name: "Peak 9 Mercury Top", kind: "lift_top", sector: "Peak 9", lng: -106.0882, lat: 39.4618, elevationM: 3620 },
+    { id: "breck-peak10-top", name: "Peak 10 Falcon Summit", kind: "summit", sector: "Peak 10", lng: -106.0938, lat: 39.4512, elevationM: 3760 }
+  ];
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const edges = [
+    createLiftEdge({ id: "breck-connect", name: "BreckConnect Gondola", fromNodeId: "breck-town", toNodeId: "breck-peak8-base", sector: "Peak 8", liftType: "gondola", baseWaitMin: 5, closesAt: "16:30" }, nodeMap),
+    createLiftEdge({ id: "breck-colorado", name: "Colorado SuperChair", fromNodeId: "breck-peak8-base", toNodeId: "breck-vista-haus", sector: "Peak 8", liftType: "chairlift", baseWaitMin: 6, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "breck-imperial", name: "Imperial Express SuperChair", fromNodeId: "breck-vista-haus", toNodeId: "breck-imperial-top", sector: "Peak 8", liftType: "chairlift", baseWaitMin: 7, closesAt: "15:30" }, nodeMap),
+    createLiftEdge({ id: "breck-independence", name: "Independence SuperChair", fromNodeId: "breck-peak7-base", toNodeId: "breck-peak7-top", sector: "Peak 7", liftType: "chairlift", baseWaitMin: 5, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "breck-kensho", name: "Kensho SuperChair", fromNodeId: "breck-peak6-base", toNodeId: "breck-peak6-top", sector: "Peak 6", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:30" }, nodeMap),
+    createLiftEdge({ id: "breck-quicksilver", name: "Quicksilver Super6", fromNodeId: "breck-peak9-base", toNodeId: "breck-peak8-base", sector: "Peak 9", liftType: "chairlift", baseWaitMin: 5, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "breck-beaver-run", name: "Beaver Run SuperChair", fromNodeId: "breck-peak9-base", toNodeId: "breck-peak9-top", sector: "Peak 9", liftType: "chairlift", baseWaitMin: 6, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "breck-superconnect", name: "Peak 8 SuperConnect", fromNodeId: "breck-peak8-base", toNodeId: "breck-tenmile", sector: "Peak 9", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "breck-falcon", name: "Falcon SuperChair", fromNodeId: "breck-tenmile", toNodeId: "breck-peak10-top", sector: "Peak 10", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:45" }, nodeMap),
+    createPisteEdge({ id: "breck-imperial-ridge", name: "Imperial Ridge", number: "92", fromNodeId: "breck-imperial-top", toNodeId: "breck-vista-haus", sector: "Peak 8", difficulty: "black", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "breck-whales-tail", name: "Whale's Tail", number: "95", fromNodeId: "breck-imperial-top", toNodeId: "breck-peak7-top", sector: "Peak 8", difficulty: "double_black", curveOffset: -16e-4 }, nodeMap),
+    createPisteEdge({ id: "breck-imperial-bowl-red", name: "Four O\u2019Clock High Bowl", number: "86", fromNodeId: "breck-imperial-top", toNodeId: "breck-vista-haus", sector: "Peak 8", difficulty: "red", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "breck-four-oclock", name: "Four O'Clock Town Run", number: "28", fromNodeId: "breck-vista-haus", toNodeId: "breck-town", sector: "Peak 8", difficulty: "blue", curveOffset: 16e-4 }, nodeMap),
+    createPisteEdge({ id: "breck-springmeier", name: "Springmeier", number: "21", fromNodeId: "breck-vista-haus", toNodeId: "breck-peak8-base", sector: "Peak 8", difficulty: "green", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "breck-claimjumper", name: "Claimjumper", number: "44", fromNodeId: "breck-peak7-top", toNodeId: "breck-peak7-base", sector: "Peak 7", difficulty: "blue", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "breck-monte-cristo", name: "Monte Cristo", number: "41", fromNodeId: "breck-peak7-base", toNodeId: "breck-peak8-base", sector: "Peak 7", difficulty: "green", curveOffset: 8e-4 }, nodeMap),
+    createPisteEdge({ id: "breck-wanderlust", name: "Wanderlust", number: "62", fromNodeId: "breck-peak7-top", toNodeId: "breck-peak6-base", sector: "Peak 6", difficulty: "blue", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "breck-bliss", name: "Bliss Bowl", number: "71", fromNodeId: "breck-peak6-top", toNodeId: "breck-peak6-base", sector: "Peak 6", difficulty: "blue", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "breck-reverie", name: "Reverie Return", number: "65", fromNodeId: "breck-peak6-base", toNodeId: "breck-peak7-base", sector: "Peak 6", difficulty: "blue", curveOffset: 11e-4 }, nodeMap),
+    createPisteEdge({ id: "breck-cashier", name: "Cashier", number: "12", fromNodeId: "breck-peak9-top", toNodeId: "breck-tenmile", sector: "Peak 9", difficulty: "blue", curveOffset: -11e-4 }, nodeMap),
+    createPisteEdge({ id: "breck-silverthorne", name: "Silverthorne", number: "8", fromNodeId: "breck-tenmile", toNodeId: "breck-peak9-base", sector: "Peak 9", difficulty: "green", curveOffset: 13e-4 }, nodeMap),
+    createPisteEdge({ id: "breck-centennial", name: "Centennial", number: "4", fromNodeId: "breck-peak10-top", toNodeId: "breck-tenmile", sector: "Peak 10", difficulty: "black", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "breck-crystal-red", name: "Crystal", number: "5", fromNodeId: "breck-peak10-top", toNodeId: "breck-tenmile", sector: "Peak 10", difficulty: "red", curveOffset: -13e-4 }, nodeMap)
+  ];
+  return finalizeGraph({
+    summary: {
+      id: "breckenridge",
+      name: "Breckenridge",
+      region: "Colorado",
+      country: "USA",
+      continent: "NA",
+      center: [-106.074, 39.478],
+      baseElevationM: 2926,
+      summitElevationM: 3963,
+      patrolPhone: "+1 970 453 5000",
+      timezone: "America/Denver",
+      packSizeKb: 410
+    },
+    nodes,
+    edges,
+    pois: [
+      { id: "breck-poi-vista", name: "Vista Haus", kind: "restaurant", sector: "Peak 8", nodeId: "breck-vista-haus", lng: -106.0865, lat: 39.4748, elevationM: 3476, hours: "08:30-15:30", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: false, specialtyDish: "High-Altitude Roasted Veggie Ramen & Quinoa Chilli", summary: "Timberline Peak 8 lodge below Imperial Bowl with sweeping Continental Divide deck." },
+      { id: "breck-poi-tenmile", name: "TenMile Station", kind: "restaurant", sector: "Peak 9", nodeId: "breck-tenmile", lng: -106.0762, lat: 39.4648, elevationM: 3440, hours: "09:00-15:30", isOpenNow: true, dietaryTags: ["vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: false, specialtyDish: "Colorado Potato Chowder & Stone-Baked Flatbread", summary: "Central Peak 9 & Peak 10 hub restaurant with spacious sun patio." },
+      { id: "breck-poi-sevens", name: "Sevens at Peak 7", kind: "restaurant", sector: "Peak 7", nodeId: "breck-peak7-base", lng: -106.0695, lat: 39.4888, elevationM: 3045, hours: "11:00-16:30", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free"], pedestrianAccessible: true, specialtyDish: "Artisan Cauliflower Steak & Roasted Squash Salad (Table Service)", summary: "BreckConnect Gondola accessible bistro ideal for non-skiing companions; reservations recommended." },
+      { id: "breck-poi-wc-vista", name: "Vista Haus Summit Restrooms", kind: "restroom", sector: "Peak 8", nodeId: "breck-vista-haus", lng: -106.0863, lat: 39.4746, elevationM: 3476, hours: "08:30-15:45", isOpenNow: true, dietaryTags: [], pedestrianAccessible: false, summary: "Heated timberline restrooms and hydration station before Imperial Express." },
+      { id: "breck-poi-wc-tenmile", name: "TenMile Station WC", kind: "restroom", sector: "Peak 9", nodeId: "breck-tenmile", lng: -106.076, lat: 39.4646, elevationM: 3440, hours: "08:45-16:00", isOpenNow: true, dietaryTags: [], pedestrianAccessible: false, summary: "Public restrooms and boot warming benches at Peak 9 mid-mountain." },
+      { id: "breck-poi-view-imperial", name: "Imperial Express Summit Overlook 3914m", kind: "viewpoint", sector: "Peak 8", nodeId: "breck-imperial-top", lng: -106.0985, lat: 39.4715, elevationM: 3914, hours: "09:30-15:30", isOpenNow: true, dietaryTags: [], pedestrianAccessible: false, summary: "Top of North America\u2019s highest chairlift overlooking the Tenmile Range." },
+      { id: "breck-poi-patrol", name: "Breckenridge Ski Patrol HQ", kind: "patrol", sector: "Peak 8", nodeId: "breck-vista-haus", lng: -106.0867, lat: 39.475, elevationM: 3476, hours: "08:00-16:30", isOpenNow: true, phone: "+1 970 453 5000", dietaryTags: [], summary: "Tenmile Range alpine rescue & Peak 8 patrol headquarters." }
+    ],
+    weather: [
+      { sector: "Peak 8", summitTempC: -11, baseTempC: -3, windKmh: 28, windDirection: "W", visibilityKm: 22, snowDepthCm: 205, newSnow24hCm: 16, avalancheLevel: 3 },
+      { sector: "Peak 6", summitTempC: -10, baseTempC: -4, windKmh: 26, windDirection: "NW", visibilityKm: 20, snowDepthCm: 215, newSnow24hCm: 18, avalancheLevel: 3 },
+      { sector: "Peak 9", summitTempC: -8, baseTempC: -2, windKmh: 18, windDirection: "W", visibilityKm: 24, snowDepthCm: 185, newSnow24hCm: 13, avalancheLevel: 2 },
+      { sector: "Peak 10", summitTempC: -9, baseTempC: -3, windKmh: 22, windDirection: "W", visibilityKm: 22, snowDepthCm: 195, newSnow24hCm: 15, avalancheLevel: 2 }
+    ],
+    webcams: [
+      { id: "breck-cam-imperial", name: "Imperial Bowl 3914m", sector: "Peak 8", elevationM: 3914, visibility: "Clear", windKmh: 28, tempC: -11, updatedAt: "2m ago", skyHue: "#38bdf8" },
+      { id: "breck-cam-peak6", name: "Peak 6 Bliss Bowl", sector: "Peak 6", elevationM: 3750, visibility: "Partly Cloudy", windKmh: 25, tempC: -10, updatedAt: "3m ago", skyHue: "#60a5fa" },
+      { id: "breck-cam-tenmile", name: "TenMile Station", sector: "Peak 9", elevationM: 3440, visibility: "Clear", windKmh: 17, tempC: -7, updatedAt: "2m ago", skyHue: "#7dd3fc" }
+    ],
+    peaks: [
+      { name: "Peak 8 Summit", lng: -106.1002, lat: 39.4708, elevationM: 3963 },
+      { name: "Imperial Express Top", lng: -106.0985, lat: 39.4715, elevationM: 3914 },
+      { name: "Peak 6 Summit", lng: -106.1035, lat: 39.4975, elevationM: 3750 }
+    ]
+  });
+}
+function buildAspenSnowmass() {
+  const nodes = [
+    { id: "sm-village", name: "Snowmass Base Village", kind: "village", sector: "Snowmass Base", lng: -106.9495, lat: 39.2088, elevationM: 2575 },
+    { id: "sm-two-creeks", name: "Two Creeks Base", kind: "lift_base", sector: "Elk Camp", lng: -106.9318, lat: 39.2135, elevationM: 2473 },
+    { id: "sm-lynn-britt", name: "Lynn Britt Cabin", kind: "hut", sector: "Big Burn", lng: -106.9585, lat: 39.1965, elevationM: 2865 },
+    { id: "sm-sams-knob", name: "Sam's Knob", kind: "hut", sector: "Big Burn", lng: -106.9612, lat: 39.1885, elevationM: 3242 },
+    { id: "sm-big-burn", name: "Big Burn Summit", kind: "lift_top", sector: "Big Burn", lng: -106.9695, lat: 39.1775, elevationM: 3608 },
+    { id: "sm-cirque", name: "The Cirque Summit 3813m", kind: "summit", sector: "High Alpine", lng: -106.9635, lat: 39.1685, elevationM: 3813 },
+    { id: "sm-high-alpine", name: "High Alpine Top", kind: "lift_top", sector: "High Alpine", lng: -106.9488, lat: 39.1732, elevationM: 3589 },
+    { id: "sm-alpine-springs", name: "Alpine Springs Mid", kind: "junction", sector: "High Alpine", lng: -106.9455, lat: 39.188, elevationM: 3190 },
+    { id: "sm-elk-camp-mid", name: "Elk Camp Gondola Lodge", kind: "hut", sector: "Elk Camp", lng: -106.9332, lat: 39.1968, elevationM: 3005 },
+    { id: "sm-elk-camp-top", name: "Elk Camp Summit", kind: "summit", sector: "Elk Camp", lng: -106.9245, lat: 39.1795, elevationM: 3452 },
+    { id: "sm-fanny-hill", name: "Snowmass Mall / Fanny Hill", kind: "junction", sector: "Snowmass Base", lng: -106.9552, lat: 39.2042, elevationM: 2625 }
+  ];
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const edges = [
+    createLiftEdge({ id: "sm-village-express", name: "Village Express", fromNodeId: "sm-village", toNodeId: "sm-sams-knob", sector: "Big Burn", liftType: "chairlift", baseWaitMin: 5, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "sm-elk-gondola", name: "Elk Camp Gondola", fromNodeId: "sm-village", toNodeId: "sm-elk-camp-mid", sector: "Elk Camp", liftType: "gondola", baseWaitMin: 4, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "sm-elk-chair", name: "Elk Camp Chair", fromNodeId: "sm-elk-camp-mid", toNodeId: "sm-elk-camp-top", sector: "Elk Camp", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:30" }, nodeMap),
+    createLiftEdge({ id: "sm-two-creeks-lift", name: "Two Creeks Chair", fromNodeId: "sm-two-creeks", toNodeId: "sm-elk-camp-mid", sector: "Elk Camp", liftType: "chairlift", baseWaitMin: 3, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "sm-big-burn-lift", name: "Big Burn Chair", fromNodeId: "sm-lynn-britt", toNodeId: "sm-big-burn", sector: "Big Burn", liftType: "chairlift", baseWaitMin: 5, closesAt: "15:30" }, nodeMap),
+    createLiftEdge({ id: "sm-sheer-bliss", name: "Sheer Bliss Quad", fromNodeId: "sm-sams-knob", toNodeId: "sm-big-burn", sector: "Big Burn", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:30" }, nodeMap),
+    createLiftEdge({ id: "sm-cirque-platter", name: "Cirque Surface Lift", fromNodeId: "sm-big-burn", toNodeId: "sm-cirque", sector: "High Alpine", liftType: "t_bar", baseWaitMin: 4, closesAt: "14:45" }, nodeMap),
+    createLiftEdge({ id: "sm-cirque-traverse-chair", name: "Cirque Headwall Chair", fromNodeId: "sm-high-alpine", toNodeId: "sm-cirque", sector: "High Alpine", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:00" }, nodeMap),
+    createLiftEdge({ id: "sm-alpine-springs-lift", name: "Alpine Springs Chair", fromNodeId: "sm-fanny-hill", toNodeId: "sm-alpine-springs", sector: "High Alpine", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "sm-high-alpine-lift", name: "High Alpine Chair", fromNodeId: "sm-alpine-springs", toNodeId: "sm-high-alpine", sector: "High Alpine", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:15" }, nodeMap),
+    createPisteEdge({ id: "sm-rock-island", name: "Rocky Mountain High", number: "45", fromNodeId: "sm-cirque", toNodeId: "sm-high-alpine", sector: "High Alpine", difficulty: "blue", curveOffset: 12e-4 }, nodeMap),
+    createPisteEdge({ id: "sm-gowdys", name: "Gowdy's Cirque Chute", number: "51", fromNodeId: "sm-cirque", toNodeId: "sm-alpine-springs", sector: "High Alpine", difficulty: "double_black", curveOffset: -16e-4 }, nodeMap),
+    createPisteEdge({ id: "sm-whispering-pine", name: "Whispering Pine", number: "22", fromNodeId: "sm-big-burn", toNodeId: "sm-lynn-britt", sector: "Big Burn", difficulty: "blue", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "sm-micks-gully", name: "Mick's Gully", number: "26", fromNodeId: "sm-big-burn", toNodeId: "sm-sams-knob", sector: "Big Burn", difficulty: "black", curveOffset: -13e-4 }, nodeMap),
+    createPisteEdge({ id: "sm-max-park", name: "Max Park", number: "18", fromNodeId: "sm-sams-knob", toNodeId: "sm-lynn-britt", sector: "Big Burn", difficulty: "blue", curveOffset: 11e-4 }, nodeMap),
+    createPisteEdge({ id: "sm-velvet-falls", name: "Velvet Falls", number: "15", fromNodeId: "sm-lynn-britt", toNodeId: "sm-fanny-hill", sector: "Snowmass Base", difficulty: "blue", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "sm-fanny-green", name: "Fanny Hill Cruiser", number: "1", fromNodeId: "sm-fanny-hill", toNodeId: "sm-village", sector: "Snowmass Base", difficulty: "green", curveOffset: 9e-4 }, nodeMap),
+    createPisteEdge({ id: "sm-green-cabin", name: "Green Cabin", number: "34", fromNodeId: "sm-high-alpine", toNodeId: "sm-alpine-springs", sector: "High Alpine", difficulty: "blue", curveOffset: 13e-4 }, nodeMap),
+    createPisteEdge({ id: "sm-lodgepole", name: "Lodgepole", number: "31", fromNodeId: "sm-alpine-springs", toNodeId: "sm-elk-camp-mid", sector: "Elk Camp", difficulty: "blue", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "sm-sandy-park", name: "Sandy Park", number: "62", fromNodeId: "sm-elk-camp-top", toNodeId: "sm-elk-camp-mid", sector: "Elk Camp", difficulty: "blue", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "sm-long-shot", name: "Long Shot Backcountry", number: "68", fromNodeId: "sm-elk-camp-top", toNodeId: "sm-two-creeks", sector: "Elk Camp", difficulty: "yellow", curveOffset: -19e-4 }, nodeMap),
+    createPisteEdge({ id: "sm-funnel", name: "Funnel Meadow", number: "60", fromNodeId: "sm-elk-camp-mid", toNodeId: "sm-village", sector: "Elk Camp", difficulty: "green", curveOffset: 14e-4 }, nodeMap)
+  ];
+  return finalizeGraph({
+    summary: {
+      id: "aspen-snowmass",
+      name: "Aspen Snowmass",
+      region: "Colorado",
+      country: "USA",
+      continent: "NA",
+      center: [-106.948, 39.19],
+      baseElevationM: 2473,
+      summitElevationM: 3813,
+      patrolPhone: "+1 970 923 1220",
+      timezone: "America/Denver",
+      packSizeKb: 395
+    },
+    nodes,
+    edges,
+    pois: [
+      { id: "sm-poi-elk", name: "Elk Camp Restaurant", kind: "restaurant", sector: "Elk Camp", nodeId: "sm-elk-camp-mid", lng: -106.9332, lat: 39.1968, elevationM: 3005, hours: "09:00-15:45", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "Organic Farro Harvest Bowl & Roasted Squash Soup", summary: "Gondola-accessible timber lodge with farm-to-table vegan bowls and walk-in deck." },
+      { id: "sm-poi-sams", name: "Sam's Italian Smokehouse & Trattoria", kind: "restaurant", sector: "Big Burn", nodeId: "sm-sams-knob", lng: -106.9612, lat: 39.1885, elevationM: 3242, hours: "11:00-15:30", isOpenNow: true, dietaryTags: ["vegetarian", "gluten_free"], pedestrianAccessible: false, specialtyDish: "Gluten-Free Truffle Gnocchi & Burrata Salad (Table Service)", summary: "Elevated Italian mountain dining atop Sam\u2019s Knob; reservations advised." },
+      { id: "sm-poi-lynn-britt", name: "Lynn Britt Cabin", kind: "restaurant", sector: "Big Burn", nodeId: "sm-lynn-britt", lng: -106.9585, lat: 39.1965, elevationM: 2865, hours: "11:00-15:30", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "walk_in_friendly"], pedestrianAccessible: false, specialtyDish: "Aspen Wild Mushroom Ragout & Hearth Bread", summary: "Cozy Big Burn meadow cabin with outdoor firepit deck." },
+      { id: "sm-poi-wc-elk", name: "Elk Camp Gondola Restrooms", kind: "restroom", sector: "Elk Camp", nodeId: "sm-elk-camp-mid", lng: -106.933, lat: 39.197, elevationM: 3005, hours: "08:30-16:15", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Heated Elk Camp Gondola terminal restrooms and family lounge." },
+      { id: "sm-poi-wc-sams", name: "Sam's Knob Summit WC", kind: "restroom", sector: "Big Burn", nodeId: "sm-sams-knob", lng: -106.961, lat: 39.1887, elevationM: 3242, hours: "08:45-15:45", isOpenNow: true, dietaryTags: [], pedestrianAccessible: false, summary: "Village Express top public restrooms and hydration fill." },
+      { id: "sm-poi-view-cirque", name: "The Cirque 3813m Maroon Bells Panorama", kind: "viewpoint", sector: "High Alpine", nodeId: "sm-cirque", lng: -106.9635, lat: 39.1685, elevationM: 3813, hours: "09:30-14:45", isOpenNow: true, dietaryTags: [], pedestrianAccessible: false, summary: "Continental Divide crest overlooking Maroon Peak and Hanging Valley." },
+      { id: "sm-poi-patrol", name: "Snowmass Ski Patrol", kind: "patrol", sector: "Big Burn", nodeId: "sm-big-burn", lng: -106.9695, lat: 39.1775, elevationM: 3608, hours: "08:00-16:30", isOpenNow: true, phone: "+1 970 923 1220", dietaryTags: [], summary: "Roaring Fork mountain patrol & Cirque avalanche control." }
+    ],
+    weather: [
+      { sector: "Snowmass Base", summitTempC: -4, baseTempC: 1, windKmh: 12, windDirection: "W", visibilityKm: 25, snowDepthCm: 170, newSnow24hCm: 12, avalancheLevel: 2 },
+      { sector: "Big Burn", summitTempC: -8, baseTempC: -2, windKmh: 20, windDirection: "W", visibilityKm: 22, snowDepthCm: 215, newSnow24hCm: 16, avalancheLevel: 2 },
+      { sector: "High Alpine", summitTempC: -11, baseTempC: -4, windKmh: 28, windDirection: "NW", visibilityKm: 18, snowDepthCm: 245, newSnow24hCm: 20, avalancheLevel: 3 },
+      { sector: "Elk Camp", summitTempC: -7, baseTempC: -1, windKmh: 18, windDirection: "W", visibilityKm: 24, snowDepthCm: 205, newSnow24hCm: 15, avalancheLevel: 2 }
+    ],
+    webcams: [
+      { id: "sm-cam-burn", name: "Big Burn Crest", sector: "Big Burn", elevationM: 3608, visibility: "Clear", windKmh: 20, tempC: -8, updatedAt: "2m ago", skyHue: "#38bdf8" },
+      { id: "sm-cam-cirque", name: "The Cirque 3813m", sector: "High Alpine", elevationM: 3813, visibility: "Partly Cloudy", windKmh: 28, tempC: -11, updatedAt: "1m ago", skyHue: "#60a5fa" }
+    ],
+    peaks: [
+      { name: "The Cirque", lng: -106.9635, lat: 39.1685, elevationM: 3813 },
+      { name: "Elk Camp Summit", lng: -106.9245, lat: 39.1795, elevationM: 3452 }
+    ]
+  });
+}
+function buildJacksonHole() {
+  const nodes = [
+    { id: "jh-teton-village", name: "Teton Village Base", kind: "village", sector: "Teton Village", lng: -110.8279, lat: 43.5875, elevationM: 1924 },
+    { id: "jh-corbets-cabin", name: "Rendezvous Peak / Corbet's Cabin", kind: "summit", sector: "Rendezvous", lng: -110.8712, lat: 43.5968, elevationM: 3185 },
+    { id: "jh-tensleep", name: "East Ridge / Rendezvous Bowl Exit", kind: "junction", sector: "Rendezvous", lng: -110.8605, lat: 43.5928, elevationM: 2890 },
+    { id: "jh-sublette-top", name: "Sublette Ridge", kind: "lift_top", sector: "Sublette", lng: -110.8588, lat: 43.5868, elevationM: 3030 },
+    { id: "jh-thunder-base", name: "Thunder & Sublette Saddle", kind: "lift_base", sector: "Sublette", lng: -110.8458, lat: 43.5862, elevationM: 2515 },
+    { id: "jh-bridger-top", name: "Bridger Center", kind: "hut", sector: "Bridger-Casper", lng: -110.8478, lat: 43.5955, elevationM: 2772 },
+    { id: "jh-marmot", name: "Thunder Ridge", kind: "lift_top", sector: "Sublette", lng: -110.852, lat: 43.5912, elevationM: 2860 },
+    { id: "jh-casper-base", name: "Casper Restaurant Mid", kind: "hut", sector: "Bridger-Casper", lng: -110.8368, lat: 43.5962, elevationM: 2295 },
+    { id: "jh-sweetwater", name: "Sweetwater Mid-Station", kind: "junction", sector: "Bridger-Casper", lng: -110.8342, lat: 43.5918, elevationM: 2190 },
+    { id: "jh-teewinot", name: "Solitude / Teewinot Top", kind: "junction", sector: "Apr\xE8s Vous", lng: -110.8255, lat: 43.5945, elevationM: 2120 },
+    { id: "jh-apres-vous", name: "Apr\xE8s Vous Summit", kind: "lift_top", sector: "Apr\xE8s Vous", lng: -110.8285, lat: 43.6052, elevationM: 2585 }
+  ];
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const edges = [
+    createLiftEdge({ id: "jh-aerial-tram", name: "Aerial Tram", fromNodeId: "jh-teton-village", toNodeId: "jh-corbets-cabin", sector: "Rendezvous", liftType: "cable_car", baseWaitMin: 12, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "jh-bridger-gondola", name: "Bridger Gondola", fromNodeId: "jh-teton-village", toNodeId: "jh-bridger-top", sector: "Bridger-Casper", liftType: "gondola", baseWaitMin: 6, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "jh-sweetwater-gondola", name: "Sweetwater Gondola", fromNodeId: "jh-teton-village", toNodeId: "jh-casper-base", sector: "Bridger-Casper", liftType: "gondola", baseWaitMin: 4, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "jh-sublette-quad", name: "Sublette Quad", fromNodeId: "jh-thunder-base", toNodeId: "jh-sublette-top", sector: "Sublette", liftType: "chairlift", baseWaitMin: 5, closesAt: "15:30" }, nodeMap),
+    createLiftEdge({ id: "jh-thunder-quad", name: "Thunder Quad", fromNodeId: "jh-thunder-base", toNodeId: "jh-marmot", sector: "Sublette", liftType: "chairlift", baseWaitMin: 5, closesAt: "15:30" }, nodeMap),
+    createLiftEdge({ id: "jh-marmot-chair", name: "Marmot Chair", fromNodeId: "jh-thunder-base", toNodeId: "jh-bridger-top", sector: "Bridger-Casper", liftType: "chairlift", baseWaitMin: 3, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "jh-casper-quad", name: "Casper Quad", fromNodeId: "jh-casper-base", toNodeId: "jh-bridger-top", sector: "Bridger-Casper", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "jh-teewinot-quad", name: "Teewinot High-Speed Quad", fromNodeId: "jh-teton-village", toNodeId: "jh-teewinot", sector: "Apr\xE8s Vous", liftType: "chairlift", baseWaitMin: 2, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "jh-apres-vous-quad", name: "Apr\xE8s Vous Quad", fromNodeId: "jh-teewinot", toNodeId: "jh-apres-vous", sector: "Apr\xE8s Vous", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:45" }, nodeMap),
+    createPisteEdge({ id: "jh-corbets-couloir", name: "Corbet's Couloir", number: "55", fromNodeId: "jh-corbets-cabin", toNodeId: "jh-tensleep", sector: "Rendezvous", difficulty: "double_black", curveOffset: 12e-4 }, nodeMap),
+    createPisteEdge({ id: "jh-rendezvous-bowl", name: "Rendezvous Bowl", number: "50", fromNodeId: "jh-corbets-cabin", toNodeId: "jh-tensleep", sector: "Rendezvous", difficulty: "black", curveOffset: -16e-4 }, nodeMap),
+    createPisteEdge({ id: "jh-south-pass-traverse", name: "Rendezvous Ridge Traverse", number: "48", fromNodeId: "jh-corbets-cabin", toNodeId: "jh-sublette-top", sector: "Rendezvous", difficulty: "red", curveOffset: 11e-4 }, nodeMap),
+    createPisteEdge({ id: "jh-rendezvous-trail", name: "Rendezvous Trail", number: "46", fromNodeId: "jh-tensleep", toNodeId: "jh-bridger-top", sector: "Rendezvous", difficulty: "blue", curveOffset: 13e-4 }, nodeMap),
+    createPisteEdge({ id: "jh-hobacks-gate", name: "Lower Sublette / Hobacks Unmarked", number: "60", fromNodeId: "jh-tensleep", toNodeId: "jh-teton-village", sector: "Rendezvous", difficulty: "yellow", curveOffset: 2e-3 }, nodeMap),
+    createPisteEdge({ id: "jh-bighorn", name: "Bighorn", number: "42", fromNodeId: "jh-sublette-top", toNodeId: "jh-thunder-base", sector: "Sublette", difficulty: "blue", curveOffset: -13e-4 }, nodeMap),
+    createPisteEdge({ id: "jh-laramie-bowl", name: "Laramie Bowl", number: "44", fromNodeId: "jh-sublette-top", toNodeId: "jh-thunder-base", sector: "Sublette", difficulty: "black", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "jh-groomed-thunder", name: "ampitheatre", number: "36", fromNodeId: "jh-marmot", toNodeId: "jh-thunder-base", sector: "Sublette", difficulty: "blue", curveOffset: 12e-4 }, nodeMap),
+    createPisteEdge({ id: "jh-gros-ventre", name: "Gros Ventre", number: "32", fromNodeId: "jh-thunder-base", toNodeId: "jh-teton-village", sector: "Sublette", difficulty: "blue", curveOffset: -15e-4 }, nodeMap),
+    createPisteEdge({ id: "jh-sundance", name: "Sundance", number: "24", fromNodeId: "jh-bridger-top", toNodeId: "jh-casper-base", sector: "Bridger-Casper", difficulty: "blue", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "jh-bridger-thunder", name: "Laramie Traverse", number: "30", fromNodeId: "jh-bridger-top", toNodeId: "jh-thunder-base", sector: "Bridger-Casper", difficulty: "blue", curveOffset: -1e-3 }, nodeMap),
+    createPisteEdge({ id: "jh-sweetwater-glide", name: "Easy Does It", number: "12", fromNodeId: "jh-casper-base", toNodeId: "jh-sweetwater", sector: "Bridger-Casper", difficulty: "green", curveOffset: 9e-4 }, nodeMap),
+    createPisteEdge({ id: "jh-teewinot-return", name: "Eagle's Rest", number: "3", fromNodeId: "jh-sweetwater", toNodeId: "jh-teton-village", sector: "Teton Village", difficulty: "green", curveOffset: -9e-4 }, nodeMap),
+    createPisteEdge({ id: "jh-werner", name: "Werner", number: "8", fromNodeId: "jh-apres-vous", toNodeId: "jh-teewinot", sector: "Apr\xE8s Vous", difficulty: "blue", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "jh-antelope", name: "Antelope Flats", number: "2", fromNodeId: "jh-teewinot", toNodeId: "jh-teton-village", sector: "Apr\xE8s Vous", difficulty: "green", curveOffset: 8e-4 }, nodeMap)
+  ];
+  const amphi = edges.find((e) => e.id === "jh-groomed-thunder");
+  if (amphi)
+    amphi.name = "Amphitheater";
+  return finalizeGraph({
+    summary: {
+      id: "jackson-hole",
+      name: "Jackson Hole",
+      region: "Wyoming",
+      country: "USA",
+      continent: "NA",
+      center: [-110.848, 43.594],
+      baseElevationM: 1924,
+      summitElevationM: 3185,
+      patrolPhone: "+1 307 739 2641",
+      timezone: "America/Denver",
+      packSizeKb: 405
+    },
+    nodes,
+    edges,
+    pois: [
+      { id: "jh-poi-corbets", name: "Corbet's Cabin", kind: "restaurant", sector: "Rendezvous", nodeId: "jh-corbets-cabin", lng: -110.8712, lat: 43.5968, elevationM: 3185, hours: "09:00-15:30", isOpenNow: true, dietaryTags: ["vegetarian", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "Top of the World Huckleberry & Peanut Butter Waffles", summary: "Iconic 3185m Aerial Tram summit cabin perched directly above Corbet\u2019s Couloir." },
+      { id: "jh-poi-off-piste", name: "Off-Piste Market at Bridger Center", kind: "restaurant", sector: "Bridger-Casper", nodeId: "jh-bridger-top", lng: -110.8478, lat: 43.5955, elevationM: 2772, hours: "09:00-16:00", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "Teton Roasted Cauliflower & Chimichurri Grain Bowl", summary: "Bridger Gondola summit food market with plant-based bowls and sightseeing access." },
+      { id: "jh-poi-piste-bistro", name: "Piste Mountain Bistro", kind: "restaurant", sector: "Bridger-Casper", nodeId: "jh-bridger-top", lng: -110.8475, lat: 43.5957, elevationM: 2772, hours: "11:00-15:30", isOpenNow: true, dietaryTags: ["vegetarian", "gluten_free"], pedestrianAccessible: true, specialtyDish: "Wyoming Foraged Mushroom Risotto (Reservations)", summary: "Full-service gondola-top bistro overlooking Jackson Hole valley; reservations advised." },
+      { id: "jh-poi-wc-bridger", name: "Bridger Gondola Top Restrooms", kind: "restroom", sector: "Bridger-Casper", nodeId: "jh-bridger-top", lng: -110.848, lat: 43.5953, elevationM: 2772, hours: "08:45-16:15", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Heated Bridger Center terminal restrooms and boot-warming benches." },
+      { id: "jh-poi-wc-tram", name: "Aerial Tram Summit WC", kind: "restroom", sector: "Rendezvous", nodeId: "jh-corbets-cabin", lng: -110.871, lat: 43.5966, elevationM: 3185, hours: "09:00-15:45", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Rendezvous Peak tram dock public restrooms." },
+      { id: "jh-poi-view-teton", name: "Rendezvous Peak Grand Teton Overlook 3185m", kind: "viewpoint", sector: "Rendezvous", nodeId: "jh-corbets-cabin", lng: -110.8714, lat: 43.597, elevationM: 3185, hours: "09:00-15:45", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "360-degree Grand Teton National Park and Snake River Valley summit deck." },
+      { id: "jh-poi-patrol", name: "Jackson Hole Ski Patrol", kind: "patrol", sector: "Rendezvous", nodeId: "jh-corbets-cabin", lng: -110.8709, lat: 43.5967, elevationM: 3185, hours: "08:00-16:30", isOpenNow: true, phone: "+1 307 739 2641", dietaryTags: [], summary: "Rendezvous Mountain patrol & backcountry gate dispatch." }
+    ],
+    weather: [
+      { sector: "Teton Village", summitTempC: -5, baseTempC: -1, windKmh: 14, windDirection: "SW", visibilityKm: 24, snowDepthCm: 195, newSnow24hCm: 14, avalancheLevel: 2 },
+      { sector: "Bridger-Casper", summitTempC: -9, baseTempC: -3, windKmh: 22, windDirection: "W", visibilityKm: 18, snowDepthCm: 255, newSnow24hCm: 20, avalancheLevel: 3 },
+      { sector: "Sublette", summitTempC: -11, baseTempC: -5, windKmh: 28, windDirection: "W", visibilityKm: 16, snowDepthCm: 285, newSnow24hCm: 24, avalancheLevel: 3 },
+      { sector: "Rendezvous", summitTempC: -13, baseTempC: -6, windKmh: 36, windDirection: "W", visibilityKm: 14, snowDepthCm: 315, newSnow24hCm: 28, avalancheLevel: 3 }
+    ],
+    webcams: [
+      { id: "jh-cam-corbets", name: "Corbet's Couloir", sector: "Rendezvous", elevationM: 3185, visibility: "Partly Cloudy", windKmh: 36, tempC: -13, updatedAt: "1m ago", skyHue: "#60a5fa" },
+      { id: "jh-cam-bridger", name: "Bridger Center", sector: "Bridger-Casper", elevationM: 2772, visibility: "Clear", windKmh: 22, tempC: -8, updatedAt: "2m ago", skyHue: "#38bdf8" }
+    ],
+    peaks: [
+      { name: "Rendezvous Mountain", lng: -110.8712, lat: 43.5968, elevationM: 3185 },
+      { name: "Apr\xE8s Vous Mountain", lng: -110.8285, lat: 43.6052, elevationM: 2585 }
+    ]
+  });
+}
+function buildParkCity() {
+  const nodes = [
+    { id: "pc-mountain-village", name: "Park City Mountain Village", kind: "village", sector: "Park City Side", lng: -111.508, lat: 40.6514, elevationM: 2103 },
+    { id: "pc-payday-top", name: "PayDay Ridge", kind: "lift_top", sector: "Park City Side", lng: -111.5192, lat: 40.6388, elevationM: 2530 },
+    { id: "pc-bonanza-base", name: "Silverlode & Bonanza Hub", kind: "junction", sector: "Park City Side", lng: -111.5225, lat: 40.6322, elevationM: 2460 },
+    { id: "pc-bonanza-top", name: "Bonanza Summit", kind: "lift_top", sector: "Park City Side", lng: -111.5345, lat: 40.6255, elevationM: 2805 },
+    { id: "pc-jupiter-top", name: "Jupiter Bowl Summit", kind: "summit", sector: "Jupiter", lng: -111.5458, lat: 40.6198, elevationM: 3048 },
+    { id: "pc-miners-camp", name: "Miners Camp", kind: "hut", sector: "Quicksilver Link", lng: -111.5268, lat: 40.6395, elevationM: 2485 },
+    { id: "pc-canyons-village", name: "Canyons Village Base", kind: "village", sector: "Canyons Side", lng: -111.5562, lat: 40.6852, elevationM: 2073 },
+    { id: "pc-red-pine", name: "Red Pine Lodge", kind: "hut", sector: "Canyons Side", lng: -111.5732, lat: 40.6712, elevationM: 2438 },
+    { id: "pc-tombstone", name: "Tombstone & Quicksilver North", kind: "junction", sector: "Canyons Side", lng: -111.5765, lat: 40.6585, elevationM: 2490 },
+    { id: "pc-cloud-dine", name: "Cloud Dine Dream Peak", kind: "hut", sector: "Ninety-Nine 90", lng: -111.5865, lat: 40.6518, elevationM: 2795 },
+    { id: "pc-9990-top", name: "Ninety-Nine 90 Summit 3056m", kind: "summit", sector: "Ninety-Nine 90", lng: -111.5945, lat: 40.6468, elevationM: 3056 }
+  ];
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const edges = [
+    createLiftEdge({ id: "pc-payday", name: "PayDay Express", fromNodeId: "pc-mountain-village", toNodeId: "pc-payday-top", sector: "Park City Side", liftType: "chairlift", baseWaitMin: 5, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "pc-bonanza", name: "Bonanza Express", fromNodeId: "pc-bonanza-base", toNodeId: "pc-bonanza-top", sector: "Park City Side", liftType: "chairlift", baseWaitMin: 6, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "pc-silverlode", name: "Silverlode Express", fromNodeId: "pc-miners-camp", toNodeId: "pc-bonanza-top", sector: "Park City Side", liftType: "chairlift", baseWaitMin: 5, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "pc-jupiter", name: "Jupiter Chair", fromNodeId: "pc-bonanza-top", toNodeId: "pc-jupiter-top", sector: "Jupiter", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:15" }, nodeMap),
+    createLiftEdge({ id: "pc-quicksilver-north", name: "Quicksilver Gondola to Canyons", fromNodeId: "pc-miners-camp", toNodeId: "pc-tombstone", sector: "Quicksilver Link", liftType: "gondola", baseWaitMin: 5, closesAt: "15:30" }, nodeMap),
+    createLiftEdge({ id: "pc-quicksilver-south", name: "Quicksilver Gondola to Park City", fromNodeId: "pc-tombstone", toNodeId: "pc-miners-camp", sector: "Quicksilver Link", liftType: "gondola", baseWaitMin: 5, closesAt: "15:30" }, nodeMap),
+    createLiftEdge({ id: "pc-red-pine-gondola", name: "Red Pine Gondola", fromNodeId: "pc-canyons-village", toNodeId: "pc-red-pine", sector: "Canyons Side", liftType: "gondola", baseWaitMin: 6, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "pc-tombstone-express", name: "Tombstone Express", fromNodeId: "pc-tombstone", toNodeId: "pc-cloud-dine", sector: "Canyons Side", liftType: "chairlift", baseWaitMin: 5, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "pc-saddleback", name: "Saddleback Express", fromNodeId: "pc-red-pine", toNodeId: "pc-cloud-dine", sector: "Canyons Side", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "pc-9990-express", name: "Ninety-Nine 90 Express", fromNodeId: "pc-tombstone", toNodeId: "pc-9990-top", sector: "Ninety-Nine 90", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:15" }, nodeMap),
+    createPisteEdge({ id: "pc-payday-blue", name: "PayDay", number: "10", fromNodeId: "pc-payday-top", toNodeId: "pc-mountain-village", sector: "Park City Side", difficulty: "blue", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "pc-payday-bonanza", name: "First Time Connector", number: "11", fromNodeId: "pc-payday-top", toNodeId: "pc-bonanza-base", sector: "Park City Side", difficulty: "green", curveOffset: -1e-3 }, nodeMap),
+    createPisteEdge({ id: "pc-home-run", name: "Home Run", number: "1", fromNodeId: "pc-bonanza-top", toNodeId: "pc-mountain-village", sector: "Park City Side", difficulty: "green", curveOffset: -16e-4 }, nodeMap),
+    createPisteEdge({ id: "pc-parleys-park", name: "Parley's Park", number: "18", fromNodeId: "pc-bonanza-top", toNodeId: "pc-miners-camp", sector: "Park City Side", difficulty: "blue", curveOffset: 13e-4 }, nodeMap),
+    createPisteEdge({ id: "pc-claimjumper", name: "Claimjumper", number: "19", fromNodeId: "pc-miners-camp", toNodeId: "pc-bonanza-base", sector: "Park City Side", difficulty: "blue", curveOffset: -8e-4 }, nodeMap),
+    createPisteEdge({ id: "pc-portuguese-gap", name: "Portuguese Gap", number: "44", fromNodeId: "pc-jupiter-top", toNodeId: "pc-bonanza-top", sector: "Jupiter", difficulty: "double_black", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "pc-west-face", name: "Jupiter West Ridge", number: "41", fromNodeId: "pc-jupiter-top", toNodeId: "pc-bonanza-top", sector: "Jupiter", difficulty: "black", curveOffset: -13e-4 }, nodeMap),
+    createPisteEdge({ id: "pc-jupiter-access", name: "Scott\u2019s Bowl Traverse", number: "40", fromNodeId: "pc-jupiter-top", toNodeId: "pc-miners-camp", sector: "Jupiter", difficulty: "red", curveOffset: 16e-4 }, nodeMap),
+    createPisteEdge({ id: "pc-94-turns", name: "94 Turns", number: "90", fromNodeId: "pc-9990-top", toNodeId: "pc-tombstone", sector: "Ninety-Nine 90", difficulty: "double_black", curveOffset: -16e-4 }, nodeMap),
+    createPisteEdge({ id: "pc-red-pine-chute", name: "Ninety-Nine Ridge", number: "92", fromNodeId: "pc-9990-top", toNodeId: "pc-cloud-dine", sector: "Ninety-Nine 90", difficulty: "red", curveOffset: 13e-4 }, nodeMap),
+    createPisteEdge({ id: "pc-boa", name: "Boa", number: "72", fromNodeId: "pc-cloud-dine", toNodeId: "pc-tombstone", sector: "Canyons Side", difficulty: "blue", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "pc-kokopelli", name: "Kokopelli", number: "68", fromNodeId: "pc-cloud-dine", toNodeId: "pc-red-pine", sector: "Canyons Side", difficulty: "blue", curveOffset: -13e-4 }, nodeMap),
+    createPisteEdge({ id: "pc-docs-run", name: "Doc's Run", number: "55", fromNodeId: "pc-red-pine", toNodeId: "pc-canyons-village", sector: "Canyons Side", difficulty: "blue", curveOffset: 15e-4 }, nodeMap)
+  ];
+  return finalizeGraph({
+    summary: {
+      id: "park-city",
+      name: "Park City Mountain",
+      region: "Utah",
+      country: "USA",
+      continent: "NA",
+      center: [-111.551, 40.652],
+      baseElevationM: 2073,
+      summitElevationM: 3056,
+      patrolPhone: "+1 435 647 5420",
+      timezone: "America/Denver",
+      packSizeKb: 415
+    },
+    nodes,
+    edges,
+    pois: [
+      { id: "pc-poi-miners", name: "Miners Camp", kind: "restaurant", sector: "Quicksilver Link", nodeId: "pc-miners-camp", lng: -111.5268, lat: 40.6395, elevationM: 2485, hours: "09:00-15:30", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: false, specialtyDish: "Wasatch Black Bean & Roasted Corn Skillet", summary: "Modern Quicksilver Gondola hub lodge linking Park City and Canyons." },
+      { id: "pc-poi-cloud-dine", name: "Cloud Dine", kind: "restaurant", sector: "Ninety-Nine 90", nodeId: "pc-cloud-dine", lng: -111.5865, lat: 40.6518, elevationM: 2795, hours: "10:00-15:00", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "walk_in_friendly"], pedestrianAccessible: false, specialtyDish: "Fresh Vegan Pho & Crispy Shiitake Flatbread", summary: "Dream Peak glass-walled ridge restaurant with sweeping Wasatch views." },
+      { id: "pc-poi-red-pine", name: "Red Pine Lodge", kind: "restaurant", sector: "Canyons Side", nodeId: "pc-red-pine", lng: -111.5732, lat: 40.6712, elevationM: 2438, hours: "08:30-15:45", isOpenNow: true, dietaryTags: ["vegetarian", "gluten_free"], pedestrianAccessible: true, specialtyDish: "Utah Tomato Basil Bisque & Herb Focaccia", summary: "Red Pine Gondola summit lodge easily reachable by sightseeing guests." },
+      { id: "pc-poi-wc-miners", name: "Miners Camp Gondola Restrooms", kind: "restroom", sector: "Quicksilver Link", nodeId: "pc-miners-camp", lng: -111.527, lat: 40.6397, elevationM: 2485, hours: "08:45-16:00", isOpenNow: true, dietaryTags: [], pedestrianAccessible: false, summary: "Heated Quicksilver Gondola mid-mountain restrooms and water fill." },
+      { id: "pc-poi-wc-red-pine", name: "Red Pine Gondola WC", kind: "restroom", sector: "Canyons Side", nodeId: "pc-red-pine", lng: -111.573, lat: 40.671, elevationM: 2438, hours: "08:30-16:15", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Canyons gondola upper terminal public restrooms." },
+      { id: "pc-poi-view-9990", name: "Ninety-Nine 90 Wasatch Crest Viewpoint 3056m", kind: "viewpoint", sector: "Ninety-Nine 90", nodeId: "pc-9990-top", lng: -111.5945, lat: 40.6468, elevationM: 3056, hours: "09:30-15:15", isOpenNow: true, dietaryTags: [], pedestrianAccessible: false, summary: "Wasatch crest ridgeline looking across Park City and Big Cottonwood Canyon." },
+      { id: "pc-poi-patrol", name: "Park City Ski Patrol", kind: "patrol", sector: "Park City Side", nodeId: "pc-bonanza-top", lng: -111.5345, lat: 40.6255, elevationM: 2805, hours: "08:00-16:30", isOpenNow: true, phone: "+1 435 647 5420", dietaryTags: [], summary: "Central Wasatch ski patrol & avalanche dispatch." }
+    ],
+    weather: [
+      { sector: "Park City Side", summitTempC: -6, baseTempC: 0, windKmh: 16, windDirection: "W", visibilityKm: 24, snowDepthCm: 195, newSnow24hCm: 15, avalancheLevel: 2 },
+      { sector: "Jupiter", summitTempC: -9, baseTempC: -3, windKmh: 25, windDirection: "NW", visibilityKm: 18, snowDepthCm: 250, newSnow24hCm: 22, avalancheLevel: 3 },
+      { sector: "Canyons Side", summitTempC: -5, baseTempC: 1, windKmh: 15, windDirection: "W", visibilityKm: 25, snowDepthCm: 185, newSnow24hCm: 14, avalancheLevel: 2 },
+      { sector: "Ninety-Nine 90", summitTempC: -10, baseTempC: -4, windKmh: 26, windDirection: "NW", visibilityKm: 18, snowDepthCm: 260, newSnow24hCm: 24, avalancheLevel: 3 }
+    ],
+    webcams: [
+      { id: "pc-cam-bonanza", name: "Bonanza Ridge", sector: "Park City Side", elevationM: 2805, visibility: "Clear", windKmh: 18, tempC: -6, updatedAt: "2m ago", skyHue: "#38bdf8" },
+      { id: "pc-cam-9990", name: "Ninety-Nine 90", sector: "Ninety-Nine 90", elevationM: 3056, visibility: "Partly Cloudy", windKmh: 26, tempC: -10, updatedAt: "3m ago", skyHue: "#60a5fa" }
+    ],
+    peaks: [
+      { name: "Ninety-Nine 90 Peak", lng: -111.5945, lat: 40.6468, elevationM: 3056 },
+      { name: "Jupiter Peak", lng: -111.5458, lat: 40.6198, elevationM: 3048 }
+    ]
+  });
+}
+function buildVerbier() {
+  const nodes = [
+    { id: "vb-medran", name: "Verbier M\xE9dran", kind: "village", sector: "Verbier", lng: 7.2355, lat: 46.0935, elevationM: 1530 },
+    { id: "vb-carrefour", name: "Le Rouge / Carrefour", kind: "junction", sector: "Savoleyres", lng: 7.2412, lat: 46.1045, elevationM: 1750 },
+    { id: "vb-savoleyres", name: "Savoleyres Ridge", kind: "lift_top", sector: "Savoleyres", lng: 7.2295, lat: 46.1145, elevationM: 2354 },
+    { id: "vb-ruinettes", name: "Les Ruinettes", kind: "lift_top", sector: "Verbier", lng: 7.2562, lat: 46.0985, elevationM: 2200 },
+    { id: "vb-attelas", name: "Les Attelas", kind: "lift_top", sector: "Attelas", lng: 7.2742, lat: 46.0968, elevationM: 2727 },
+    { id: "vb-mont-fort", name: "Mont Fort 3330m", kind: "summit", sector: "Mont Fort", lng: 7.3188, lat: 46.0802, elevationM: 3330 },
+    { id: "vb-mont-gele", name: "Mont Gel\xE9 3023m", kind: "summit", sector: "Attelas", lng: 7.2895, lat: 46.0972, elevationM: 3023 },
+    { id: "vb-la-chaux", name: "La Chaux", kind: "hut", sector: "La Chaux", lng: 7.2698, lat: 46.0852, elevationM: 2260 },
+    { id: "vb-cabane-mont-fort", name: "Cabane Mont-Fort", kind: "hut", sector: "Mont Fort", lng: 7.2825, lat: 46.0798, elevationM: 2457 },
+    { id: "vb-gentianes", name: "Col des Gentianes", kind: "lift_top", sector: "Mont Fort", lng: 7.3015, lat: 46.0825, elevationM: 2950 },
+    { id: "vb-tortin", name: "Tortin Bowl", kind: "junction", sector: "Tortin", lng: 7.3038, lat: 46.1088, elevationM: 2050 }
+  ];
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const edges = [
+    createLiftEdge({ id: "vb-medran-gondola", name: "M\xE9dran Gondola", fromNodeId: "vb-medran", toNodeId: "vb-ruinettes", sector: "Verbier", liftType: "gondola", baseWaitMin: 6, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "vb-savoleyres-link", name: "Savoleyres Gondola", fromNodeId: "vb-carrefour", toNodeId: "vb-savoleyres", sector: "Savoleyres", liftType: "gondola", baseWaitMin: 3, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "vb-mayentzet", name: "Mayentzet Chairlift", fromNodeId: "vb-medran", toNodeId: "vb-carrefour", sector: "Verbier", liftType: "chairlift", baseWaitMin: 3, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "vb-funispace", name: "Funispace Attelas", fromNodeId: "vb-ruinettes", toNodeId: "vb-attelas", sector: "Attelas", liftType: "gondola", baseWaitMin: 5, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "vb-mont-gele-cable", name: "Mont Gel\xE9 Cable Car", fromNodeId: "vb-attelas", toNodeId: "vb-mont-gele", sector: "Attelas", liftType: "cable_car", baseWaitMin: 8, closesAt: "15:30" }, nodeMap),
+    createLiftEdge({ id: "vb-la-chaux-express", name: "La Chaux Express", fromNodeId: "vb-la-chaux", toNodeId: "vb-attelas", sector: "La Chaux", liftType: "chairlift", baseWaitMin: 4, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "vb-jumbo", name: "Jumbo Col des Gentianes Cable", fromNodeId: "vb-la-chaux", toNodeId: "vb-gentianes", sector: "Mont Fort", liftType: "cable_car", baseWaitMin: 7, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "vb-tortin-gentianes", name: "Tortin - Gentianes Cable Car", fromNodeId: "vb-tortin", toNodeId: "vb-gentianes", sector: "Tortin", liftType: "cable_car", baseWaitMin: 6, closesAt: "15:40" }, nodeMap),
+    createLiftEdge({ id: "vb-chassoure", name: "Chassoure Gondola", fromNodeId: "vb-tortin", toNodeId: "vb-attelas", sector: "Tortin", liftType: "gondola", baseWaitMin: 5, closesAt: "15:50" }, nodeMap),
+    createLiftEdge({ id: "vb-mont-fort-cable", name: "Mont Fort Cable Car", fromNodeId: "vb-gentianes", toNodeId: "vb-mont-fort", sector: "Mont Fort", liftType: "cable_car", baseWaitMin: 9, closesAt: "15:30" }, nodeMap),
+    createPisteEdge({ id: "vb-mont-fort-black", name: "Glacier du Mont Fort", number: "MF1", fromNodeId: "vb-mont-fort", toNodeId: "vb-gentianes", sector: "Mont Fort", difficulty: "black", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "vb-mont-fort-red", name: "Gentianes Shoulder", number: "MF2", fromNodeId: "vb-mont-fort", toNodeId: "vb-gentianes", sector: "Mont Fort", difficulty: "red", curveOffset: -14e-4 }, nodeMap),
+    createPisteEdge({ id: "vb-gentianes-red", name: "Col des Gentianes Red", number: "21", fromNodeId: "vb-gentianes", toNodeId: "vb-cabane-mont-fort", sector: "Mont Fort", difficulty: "red", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "vb-cabane-chaux", name: "Cabane Traverse", number: "22", fromNodeId: "vb-cabane-mont-fort", toNodeId: "vb-la-chaux", sector: "La Chaux", difficulty: "blue", curveOffset: -11e-4 }, nodeMap),
+    createPisteEdge({ id: "vb-tortin-yellow", name: "Vallon de Tortin Itinerary", number: "T1", fromNodeId: "vb-gentianes", toNodeId: "vb-tortin", sector: "Tortin", difficulty: "yellow", curveOffset: 19e-4 }, nodeMap),
+    createPisteEdge({ id: "vb-mont-gele-chaux", name: "Mont Gel\xE9 Grand Couloir", number: "MG1", fromNodeId: "vb-mont-gele", toNodeId: "vb-la-chaux", sector: "Attelas", difficulty: "yellow", curveOffset: -17e-4 }, nodeMap),
+    createPisteEdge({ id: "vb-mont-gele-tortin", name: "Mont Gel\xE9 Tortin Backside", number: "MG2", fromNodeId: "vb-mont-gele", toNodeId: "vb-tortin", sector: "Tortin", difficulty: "yellow", curveOffset: 18e-4 }, nodeMap),
+    createPisteEdge({ id: "vb-attelas-ruinettes", name: "Attelas FIS", number: "10", fromNodeId: "vb-attelas", toNodeId: "vb-ruinettes", sector: "Attelas", difficulty: "red", curveOffset: -13e-4 }, nodeMap),
+    createPisteEdge({ id: "vb-attelas-chaux", name: "La Chaux Bowl", number: "12", fromNodeId: "vb-attelas", toNodeId: "vb-la-chaux", sector: "La Chaux", difficulty: "blue", curveOffset: 13e-4 }, nodeMap),
+    createPisteEdge({ id: "vb-chaux-ruinettes", name: "Les Ruinettes Promenade", number: "14", fromNodeId: "vb-la-chaux", toNodeId: "vb-ruinettes", sector: "La Chaux", difficulty: "blue", curveOffset: -9e-4 }, nodeMap),
+    createPisteEdge({ id: "vb-medran-return", name: "Les Ruinettes - M\xE9dran", number: "4", fromNodeId: "vb-ruinettes", toNodeId: "vb-medran", sector: "Verbier", difficulty: "red", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "vb-savoleyres-blue", name: "Savoleyres Sunny Ridge", number: "31", fromNodeId: "vb-savoleyres", toNodeId: "vb-carrefour", sector: "Savoleyres", difficulty: "blue", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "vb-le-rouge", name: "Le Rouge Cruiser", number: "2", fromNodeId: "vb-carrefour", toNodeId: "vb-medran", sector: "Verbier", difficulty: "blue", curveOffset: -11e-4 }, nodeMap)
+  ];
+  return finalizeGraph({
+    summary: {
+      id: "verbier",
+      name: "Verbier (4 Vall\xE9es)",
+      region: "Valais",
+      country: "Switzerland",
+      continent: "EU",
+      center: [7.275, 46.094],
+      baseElevationM: 1500,
+      summitElevationM: 3330,
+      patrolPhone: "+41 27 775 25 11",
+      airRescuePhone: "1414",
+      timezone: "Europe/Zurich",
+      packSizeKb: 415
+    },
+    nodes,
+    edges,
+    pois: [
+      { id: "vb-poi-cabane", name: "Cabane Mont-Fort", kind: "restaurant", sector: "Mont Fort", nodeId: "vb-cabane-mont-fort", lng: 7.2825, lat: 46.0798, elevationM: 2457, hours: "09:00-16:00", isOpenNow: true, dietaryTags: ["vegetarian", "walk_in_friendly"], pedestrianAccessible: false, specialtyDish: "Swiss SAC Hut R\xF6sti & Apricot Tart", summary: "Historic stone alpine refuge facing the Combin massif." },
+      { id: "vb-poi-mouton", name: "Le Mouton Noir (Ruinettes)", kind: "restaurant", sector: "Verbier", nodeId: "vb-ruinettes", lng: 7.2562, lat: 46.0985, elevationM: 2200, hours: "09:30-16:30", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "Roasted Valais Pumpkin & Black Quinoa Bowl", summary: "M\xE9dran gondola-top terrace accessible to sightseers with plant-based bowls." },
+      { id: "vb-poi-dahu", name: "Le Dahu La Chaux", kind: "restaurant", sector: "La Chaux", nodeId: "vb-la-chaux", lng: 7.2698, lat: 46.0852, elevationM: 2260, hours: "11:30-16:00", isOpenNow: true, dietaryTags: ["vegetarian", "gluten_free"], pedestrianAccessible: true, specialtyDish: "Wood-Oven Truffle Pizza & Valais Salad (Table Service)", summary: "Spacious two-floor restaurant facing Grand Combin; upstairs dining reservations advised." },
+      { id: "vb-poi-wc-ruinettes", name: "Les Ruinettes Gondola WC", kind: "restroom", sector: "Verbier", nodeId: "vb-ruinettes", lng: 7.2564, lat: 46.0987, elevationM: 2200, hours: "08:30-16:30", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Main M\xE9dran & Funispace interchange restrooms." },
+      { id: "vb-poi-wc-gentianes", name: "Col des Gentianes Glacier WC", kind: "restroom", sector: "Mont Fort", nodeId: "vb-gentianes", lng: 7.3017, lat: 46.0827, elevationM: 2950, hours: "09:00-15:45", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "High-alpine cable car station restrooms below Mont Fort." },
+      { id: "vb-poi-view-montfort", name: "Mont Fort 3330m Matterhorn & Mont Blanc Panorama", kind: "viewpoint", sector: "Mont Fort", nodeId: "vb-mont-fort", lng: 7.3188, lat: 46.0802, elevationM: 3330, hours: "09:00-15:30", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "4 Vall\xE9es roof ridge viewing both the Matterhorn and Mont Blanc." },
+      { id: "vb-poi-patrol", name: "Secours des Pistes Verbier", kind: "patrol", sector: "Attelas", nodeId: "vb-attelas", lng: 7.2742, lat: 46.0968, elevationM: 2727, hours: "08:15-17:00", isOpenNow: true, phone: "+41 27 775 25 11", dietaryTags: [], summary: "4 Vall\xE9es ski patrol & Air-Glaciers rescue dispatch." }
+    ],
+    weather: [
+      { sector: "Verbier", summitTempC: -4, baseTempC: 2, windKmh: 14, windDirection: "SW", visibilityKm: 24, snowDepthCm: 175, newSnow24hCm: 12, avalancheLevel: 2 },
+      { sector: "Attelas", summitTempC: -8, baseTempC: -2, windKmh: 24, windDirection: "W", visibilityKm: 18, snowDepthCm: 235, newSnow24hCm: 18, avalancheLevel: 3 },
+      { sector: "Tortin", summitTempC: -7, baseTempC: -1, windKmh: 20, windDirection: "W", visibilityKm: 18, snowDepthCm: 240, newSnow24hCm: 20, avalancheLevel: 3 },
+      { sector: "Mont Fort", summitTempC: -13, baseTempC: -5, windKmh: 34, windDirection: "NW", visibilityKm: 14, snowDepthCm: 310, newSnow24hCm: 24, avalancheLevel: 3 }
+    ],
+    webcams: [
+      { id: "vb-cam-attelas", name: "Les Attelas 2727m", sector: "Attelas", elevationM: 2727, visibility: "Clear", windKmh: 24, tempC: -8, updatedAt: "2m ago", skyHue: "#38bdf8" },
+      { id: "vb-cam-montfort", name: "Mont Fort 3330m", sector: "Mont Fort", elevationM: 3330, visibility: "Partly Cloudy", windKmh: 34, tempC: -13, updatedAt: "1m ago", skyHue: "#60a5fa" }
+    ],
+    peaks: [
+      { name: "Mont Fort", lng: 7.3188, lat: 46.0802, elevationM: 3330 },
+      { name: "Mont Gel\xE9", lng: 7.2895, lat: 46.0972, elevationM: 3023 }
+    ]
+  });
+}
+function buildValDisere() {
+  const nodes = [
+    { id: "vi-village", name: "Val d'Is\xE8re Front de Neige", kind: "village", sector: "Val d'Is\xE8re", lng: 6.9806, lat: 45.448, elevationM: 1850 },
+    { id: "vi-la-daille", name: "La Daille", kind: "village", sector: "Bellevarde", lng: 6.9585, lat: 45.4602, elevationM: 1785 },
+    { id: "vi-folie-douce", name: "La Folie Douce / La Daille Top", kind: "hut", sector: "Bellevarde", lng: 6.9532, lat: 45.4485, elevationM: 2400 },
+    { id: "vi-bellevarde", name: "Rocher de Bellevarde", kind: "lift_top", sector: "Bellevarde", lng: 6.9605, lat: 45.4368, elevationM: 2827 },
+    { id: "vi-solaise", name: "Solaise Summit", kind: "hut", sector: "Solaise", lng: 7.0012, lat: 45.4355, elevationM: 2560 },
+    { id: "vi-fornet", name: "Le Fornet / Iseran Valley", kind: "junction", sector: "Solaise", lng: 7.0245, lat: 45.4418, elevationM: 1930 },
+    { id: "vi-toviere", name: "Tovi\xE8re Crest", kind: "lift_top", sector: "Tignes Link", lng: 6.9355, lat: 45.4535, elevationM: 2704 },
+    { id: "vi-val-claret", name: "Tignes Val Claret", kind: "village", sector: "Tignes", lng: 6.9018, lat: 45.4562, elevationM: 2100 },
+    { id: "vi-panoramic", name: "Grande Motte Panoramic 3032m", kind: "hut", sector: "Grande Motte", lng: 6.8985, lat: 45.4312, elevationM: 3032 },
+    { id: "vi-grande-motte", name: "Grande Motte Glacier 3456m", kind: "summit", sector: "Grande Motte", lng: 6.8965, lat: 45.4152, elevationM: 3456 },
+    { id: "vi-les-boisses", name: "Tignes 1800 Les Boisses", kind: "village", sector: "Tignes", lng: 6.9245, lat: 45.4855, elevationM: 1550 }
+  ];
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const edges = [
+    createLiftEdge({ id: "vi-olympique", name: "Olympique Gondola", fromNodeId: "vi-village", toNodeId: "vi-bellevarde", sector: "Bellevarde", liftType: "gondola", baseWaitMin: 6, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "vi-funival", name: "Funival Funicular", fromNodeId: "vi-la-daille", toNodeId: "vi-bellevarde", sector: "Bellevarde", liftType: "funicular", baseWaitMin: 4, closesAt: "16:30" }, nodeMap),
+    createLiftEdge({ id: "vi-daille-gondola", name: "La Daille Gondola", fromNodeId: "vi-la-daille", toNodeId: "vi-folie-douce", sector: "Bellevarde", liftType: "gondola", baseWaitMin: 4, closesAt: "16:30" }, nodeMap),
+    createLiftEdge({ id: "vi-solaise-gondola", name: "Solaise Gondola", fromNodeId: "vi-village", toNodeId: "vi-solaise", sector: "Solaise", liftType: "gondola", baseWaitMin: 5, closesAt: "16:30" }, nodeMap),
+    createLiftEdge({ id: "vi-leissieres", name: "Leissi\xE8res Express", fromNodeId: "vi-fornet", toNodeId: "vi-solaise", sector: "Solaise", liftType: "chairlift", baseWaitMin: 4, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "vi-tommeuses", name: "Tommeuses Express", fromNodeId: "vi-la-daille", toNodeId: "vi-toviere", sector: "Tignes Link", liftType: "chairlift", baseWaitMin: 5, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "vi-toviere-gondola", name: "Tovi\xE8re Gondola", fromNodeId: "vi-val-claret", toNodeId: "vi-toviere", sector: "Tignes Link", liftType: "gondola", baseWaitMin: 5, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "vi-grande-motte-funi", name: "Grande Motte Funicular", fromNodeId: "vi-val-claret", toNodeId: "vi-panoramic", sector: "Grande Motte", liftType: "funicular", baseWaitMin: 7, closesAt: "15:45" }, nodeMap),
+    createLiftEdge({ id: "vi-grande-motte-cable", name: "Grande Motte Cable Car", fromNodeId: "vi-panoramic", toNodeId: "vi-grande-motte", sector: "Grande Motte", liftType: "cable_car", baseWaitMin: 8, closesAt: "15:30" }, nodeMap),
+    createLiftEdge({ id: "vi-boisses-link", name: "Boisses - Tignes Link Gondola", fromNodeId: "vi-les-boisses", toNodeId: "vi-val-claret", sector: "Tignes", liftType: "gondola", baseWaitMin: 4, closesAt: "16:15" }, nodeMap),
+    createPisteEdge({ id: "vi-face-bellevarde", name: "Face de Bellevarde", number: "FB", fromNodeId: "vi-bellevarde", toNodeId: "vi-village", sector: "Bellevarde", difficulty: "black", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "vi-santons", name: "Santons Valley Blue", number: "5", fromNodeId: "vi-bellevarde", toNodeId: "vi-village", sector: "Bellevarde", difficulty: "blue", curveOffset: -15e-4 }, nodeMap),
+    createPisteEdge({ id: "vi-ok-downhill", name: "OK World Cup Downhill", number: "OK", fromNodeId: "vi-bellevarde", toNodeId: "vi-folie-douce", sector: "Bellevarde", difficulty: "red", curveOffset: 13e-4 }, nodeMap),
+    createPisteEdge({ id: "vi-verte-daille", name: "Verte de la Daille", number: "3", fromNodeId: "vi-folie-douce", toNodeId: "vi-la-daille", sector: "Bellevarde", difficulty: "green", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "vi-diebold", name: "Diebold Cruiser", number: "8", fromNodeId: "vi-folie-douce", toNodeId: "vi-village", sector: "Bellevarde", difficulty: "blue", curveOffset: 12e-4 }, nodeMap),
+    createPisteEdge({ id: "vi-piste-m", name: "Piste M", number: "M", fromNodeId: "vi-solaise", toNodeId: "vi-village", sector: "Solaise", difficulty: "red", curveOffset: -14e-4 }, nodeMap),
+    createPisteEdge({ id: "vi-germain-mattis", name: "Germain Mattis", number: "GM", fromNodeId: "vi-solaise", toNodeId: "vi-fornet", sector: "Solaise", difficulty: "red", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "vi-creux-toviere", name: "Creux Blue", number: "14", fromNodeId: "vi-toviere", toNodeId: "vi-la-daille", sector: "Tignes Link", difficulty: "blue", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "vi-edelweiss", name: "Hermine & Edelweiss", number: "18", fromNodeId: "vi-toviere", toNodeId: "vi-val-claret", sector: "Tignes Link", difficulty: "blue", curveOffset: -14e-4 }, nodeMap),
+    createPisteEdge({ id: "vi-glacier-red", name: "Descente Glacier", number: "42", fromNodeId: "vi-grande-motte", toNodeId: "vi-panoramic", sector: "Grande Motte", difficulty: "red", curveOffset: 15e-4 }, nodeMap),
+    createPisteEdge({ id: "vi-genepy", name: "G\xE9n\xE9py Wide Blue", number: "40", fromNodeId: "vi-panoramic", toNodeId: "vi-val-claret", sector: "Grande Motte", difficulty: "blue", curveOffset: -16e-4 }, nodeMap),
+    createPisteEdge({ id: "vi-sache-yellow", name: "Vallon de la Sache Itinerary", number: "VS", fromNodeId: "vi-toviere", toNodeId: "vi-les-boisses", sector: "Tignes", difficulty: "yellow", curveOffset: 2e-3 }, nodeMap),
+    createPisteEdge({ id: "vi-melezes", name: "M\xE9l\xE8zes Valley Run", number: "22", fromNodeId: "vi-val-claret", toNodeId: "vi-les-boisses", sector: "Tignes", difficulty: "blue", curveOffset: -14e-4 }, nodeMap)
+  ];
+  return finalizeGraph({
+    summary: {
+      id: "val-disere",
+      name: "Val d'Is\xE8re - Tignes",
+      region: "Savoie",
+      country: "France",
+      continent: "EU",
+      center: [6.952, 45.448],
+      baseElevationM: 1550,
+      summitElevationM: 3456,
+      patrolPhone: "+33 4 79 06 02 10",
+      airRescuePhone: "112",
+      timezone: "Europe/Paris",
+      packSizeKb: 420
+    },
+    nodes,
+    edges,
+    pois: [
+      { id: "vi-poi-folie", name: "La Folie Douce & La Fruiti\xE8re", kind: "restaurant", sector: "Bellevarde", nodeId: "vi-folie-douce", lng: 6.9532, lat: 45.4485, elevationM: 2400, hours: "09:30-16:30", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "Savoyard Lentil Cassoulet & Truffle Crozets", summary: "Iconic La Daille gondola-top terrace with self-service vegan canteen and bistro." },
+      { id: "vi-poi-solaise", name: "Refuge de Solaise & L'Ouillette", kind: "restaurant", sector: "Solaise", nodeId: "vi-solaise", lng: 7.0012, lat: 45.4355, elevationM: 2560, hours: "11:30-16:00", isOpenNow: true, dietaryTags: ["vegetarian", "gluten_free"], pedestrianAccessible: true, specialtyDish: "Beaufort Polenta Gratin & Roasted Pear Tart (Reservations)", summary: "Sun-filled Solaise gondola summit lodge ideal for sightseeing family lunches." },
+      { id: "vi-poi-panoramic", name: "Le Panoramic Grande Motte", kind: "restaurant", sector: "Grande Motte", nodeId: "vi-panoramic", lng: 6.8985, lat: 45.4312, elevationM: 3032, hours: "09:30-15:30", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "3032m Wood-Fired Root Vegetable Pot & Polenta", summary: "High-glacier restaurant at the top of the underground Grande Motte Funicular." },
+      { id: "vi-poi-wc-solaise", name: "Solaise Day Lounge Restrooms", kind: "restroom", sector: "Solaise", nodeId: "vi-solaise", lng: 7.0014, lat: 45.4357, elevationM: 2560, hours: "08:45-16:30", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Heated Solaise Gondola lounge with complimentary Wi-Fi, water, and public WC." },
+      { id: "vi-poi-wc-motte", name: "Grande Motte Funicular WC", kind: "restroom", sector: "Grande Motte", nodeId: "vi-panoramic", lng: 6.8987, lat: 45.4314, elevationM: 3032, hours: "08:45-15:45", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Glacier funicular arrival hall restrooms." },
+      { id: "vi-poi-view-motte", name: "Grande Motte Glacier Roof 3456m", kind: "viewpoint", sector: "Grande Motte", nodeId: "vi-grande-motte", lng: 6.8965, lat: 45.4152, elevationM: 3456, hours: "09:00-15:30", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Open-air rooftop cable car terrace overlooking Vanoise National Park." },
+      { id: "vi-poi-patrol", name: "Service des Pistes Val d'Is\xE8re", kind: "patrol", sector: "Bellevarde", nodeId: "vi-bellevarde", lng: 6.9605, lat: 45.4368, elevationM: 2827, hours: "08:15-17:00", isOpenNow: true, phone: "+33 4 79 06 02 10", dietaryTags: [], summary: "Rocher de Bellevarde rescue & Espace Killy patrol dispatch." }
+    ],
+    weather: [
+      { sector: "Bellevarde", summitTempC: -7, baseTempC: -1, windKmh: 20, windDirection: "NW", visibilityKm: 20, snowDepthCm: 215, newSnow24hCm: 16, avalancheLevel: 2 },
+      { sector: "Solaise", summitTempC: -6, baseTempC: -1, windKmh: 18, windDirection: "W", visibilityKm: 22, snowDepthCm: 210, newSnow24hCm: 15, avalancheLevel: 2 },
+      { sector: "Tignes", summitTempC: -8, baseTempC: -2, windKmh: 22, windDirection: "NW", visibilityKm: 18, snowDepthCm: 230, newSnow24hCm: 18, avalancheLevel: 3 },
+      { sector: "Grande Motte", summitTempC: -14, baseTempC: -5, windKmh: 35, windDirection: "NW", visibilityKm: 14, snowDepthCm: 335, newSnow24hCm: 26, avalancheLevel: 3 }
+    ],
+    webcams: [
+      { id: "vi-cam-bellevarde", name: "Rocher de Bellevarde", sector: "Bellevarde", elevationM: 2827, visibility: "Clear", windKmh: 20, tempC: -7, updatedAt: "2m ago", skyHue: "#38bdf8" },
+      { id: "vi-cam-motte", name: "Grande Motte 3456m", sector: "Grande Motte", elevationM: 3456, visibility: "Partly Cloudy", windKmh: 35, tempC: -14, updatedAt: "1m ago", skyHue: "#60a5fa" }
+    ],
+    peaks: [
+      { name: "Grande Motte", lng: 6.8965, lat: 45.4152, elevationM: 3456 },
+      { name: "Rocher de Bellevarde", lng: 6.9605, lat: 45.4368, elevationM: 2827 }
+    ]
+  });
+}
+function buildCourchevel() {
+  const nodes = [
+    { id: "cv-1850", name: "Courchevel 1850 Croisette", kind: "village", sector: "Courchevel 1850", lng: 6.6347, lat: 45.415, elevationM: 1850 },
+    { id: "cv-le-praz", name: "Courchevel Le Praz 1300", kind: "village", sector: "Le Praz", lng: 6.6215, lat: 45.4328, elevationM: 1300 },
+    { id: "cv-1650", name: "Courchevel Moriond 1650", kind: "village", sector: "Moriond 1650", lng: 6.6528, lat: 45.4182, elevationM: 1650 },
+    { id: "cv-verdons", name: "Les Verdons", kind: "hut", sector: "Verdons-Vizelle", lng: 6.6322, lat: 45.3985, elevationM: 2117 },
+    { id: "cv-vizelle", name: "Sommet de la Vizelle", kind: "lift_top", sector: "Verdons-Vizelle", lng: 6.6248, lat: 45.3885, elevationM: 2660 },
+    { id: "cv-saulire", name: "Saulire 2738m", kind: "summit", sector: "Saulire", lng: 6.6095, lat: 45.3822, elevationM: 2738 },
+    { id: "cv-panoramic", name: "Le Panoramic Saulire", kind: "hut", sector: "Saulire", lng: 6.6118, lat: 45.3836, elevationM: 2730 },
+    { id: "cv-marmottes", name: "Creux & Marmottes Bowl", kind: "junction", sector: "Chanrossa", lng: 6.6435, lat: 45.3865, elevationM: 2280 },
+    { id: "cv-chanrossa", name: "Roc Mugnier / Chanrossa", kind: "summit", sector: "Chanrossa", lng: 6.6562, lat: 45.3788, elevationM: 2540 },
+    { id: "cv-signal", name: "Bel Air / Ariondaz", kind: "hut", sector: "Moriond 1650", lng: 6.6585, lat: 45.4015, elevationM: 2050 },
+    { id: "cv-chenus", name: "Col de la Loze / Chenus", kind: "lift_top", sector: "Le Praz", lng: 6.6092, lat: 45.4062, elevationM: 2274 }
+  ];
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const edges = [
+    createLiftEdge({ id: "cv-verdons-gondola", name: "Verdons Gondola", fromNodeId: "cv-1850", toNodeId: "cv-verdons", sector: "Verdons-Vizelle", liftType: "gondola", baseWaitMin: 5, closesAt: "16:30" }, nodeMap),
+    createLiftEdge({ id: "cv-vizelle-gondola", name: "Vizelle Gondola", fromNodeId: "cv-verdons", toNodeId: "cv-vizelle", sector: "Verdons-Vizelle", liftType: "gondola", baseWaitMin: 6, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "cv-saulire-cable", name: "Saulire Cable Car", fromNodeId: "cv-verdons", toNodeId: "cv-saulire", sector: "Saulire", liftType: "cable_car", baseWaitMin: 7, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "cv-praz-gondola", name: "Praz Gondola", fromNodeId: "cv-le-praz", toNodeId: "cv-1850", sector: "Le Praz", liftType: "gondola", baseWaitMin: 4, closesAt: "16:40" }, nodeMap),
+    createLiftEdge({ id: "cv-chenus-gondola", name: "Chenus Gondola", fromNodeId: "cv-1850", toNodeId: "cv-chenus", sector: "Le Praz", liftType: "gondola", baseWaitMin: 4, closesAt: "16:15" }, nodeMap),
+    createLiftEdge({ id: "cv-ariondaz-gondola", name: "Ariondaz Gondola", fromNodeId: "cv-1650", toNodeId: "cv-signal", sector: "Moriond 1650", liftType: "gondola", baseWaitMin: 5, closesAt: "16:30" }, nodeMap),
+    createLiftEdge({ id: "cv-marmottes-chair", name: "Marmottes Express", fromNodeId: "cv-marmottes", toNodeId: "cv-vizelle", sector: "Chanrossa", liftType: "chairlift", baseWaitMin: 4, closesAt: "16:00" }, nodeMap),
+    createLiftEdge({ id: "cv-chanrossa-chair", name: "Chanrossa Express", fromNodeId: "cv-marmottes", toNodeId: "cv-chanrossa", sector: "Chanrossa", liftType: "chairlift", baseWaitMin: 4, closesAt: "15:50" }, nodeMap),
+    createLiftEdge({ id: "cv-aiguille-fruit", name: "Aiguille du Fruit Express", fromNodeId: "cv-signal", toNodeId: "cv-marmottes", sector: "Moriond 1650", liftType: "chairlift", baseWaitMin: 4, closesAt: "16:00" }, nodeMap),
+    createPisteEdge({ id: "cv-saulire-panoramic", name: "Saulire Crest Walk", number: "S0", fromNodeId: "cv-saulire", toNodeId: "cv-panoramic", sector: "Saulire", difficulty: "blue", curveOffset: 5e-4 }, nodeMap),
+    createPisteEdge({ id: "cv-combe-saulire", name: "Combe de la Saulire", number: "CS", fromNodeId: "cv-saulire", toNodeId: "cv-verdons", sector: "Saulire", difficulty: "red", curveOffset: 16e-4 }, nodeMap),
+    createPisteEdge({ id: "cv-panoramic-verdons", name: "Pierres Plates", number: "PP", fromNodeId: "cv-panoramic", toNodeId: "cv-verdons", sector: "Saulire", difficulty: "red", curveOffset: -14e-4 }, nodeMap),
+    createPisteEdge({ id: "cv-grand-couloir", name: "Grand Couloir", number: "GC", fromNodeId: "cv-saulire", toNodeId: "cv-verdons", sector: "Saulire", difficulty: "double_black", curveOffset: 19e-4 }, nodeMap),
+    createPisteEdge({ id: "cv-suisses", name: "Suisses", number: "S1", fromNodeId: "cv-vizelle", toNodeId: "cv-verdons", sector: "Verdons-Vizelle", difficulty: "black", curveOffset: -15e-4 }, nodeMap),
+    createPisteEdge({ id: "cv-creux", name: "Creux Wide Cruiser", number: "C2", fromNodeId: "cv-vizelle", toNodeId: "cv-marmottes", sector: "Chanrossa", difficulty: "blue", curveOffset: 14e-4 }, nodeMap),
+    createPisteEdge({ id: "cv-jean-pachod", name: "Jean Pachod", number: "JP", fromNodeId: "cv-chanrossa", toNodeId: "cv-marmottes", sector: "Chanrossa", difficulty: "red", curveOffset: -14e-4 }, nodeMap),
+    createPisteEdge({ id: "cv-chanrossa-yellow", name: "Combe des Pyramides", number: "PY", fromNodeId: "cv-chanrossa", toNodeId: "cv-signal", sector: "Chanrossa", difficulty: "yellow", curveOffset: 17e-4 }, nodeMap),
+    createPisteEdge({ id: "cv-roc-mugnier", name: "Roc Mugnier", number: "RM", fromNodeId: "cv-marmottes", toNodeId: "cv-signal", sector: "Moriond 1650", difficulty: "blue", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "cv-gentianes-1650", name: "Indiens & Gentianes", number: "G1", fromNodeId: "cv-signal", toNodeId: "cv-1650", sector: "Moriond 1650", difficulty: "green", curveOffset: 13e-4 }, nodeMap),
+    createPisteEdge({ id: "cv-bel-air-traverse", name: "Pralong Traverse", number: "BA", fromNodeId: "cv-verdons", toNodeId: "cv-signal", sector: "Moriond 1650", difficulty: "blue", curveOffset: 1e-3 }, nodeMap),
+    createPisteEdge({ id: "cv-verdons-green", name: "Verdons Family Green", number: "V1", fromNodeId: "cv-verdons", toNodeId: "cv-1850", sector: "Courchevel 1850", difficulty: "green", curveOffset: -12e-4 }, nodeMap),
+    createPisteEdge({ id: "cv-eclipse", name: "L'\xC9clipse World Cup", number: "EC", fromNodeId: "cv-chenus", toNodeId: "cv-le-praz", sector: "Le Praz", difficulty: "black", curveOffset: 17e-4 }, nodeMap),
+    createPisteEdge({ id: "cv-brigues", name: "Les Brigues", number: "B4", fromNodeId: "cv-1850", toNodeId: "cv-le-praz", sector: "Le Praz", difficulty: "red", curveOffset: -14e-4 }, nodeMap)
+  ];
+  return finalizeGraph({
+    summary: {
+      id: "courchevel",
+      name: "Courchevel (Les 3 Vall\xE9es)",
+      region: "Savoie",
+      country: "France",
+      continent: "EU",
+      center: [6.633, 45.402],
+      baseElevationM: 1300,
+      summitElevationM: 2738,
+      patrolPhone: "+33 4 79 08 04 09",
+      airRescuePhone: "112",
+      timezone: "Europe/Paris",
+      packSizeKb: 410
+    },
+    nodes,
+    edges,
+    pois: [
+      { id: "cv-poi-panoramic", name: "Le Panoramic Saulire", kind: "restaurant", sector: "Saulire", nodeId: "cv-panoramic", lng: 6.6118, lat: 45.3836, elevationM: 2730, hours: "09:30-16:00", isOpenNow: true, dietaryTags: ["vegan", "vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "Roasted Savoyard Winter Squash & Lentil Velout\xE9", summary: "2730m Saulire summit terrace reachable via Verdons + Saulire Cable Car for sightseers." },
+      { id: "cv-poi-bel-air", name: "Le Bel Air Moriond", kind: "restaurant", sector: "Moriond 1650", nodeId: "cv-signal", lng: 6.6585, lat: 45.4015, elevationM: 2050, hours: "09:30-16:15", isOpenNow: true, dietaryTags: ["vegetarian", "gluten_free", "walk_in_friendly"], pedestrianAccessible: true, specialtyDish: "Comt\xE9 Souffl\xE9 & Warm Savoie Apple Tart", summary: "Sun-drenched Ariondaz gondola-top brasserie popular with families and non-skiers." },
+      { id: "cv-poi-pierres", name: "Chalet de Pierres", kind: "restaurant", sector: "Verdons-Vizelle", nodeId: "cv-verdons", lng: 6.6322, lat: 45.3985, elevationM: 2117, hours: "11:45-16:00", isOpenNow: true, dietaryTags: ["vegetarian", "gluten_free"], pedestrianAccessible: false, specialtyDish: "Black Truffle Linguine & Dessert Buffet (Reservations)", summary: "Legendary Verdons slope chalet; advance lunch reservations essential." },
+      { id: "cv-poi-wc-verdons", name: "Les Verdons Gondola WC", kind: "restroom", sector: "Verdons-Vizelle", nodeId: "cv-verdons", lng: 6.6324, lat: 45.3987, elevationM: 2117, hours: "08:45-16:30", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Central Verdons & Saulire Cable Car interchange restrooms." },
+      { id: "cv-poi-wc-saulire", name: "Saulire Summit Restrooms", kind: "restroom", sector: "Saulire", nodeId: "cv-saulire", lng: 6.6097, lat: 45.3824, elevationM: 2738, hours: "09:00-16:00", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Saulire 2738m cable car terminal restrooms." },
+      { id: "cv-poi-view-saulire", name: "Saulire 2738m Les 3 Vall\xE9es Panorama", kind: "viewpoint", sector: "Saulire", nodeId: "cv-saulire", lng: 6.6095, lat: 45.3822, elevationM: 2738, hours: "09:00-16:00", isOpenNow: true, dietaryTags: [], pedestrianAccessible: true, summary: "Crest dividing Courchevel and M\xE9ribel with uninterrupted Mont Blanc views." },
+      { id: "cv-poi-patrol", name: "Service des Pistes Courchevel", kind: "patrol", sector: "Verdons-Vizelle", nodeId: "cv-vizelle", lng: 6.6248, lat: 45.3885, elevationM: 2660, hours: "08:15-17:00", isOpenNow: true, phone: "+33 4 79 08 04 09", dietaryTags: [], summary: "Vizelle summit ski patrol & 3 Vall\xE9es rescue dispatch." }
+    ],
+    weather: [
+      { sector: "Courchevel 1850", summitTempC: -4, baseTempC: 1, windKmh: 14, windDirection: "W", visibilityKm: 24, snowDepthCm: 185, newSnow24hCm: 13, avalancheLevel: 2 },
+      { sector: "Saulire", summitTempC: -9, baseTempC: -2, windKmh: 25, windDirection: "NW", visibilityKm: 18, snowDepthCm: 245, newSnow24hCm: 19, avalancheLevel: 3 },
+      { sector: "Chanrossa", summitTempC: -8, baseTempC: -2, windKmh: 22, windDirection: "NW", visibilityKm: 20, snowDepthCm: 230, newSnow24hCm: 17, avalancheLevel: 2 },
+      { sector: "Le Praz", summitTempC: -5, baseTempC: 2, windKmh: 13, windDirection: "W", visibilityKm: 24, snowDepthCm: 165, newSnow24hCm: 11, avalancheLevel: 2 }
+    ],
+    webcams: [
+      { id: "cv-cam-saulire", name: "Saulire 2738m", sector: "Saulire", elevationM: 2738, visibility: "Clear", windKmh: 25, tempC: -9, updatedAt: "2m ago", skyHue: "#38bdf8" },
+      { id: "cv-cam-vizelle", name: "Sommet de la Vizelle", sector: "Verdons-Vizelle", elevationM: 2660, visibility: "Clear", windKmh: 21, tempC: -8, updatedAt: "3m ago", skyHue: "#60a5fa" }
+    ],
+    peaks: [
+      { name: "La Saulire", lng: 6.6095, lat: 45.3822, elevationM: 2738 },
+      { name: "Roc Mugnier", lng: 6.6562, lat: 45.3788, elevationM: 2540 }
+    ]
+  });
+}
+var TOP_12_RESORT_GRAPHS = [
   buildZermattCervinia(),
   buildWhistlerBlackcomb(),
   buildVail(),
   buildChamonix(),
-  buildStAnton()
+  buildStAnton(),
+  buildBreckenridge(),
+  buildAspenSnowmass(),
+  buildJacksonHole(),
+  buildParkCity(),
+  buildVerbier(),
+  buildValDisere(),
+  buildCourchevel()
 ];
 
 // packages/core/dist/data/resorts50.js
-var REMAINING_45_SEEDS = [
-  // North America (23)
-  { id: "breckenridge", name: "Breckenridge", region: "Colorado", country: "USA", continent: "NA", center: [-106.0667, 39.4802], baseElevationM: 2926, summitElevationM: 3963, patrolPhone: "+1 970 453 5000", timezone: "America/Denver", mainGondolaName: "BreckConnect Gondola", summitLiftName: "Imperial Express SuperChair", hutName: "Vista Haus" },
-  { id: "aspen-snowmass", name: "Aspen Snowmass", region: "Colorado", country: "USA", continent: "NA", center: [-106.9499, 39.2084], baseElevationM: 2473, summitElevationM: 3813, patrolPhone: "+1 970 923 1220", timezone: "America/Denver", mainGondolaName: "Elk Camp Gondola", summitLiftName: "Cirque Surface Lift", hutName: "Sam\u2019s Smokehouse" },
+var REMAINING_SEEDS = [
+  // North America (19 procedural + 6 flagship = 25 NA)
   { id: "telluride", name: "Telluride", region: "Colorado", country: "USA", continent: "NA", center: [-107.8469, 37.9365], baseElevationM: 2659, summitElevationM: 4008, patrolPhone: "+1 970 728 7585", timezone: "America/Denver", mainGondolaName: "Telluride Free Gondola", summitLiftName: "Revelation Bowl Lift", hutName: "Alpino Vino" },
   { id: "steamboat", name: "Steamboat", region: "Colorado", country: "USA", continent: "NA", center: [-106.8045, 40.4572], baseElevationM: 2103, summitElevationM: 3221, patrolPhone: "+1 970 871 5353", timezone: "America/Denver", mainGondolaName: "Steamboat Gondola", summitLiftName: "Morningside Park Lift", hutName: "Four Points Lodge" },
   { id: "beaver-creek", name: "Beaver Creek", region: "Colorado", country: "USA", continent: "NA", center: [-106.5165, 39.6042], baseElevationM: 2469, summitElevationM: 3488, patrolPhone: "+1 970 754 4636", timezone: "America/Denver", mainGondolaName: "Centennial Express", summitLiftName: "Birds of Prey Express", hutName: "Spruce Saddle" },
-  { id: "park-city", name: "Park City Mountain", region: "Utah", country: "USA", continent: "NA", center: [-111.508, 40.6514], baseElevationM: 2073, summitElevationM: 3056, patrolPhone: "+1 435 647 5420", timezone: "America/Denver", mainGondolaName: "Red Pine Gondola", summitLiftName: "Jupiter Chair", hutName: "Miners Camp" },
   { id: "deer-valley", name: "Deer Valley", region: "Utah", country: "USA", continent: "NA", center: [-111.4783, 40.6374], baseElevationM: 2003, summitElevationM: 2917, patrolPhone: "+1 435 645 6648", timezone: "America/Denver", mainGondolaName: "Jordanelle Gondola", summitLiftName: "Empire Express", hutName: "Silver Lake Lodge" },
   { id: "alta", name: "Alta Ski Area", region: "Utah", country: "USA", continent: "NA", center: [-111.638, 40.5885], baseElevationM: 2600, summitElevationM: 3368, patrolPhone: "+1 801 359 1078", timezone: "America/Denver", mainGondolaName: "Collins Lift", summitLiftName: "Sugarloaf Express", hutName: "Alf\u2019s Restaurant" },
   { id: "snowbird", name: "Snowbird", region: "Utah", country: "USA", continent: "NA", center: [-111.6556, 40.583], baseElevationM: 2365, summitElevationM: 3353, patrolPhone: "+1 801 933 2100", timezone: "America/Denver", mainGondolaName: "Aerial Tram", summitLiftName: "Mineral Basin Express", hutName: "The Summit" },
-  { id: "jackson-hole", name: "Jackson Hole", region: "Wyoming", country: "USA", continent: "NA", center: [-110.8279, 43.5828], baseElevationM: 1924, summitElevationM: 3185, patrolPhone: "+1 307 739 2641", timezone: "America/Denver", mainGondolaName: "Bridger Gondola", summitLiftName: "Aerial Tram Rendezvous", hutName: "Corbet\u2019s Cabin" },
   { id: "big-sky", name: "Big Sky Resort", region: "Montana", country: "USA", continent: "NA", center: [-111.4018, 45.2847], baseElevationM: 2072, summitElevationM: 3403, patrolPhone: "+1 406 995 5880", timezone: "America/Denver", mainGondolaName: "Swift Current 6", summitLiftName: "Lone Peak Tram", hutName: "Everett\u2019s 8800" },
   { id: "sun-valley", name: "Sun Valley", region: "Idaho", country: "USA", continent: "NA", center: [-114.409, 43.655], baseElevationM: 1752, summitElevationM: 2789, patrolPhone: "+1 208 622 2255", timezone: "America/Boise", mainGondolaName: "Roundhouse Express", summitLiftName: "Lookout Express", hutName: "Seattle Ridge Lodge" },
   { id: "palisades-tahoe", name: "Palisades Tahoe", region: "California", country: "USA", continent: "NA", center: [-120.2358, 39.1969], baseElevationM: 1890, summitElevationM: 2760, patrolPhone: "+1 530 581 7171", timezone: "America/Los_Angeles", mainGondolaName: "Base to Base Gondola", summitLiftName: "KT-22 Express", hutName: "High Camp" },
@@ -26247,21 +27530,18 @@ var REMAINING_45_SEEDS = [
   { id: "revelstoke", name: "Revelstoke Mountain", region: "British Columbia", country: "Canada", continent: "NA", center: [-118.1631, 50.9584], baseElevationM: 512, summitElevationM: 2225, patrolPhone: "+1 250 814 0087", timezone: "America/Vancouver", mainGondolaName: "Revelation Gondola", summitLiftName: "Stoke Chair", hutName: "Mackenzie Outpost" },
   { id: "big-white", name: "Big White", region: "British Columbia", country: "Canada", continent: "NA", center: [-118.9288, 49.7219], baseElevationM: 1508, summitElevationM: 2319, patrolPhone: "+1 250 765 3101", timezone: "America/Vancouver", mainGondolaName: "Lara\u2019s Gondola", summitLiftName: "Cliff Chair", hutName: "Black Forest Day Lodge" },
   { id: "mont-tremblant", name: "Mont-Tremblant", region: "Quebec", country: "Canada", continent: "NA", center: [-74.5855, 46.2124], baseElevationM: 230, summitElevationM: 875, patrolPhone: "+1 819 681 2000", timezone: "America/Toronto", mainGondolaName: "T\xE9l\xE9cabine Express", summitLiftName: "Duncan Express", hutName: "Grand Manitou" },
-  // Europe (22)
-  { id: "verbier", name: "Verbier (4 Vall\xE9es)", region: "Valais", country: "Switzerland", continent: "EU", center: [7.2286, 46.0961], baseElevationM: 1500, summitElevationM: 3330, patrolPhone: "+41 27 775 25 11", airRescuePhone: "1414", timezone: "Europe/Zurich", mainGondolaName: "M\xE9dran Gondola", summitLiftName: "Mont Fort Cable Car", hutName: "Cabane Mont-Fort" },
+  // Europe (19 procedural + 6 flagship = 25 EU)
   { id: "st-moritz", name: "St. Moritz (Corviglia)", region: "Graub\xFCnden", country: "Switzerland", continent: "EU", center: [9.8355, 46.5089], baseElevationM: 1720, summitElevationM: 3057, patrolPhone: "+41 81 830 00 00", airRescuePhone: "1414", timezone: "Europe/Zurich", mainGondolaName: "Chantarella-Corviglia", summitLiftName: "Piz Nair Cable Car", hutName: "El Paradiso" },
   { id: "saas-fee", name: "Saas-Fee", region: "Valais", country: "Switzerland", continent: "EU", center: [7.9293, 46.1095], baseElevationM: 1800, summitElevationM: 3600, patrolPhone: "+41 27 958 11 00", airRescuePhone: "1414", timezone: "Europe/Zurich", mainGondolaName: "Alpin Express", summitLiftName: "Metro Alpin", hutName: "Allalin Revolving" },
   { id: "davos-klosters", name: "Davos Klosters (Parsenn)", region: "Graub\xFCnden", country: "Switzerland", continent: "EU", center: [9.8214, 46.8195], baseElevationM: 1560, summitElevationM: 2844, patrolPhone: "+41 81 417 67 00", airRescuePhone: "1414", timezone: "Europe/Zurich", mainGondolaName: "Parsennbahn", summitLiftName: "Weissfluhgipfel", hutName: "Schifer Hut" },
   { id: "grindelwald-wengen", name: "Grindelwald-Wengen", region: "Bernese Oberland", country: "Switzerland", continent: "EU", center: [7.9812, 46.6002], baseElevationM: 943, summitElevationM: 2320, patrolPhone: "+41 33 828 72 33", airRescuePhone: "1414", timezone: "Europe/Zurich", mainGondolaName: "Eiger Express", summitLiftName: "Lauberhorn Chair", hutName: "Eigergletscher" },
   { id: "crans-montana", name: "Crans-Montana", region: "Valais", country: "Switzerland", continent: "EU", center: [7.4795, 46.3122], baseElevationM: 1500, summitElevationM: 3e3, patrolPhone: "+41 27 485 89 00", airRescuePhone: "1414", timezone: "Europe/Zurich", mainGondolaName: "Crans-Cry d\u2019Er", summitLiftName: "Plaine Morte Funitel", hutName: "Chetzeron" },
-  { id: "val-disere", name: "Val d'Is\xE8re - Tignes", region: "Savoie", country: "France", continent: "EU", center: [6.9806, 45.448], baseElevationM: 1550, summitElevationM: 3456, patrolPhone: "+33 4 79 06 02 10", airRescuePhone: "112", timezone: "Europe/Paris", mainGondolaName: "Olympique Gondola", summitLiftName: "Grande Motte Funicular", hutName: "La Folie Douce" },
-  { id: "courchevel", name: "Courchevel (Les 3 Vall\xE9es)", region: "Savoie", country: "France", continent: "EU", center: [6.6347, 45.415], baseElevationM: 1300, summitElevationM: 2738, patrolPhone: "+33 4 79 08 04 09", airRescuePhone: "112", timezone: "Europe/Paris", mainGondolaName: "Verdons Gondola", summitLiftName: "Saulire Cable Car", hutName: "Le Panoramic" },
   { id: "val-thorens", name: "Val Thorens", region: "Savoie", country: "France", continent: "EU", center: [6.58, 45.298], baseElevationM: 2300, summitElevationM: 3230, patrolPhone: "+33 4 79 00 01 08", airRescuePhone: "112", timezone: "Europe/Paris", mainGondolaName: "Cime Caron Cable Car", summitLiftName: "Funitel de Thorens", hutName: "Chalet de la Marine" },
   { id: "meribel", name: "M\xE9ribel", region: "Savoie", country: "France", continent: "EU", center: [6.5656, 45.3967], baseElevationM: 1450, summitElevationM: 2952, patrolPhone: "+33 4 79 08 65 32", airRescuePhone: "112", timezone: "Europe/Paris", mainGondolaName: "Saulire Express", summitLiftName: "Mont Vallon Gondola", hutName: "Le Clos Bernard" },
   { id: "alpe-dhuez", name: "Alpe d'Huez", region: "Is\xE8re", country: "France", continent: "EU", center: [6.0708, 45.0924], baseElevationM: 1250, summitElevationM: 3330, patrolPhone: "+33 4 76 80 30 30", airRescuePhone: "112", timezone: "Europe/Paris", mainGondolaName: "DMC Grandes Rousses", summitLiftName: "Pic Blanc Cable Car", hutName: "Chalet du Lac Besson" },
   { id: "les-deux-alpes", name: "Les Deux Alpes", region: "Is\xE8re", country: "France", continent: "EU", center: [6.1228, 45.0085], baseElevationM: 1300, summitElevationM: 3568, patrolPhone: "+33 4 76 79 75 00", airRescuePhone: "112", timezone: "Europe/Paris", mainGondolaName: "Jandri Express", summitLiftName: "Glacier Funicular", hutName: "Refuge des Glaciers" },
-  { id: "avoriaz", name: "Avoriaz (Portes du Soleil)", region: "Haute-Savoie", country: "France", continent: "EU", center: [6.7745, 46.1912], baseElevationM: 1100, summitElevationM: 2466, patrolPhone: "+33 4 50 74 02 15", airRescuePhone: "112", timezone: "Europe/Paris", isCrossBorder: true, crossBorderLabel: "France <-> Switzerland", mainGondolaName: "Prodains Express", summitLiftName: "Hauts-Forts Chair", hutName: "La Grande Ourse" },
-  { id: "ischgl", name: "Ischgl - Samnaun", region: "Tyrol / Graub\xFCnden", country: "AT / CH", continent: "EU", center: [10.2912, 47.0131], baseElevationM: 1377, summitElevationM: 2872, patrolPhone: "+43 5444 606", airRescuePhone: "140", timezone: "Europe/Vienna", isCrossBorder: true, crossBorderLabel: "Austria <-> Switzerland", mainGondolaName: "Silvrettabahn A1", summitLiftName: "Greitspitzbahn", hutName: "Pardorama" },
+  { id: "avoriaz", name: "Avoriaz (Portes du Soleil)", region: "Haute-Savoie", country: "France", continent: "EU", center: [6.7745, 46.1912], baseElevationM: 1100, summitElevationM: 2466, patrolPhone: "+33 4 50 74 02 15", airRescuePhone: "112", timezone: "Europe/Paris", isCrossBorder: true, crossBorderLabel: "France and Switzerland", crossBorderReturnPair: "Switzerland to France", mainGondolaName: "Prodains Express", summitLiftName: "Hauts-Forts Chair", hutName: "La Grande Ourse" },
+  { id: "ischgl", name: "Ischgl - Samnaun", region: "Tyrol / Graub\xFCnden", country: "AT / CH", continent: "EU", center: [10.2912, 47.0131], baseElevationM: 1377, summitElevationM: 2872, patrolPhone: "+43 5444 606", airRescuePhone: "140", timezone: "Europe/Vienna", isCrossBorder: true, crossBorderLabel: "Austria and Switzerland", crossBorderReturnPair: "Samnaun to Ischgl", mainGondolaName: "Silvrettabahn A1", summitLiftName: "Greitspitzbahn", hutName: "Pardorama" },
   { id: "kitzbuhel", name: "Kitzb\xFChel", region: "Tyrol", country: "Austria", continent: "EU", center: [12.3917, 47.4464], baseElevationM: 800, summitElevationM: 2e3, patrolPhone: "+43 5356 6951", airRescuePhone: "140", timezone: "Europe/Vienna", mainGondolaName: "Hahnenkammbahn", summitLiftName: "3S-Bahn", hutName: "Seidlalm" },
   { id: "solden", name: "S\xF6lden", region: "Tyrol", country: "Austria", continent: "EU", center: [11.0076, 46.9655], baseElevationM: 1350, summitElevationM: 3340, patrolPhone: "+43 5254 5080", airRescuePhone: "140", timezone: "Europe/Vienna", mainGondolaName: "Gaislachkoglbahn", summitLiftName: "Schwarze Schneid", hutName: "Ice Q" },
   { id: "lech-zurs", name: "Lech Z\xFCrs am Arlberg", region: "Vorarlberg", country: "Austria", continent: "EU", center: [10.1419, 47.2097], baseElevationM: 1450, summitElevationM: 2444, patrolPhone: "+43 5583 2332", airRescuePhone: "140", timezone: "Europe/Vienna", mainGondolaName: "R\xFCfikopfbahn", summitLiftName: "Trittkopfbahn", hutName: "Balmalp" },
@@ -26272,8 +27552,8 @@ var REMAINING_45_SEEDS = [
   { id: "are", name: "\xC5re", region: "J\xE4mtland", country: "Sweden", continent: "EU", center: [13.0815, 63.399], baseElevationM: 380, summitElevationM: 1420, patrolPhone: "+46 647 132 00", airRescuePhone: "112", timezone: "Europe/Stockholm", mainGondolaName: "\xC5re Kabinbana", summitLiftName: "\xC5reskutan Gondola", hutName: "Toppstugan" }
 ];
 var ALL_RESORTS = [
-  ...TOP_5_RESORT_GRAPHS,
-  ...REMAINING_45_SEEDS.map((seed, idx) => buildProceduralResortGraph(seed, idx))
+  ...TOP_12_RESORT_GRAPHS,
+  ...REMAINING_SEEDS.map((seed, idx) => buildProceduralResortGraph(seed, idx))
 ];
 var RESORT_MAP = new Map(ALL_RESORTS.map((g) => [g.summary.id, g]));
 function listResortSummaries() {
@@ -26301,14 +27581,14 @@ function getEffectiveStatus(edge, opsOverrides) {
 }
 function isEdgeAllowedByPreferences(edge, prefs) {
   if (edge.kind === "lift") {
-    if (prefs.pisteOnly)
-      return false;
     if (prefs.avoidDragLifts && edge.liftType === "t_bar")
       return false;
     return true;
   }
   const diff = edge.difficulty ?? "blue";
-  if (prefs.avoidBlack && diff === "black")
+  if (prefs.pisteOnly && diff === "yellow")
+    return false;
+  if (prefs.avoidBlack && (diff === "black" || diff === "double_black"))
     return false;
   if (prefs.avoidDoubleBlack && (diff === "double_black" || diff === "yellow"))
     return false;
@@ -26327,6 +27607,13 @@ function buildInstruction(edge) {
     return `Ride ${edge.name}`;
   }
   return `Ski ${edge.name}`;
+}
+function buildPisteMarkerRange(edge) {
+  if (edge.kind !== "piste" || !edge.number)
+    return void 0;
+  const endMarkerNum = Math.max(6, Math.min(28, Math.round(edge.lengthM / 150)));
+  const paddedEnd = String(endMarkerNum).padStart(2, "0");
+  return `Markers ${edge.number}-01 to ${edge.number}-${paddedEnd}`;
 }
 function runAStar(graph, fromNodeId, toNodeId, preferences, waitEstimates, opsOverrides, ignoreClosed) {
   const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
@@ -26433,7 +27720,7 @@ function findRoute(graph, req) {
   let totalWaitMin = 0;
   let totalDistanceM = 0;
   let verticalDropM = 0;
-  const steps = result.pathEdges.map((edge) => {
+  const steps = result.pathEdges.map((edge, idx) => {
     const fromNode = nodeMap.get(edge.fromNodeId);
     const toNode = nodeMap.get(edge.toNodeId);
     const waitMin = edge.kind === "lift" ? req.waitEstimates?.[edge.id] ?? edge.baseWaitMin ?? 0 : 0;
@@ -26444,6 +27731,9 @@ function findRoute(graph, req) {
     if (elevationDeltaM < 0) {
       verticalDropM += Math.abs(elevationDeltaM);
     }
+    const nextEdge = result.pathEdges[idx + 1];
+    const pisteMarkerRange = buildPisteMarkerRange(edge);
+    const nextHint = nextEdge ? `Then: ${nextEdge.name}` : void 0;
     return {
       edgeId: edge.id,
       kind: edge.kind,
@@ -26460,7 +27750,9 @@ function findRoute(graph, req) {
       durationSec: edge.durationSec,
       waitMin,
       elevationDeltaM,
-      coordinates: edge.coordinates
+      coordinates: edge.coordinates,
+      ...pisteMarkerRange ? { pisteMarkerRange } : {},
+      ...nextHint ? { nextHint } : {}
     };
   });
   return {
@@ -26612,6 +27904,22 @@ var SEVERITY_ORDER = {
   warning: 1,
   info: 2
 };
+function getResortLocalMinutesOfDay(timezone, nowMs = Date.now()) {
+  try {
+    const parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: timezone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    }).formatToParts(new Date(nowMs));
+    const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "12") % 24;
+    const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
+    return hour * 60 + minute;
+  } catch {
+    const d = new Date(nowMs);
+    return d.getHours() * 60 + d.getMinutes();
+  }
+}
 function evaluateLastLiftGuardrails(graph, currentNodeId, nowMinutesOfDay, waitEstimates, opsOverrides) {
   const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
   const currentNode = nodeMap.get(currentNodeId);
@@ -26664,7 +27972,7 @@ function evaluateLastLiftGuardrails(graph, currentNodeId, nowMinutesOfDay, waitE
     if (severity === "info" && !isCrossBorderLift && currentNode && currentNode.sector !== edge.sector) {
       continue;
     }
-    const routeLabel = edge.crossBorderPair ?? `${fromNode.sector} -> ${toNode.sector}`;
+    const routeLabel = edge.crossBorderPair ?? `${fromNode.sector} to ${toNode.sector}`;
     const message = status === "wind_hold" || status === "closed" ? `${edge.name} (${routeLabel}) is currently ${status.replace("_", " ")}. Plan alternate return immediately.` : minutesRemaining <= 0 ? `${edge.name} (${routeLabel}) closed at ${edge.closesAt}.` : `${edge.name} (${routeLabel}) closes at ${edge.closesAt} (${minutesRemaining}m left, ~${estimatedReturnMin}m return).`;
     alerts.push({
       id: `last-lift-${edge.id}`,
@@ -26776,6 +28084,53 @@ function pointToSegmentDistanceM(lng, lat, aLng, aLat, bLng, bLat) {
   const projLat = aLat + (bLat - aLat) * t;
   return haversineMeters(lng, lat, projLng, projLat);
 }
+function pointToEdgePolylineScore(lng, lat, bearingDeg, edge, from, to) {
+  const overallBearing = computeBearingDeg(from.lng, from.lat, to.lng, to.lat);
+  let bestDistM = pointToSegmentDistanceM(lng, lat, from.lng, from.lat, to.lng, to.lat);
+  let bestAngleDiff = angularDiffDeg(bearingDeg, overallBearing);
+  const coords = edge.coordinates;
+  if (coords && coords.length >= 2) {
+    for (let i = 0; i < coords.length - 1; i++) {
+      const [aLng, aLat] = coords[i];
+      const [bLng, bLat] = coords[i + 1];
+      const segDist = pointToSegmentDistanceM(lng, lat, aLng, aLat, bLng, bLat);
+      if (segDist <= bestDistM + 8) {
+        const segBearing = computeBearingDeg(aLng, aLat, bLng, bLat);
+        const segAngle = Math.min(angularDiffDeg(bearingDeg, segBearing), angularDiffDeg(bearingDeg, overallBearing));
+        if (segDist < bestDistM) {
+          bestDistM = segDist;
+        }
+        if (segAngle < bestAngleDiff) {
+          bestAngleDiff = segAngle;
+        }
+      }
+    }
+  }
+  return { distM: bestDistM, angleDiff: bestAngleDiff };
+}
+function interpolateAlongPolyline(coords, from, to, t) {
+  const clamped = Math.max(0, Math.min(1, t));
+  const elevationM = Math.round(from.elevationM + (to.elevationM - from.elevationM) * clamped);
+  if (!coords || coords.length < 2) {
+    return {
+      lng: Number((from.lng + (to.lng - from.lng) * clamped).toFixed(5)),
+      lat: Number((from.lat + (to.lat - from.lat) * clamped).toFixed(5)),
+      elevationM,
+      bearingDeg: computeBearingDeg(from.lng, from.lat, to.lng, to.lat)
+    };
+  }
+  const scaled = clamped * (coords.length - 1);
+  const idx = Math.min(coords.length - 2, Math.floor(scaled));
+  const frac = scaled - idx;
+  const [aLng, aLat] = coords[idx];
+  const [bLng, bLat] = coords[idx + 1];
+  return {
+    lng: Number((aLng + (bLng - aLng) * frac).toFixed(5)),
+    lat: Number((aLat + (bLat - aLat) * frac).toFixed(5)),
+    elevationM,
+    bearingDeg: computeBearingDeg(aLng, aLat, bLng, bLat)
+  };
+}
 function findNearestNodeInternal(graph, lng, lat) {
   let bestNode = graph.nodes[0];
   let bestDist = Infinity;
@@ -26835,15 +28190,13 @@ function predictHeadingIntent(graph, lng, lat, speedKmh, bearingDeg) {
     const to = nodeMap.get(edge.toNodeId);
     if (!from || !to)
       continue;
-    const segDistM = pointToSegmentDistanceM(lng, lat, from.lng, from.lat, to.lng, to.lat);
-    const edgeBearing = computeBearingDeg(from.lng, from.lat, to.lng, to.lat);
-    const angleDiff = angularDiffDeg(bearingDeg, edgeBearing);
+    const { distM, angleDiff } = pointToEdgePolylineScore(lng, lat, bearingDeg, edge, from, to);
     let speedPenalty = 0;
     if (edge.kind === "lift" && speedKmh > 35)
       speedPenalty = 800;
     if (edge.kind === "piste" && speedKmh < 8)
       speedPenalty = 400;
-    const score = segDistM + angleDiff * 18 + speedPenalty;
+    const score = distM + angleDiff * 18 + speedPenalty;
     if (score < bestScore) {
       bestScore = score;
       bestEdge = edge;
@@ -26951,10 +28304,11 @@ function createDemoMembersForResort(resortId) {
     if (tpl.edge) {
       const from = nodeMap.get(tpl.edge.fromNodeId);
       const to = nodeMap.get(tpl.edge.toNodeId);
-      lng = Number((from.lng + (to.lng - from.lng) * tpl.t).toFixed(5));
-      lat = Number((from.lat + (to.lat - from.lat) * tpl.t).toFixed(5));
-      elevationM = Math.round(from.elevationM + (to.elevationM - from.elevationM) * tpl.t);
-      bearingDeg = computeBearingDeg(from.lng, from.lat, to.lng, to.lat);
+      const interp = interpolateAlongPolyline(tpl.edge.coordinates, from, to, tpl.t);
+      lng = interp.lng;
+      lat = interp.lat;
+      elevationM = interp.elevationM;
+      bearingDeg = interp.bearingDeg;
     } else if (tpl.node) {
       lng = tpl.node.lng;
       lat = tpl.node.lat;
@@ -27053,9 +28407,12 @@ function findNearestPisteMarker(graph, lng, lat) {
     const to = nodeMap.get(edge.toNodeId);
     if (!from || !to)
       continue;
-    const midLng = (from.lng + to.lng) / 2;
-    const midLat = (from.lat + to.lat) / 2;
-    const d = Math.min(haversineMeters(lng, lat, from.lng, from.lat), haversineMeters(lng, lat, to.lng, to.lat), haversineMeters(lng, lat, midLng, midLat));
+    let d = Math.min(haversineMeters(lng, lat, from.lng, from.lat), haversineMeters(lng, lat, to.lng, to.lat));
+    for (const [cLng, cLat] of edge.coordinates) {
+      const wpDist = haversineMeters(lng, lat, cLng, cLat);
+      if (wpDist < d)
+        d = wpDist;
+    }
     if (d < bestDist) {
       bestDist = d;
       bestLabel = edge.number ? `${edge.name} (#${edge.number})` : edge.name;
@@ -27207,11 +28564,18 @@ var MountainSimulator = class {
     this.step += 1;
     const graph = this.safeGetGraph(DEFAULT_RESORT_ID);
     const updated = this.buildMembersAtStep(this.step, graph);
+    const activeResult = [];
     for (const member of updated) {
+      const existing = this.db.getGroupMember(DEFAULT_GROUP_CODE, member.id);
+      if (existing && !existing.sharingActive) {
+        activeResult.push(existing);
+        continue;
+      }
       this.db.upsertGroupMember(DEFAULT_GROUP_CODE, member);
       this.callbacks.onMemberUpdate?.(DEFAULT_GROUP_CODE, member);
+      activeResult.push(member);
     }
-    return updated;
+    return activeResult;
   }
   syncToWallClock(nowMs = Date.now()) {
     this.db.ensureGroup(
@@ -27221,10 +28585,17 @@ var MountainSimulator = class {
     );
     const graph = this.safeGetGraph(DEFAULT_RESORT_ID);
     const updated = this.buildMembersAtWallClock(nowMs, graph);
+    const activeResult = [];
     for (const member of updated) {
+      const existing = this.db.getGroupMember(DEFAULT_GROUP_CODE, member.id);
+      if (existing && !existing.sharingActive) {
+        activeResult.push(existing);
+        continue;
+      }
       this.db.upsertGroupMember(DEFAULT_GROUP_CODE, member);
+      activeResult.push(member);
     }
-    return updated;
+    return activeResult;
   }
   triggerOpsIncident(resortId, edgeId, status = "wind_hold") {
     this.db.setOpsOverride(resortId, edgeId, status);
@@ -27271,7 +28642,7 @@ var MountainSimulator = class {
         etaMin: Math.max(1, 5 - ptIdx0),
         bearingDeg: track.bearingDeg,
         speedKmh: track.speedKmh,
-        summary: `${track.label} -> ${track.targetName}`
+        summary: `${track.label} toward ${track.targetName}`
       };
       const coreBase = coreDemoById.get(track.memberId);
       const minuteDrain = Math.floor(nowMs / 6e4 % 12);
@@ -27322,7 +28693,7 @@ var MountainSimulator = class {
         etaMin: Math.max(1, 5 - ptIdx),
         bearingDeg: track.bearingDeg,
         speedKmh: track.speedKmh,
-        summary: `${track.label} -> ${track.targetName}`
+        summary: `${track.label} toward ${track.targetName}`
       };
       const coreBase = coreDemoById.get(track.memberId);
       return {
@@ -27374,6 +28745,16 @@ var MountainSimulator = class {
 };
 
 // server/src/snapshot.ts
+function normalizeGroupCode(raw) {
+  if (typeof raw !== "string") return "";
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 32);
+}
+function computeSessionExpiresAtMs(timezone = "Europe/Zurich", nowMs = Date.now()) {
+  const localMinutes = getResortLocalMinutesOfDay(timezone, nowMs);
+  const closeOfDayMinutes = 17 * 60;
+  const remainingMinutes = localMinutes < closeOfDayMinutes - 15 ? closeOfDayMinutes - localMinutes : 24 * 60 - localMinutes + closeOfDayMinutes;
+  return nowMs + remainingMinutes * 60 * 1e3;
+}
 function safeGetResortGraph(resortId) {
   try {
     return getResortGraph(resortId);
@@ -27393,7 +28774,8 @@ function computeWaitEstimates(db, resortId) {
     return [];
   }
 }
-function buildGroupSnapshot(db, groupCode, requestedResortId) {
+function buildGroupSnapshot(db, rawGroupCode, requestedResortId, overrideMinutesOfDay) {
+  const groupCode = normalizeGroupCode(rawGroupCode) || rawGroupCode;
   const existingGroup = db.getGroup(groupCode);
   const resortId = requestedResortId ?? existingGroup?.resortId ?? DEFAULT_RESORT_ID;
   if (!existingGroup) {
@@ -27421,9 +28803,18 @@ function buildGroupSnapshot(db, groupCode, requestedResortId) {
     for (const est of waitEstimates) {
       waitMap[est.liftId] = est.waitMinutes;
     }
-    const anchorNodeId = members[0]?.nearestNodeId ?? graph.nodes[0]?.id ?? "base";
-    const now = /* @__PURE__ */ new Date();
-    const nowMinutesOfDay = now.getHours() * 60 + now.getMinutes();
+    const validNodeIds = new Set(graph.nodes.map((n) => n.id));
+    const selfMember = members.find(
+      (m) => m.id === "user-self" && validNodeIds.has(m.nearestNodeId)
+    );
+    const firstActiveOnResort = members.find(
+      (m) => m.sharingActive && validNodeIds.has(m.nearestNodeId)
+    );
+    const firstOnResort = members.find(
+      (m) => validNodeIds.has(m.nearestNodeId)
+    );
+    const anchorNodeId = selfMember?.nearestNodeId ?? firstActiveOnResort?.nearestNodeId ?? firstOnResort?.nearestNodeId ?? graph.nodes[0]?.id ?? "base";
+    const nowMinutesOfDay = typeof overrideMinutesOfDay === "number" && Number.isFinite(overrideMinutesOfDay) && overrideMinutesOfDay >= 0 && overrideMinutesOfDay <= 24 * 60 ? overrideMinutesOfDay : getResortLocalMinutesOfDay(graph.summary.timezone);
     try {
       lastLiftAlerts = evaluateLastLiftGuardrails(
         graph,
@@ -27436,6 +28827,9 @@ function buildGroupSnapshot(db, groupCode, requestedResortId) {
       lastLiftAlerts = [];
     }
   }
+  const sessionExpiresAtMs = computeSessionExpiresAtMs(
+    graph?.summary.timezone ?? "Europe/Zurich"
+  );
   return {
     groupCode,
     resortId,
@@ -27444,14 +28838,126 @@ function buildGroupSnapshot(db, groupCode, requestedResortId) {
     waitEstimates,
     opsOverrides,
     lastLiftAlerts,
+    sessionExpiresAtMs,
     updatedAtMs: Date.now()
   };
 }
+function buildInitials(displayName, fallback = "AS") {
+  const letters = displayName.trim().split(/\s+/).map((part) => part[0]?.toUpperCase() ?? "").join("").slice(0, 2);
+  return letters || fallback;
+}
+function upsertOptInMember(db, input) {
+  const groupCode = normalizeGroupCode(input.groupCode) || input.groupCode;
+  const memberId = typeof input.memberId === "string" && input.memberId.trim() ? input.memberId.trim() : "user-self";
+  const existing = db.getGroupMember(groupCode, memberId);
+  const group = db.getGroup(groupCode);
+  const resortId = typeof input.resortId === "string" && input.resortId.trim() ? input.resortId.trim() : existing?.resortId ?? group?.resortId ?? DEFAULT_RESORT_ID;
+  db.ensureGroup(groupCode, resortId);
+  const graph = safeGetResortGraph(resortId);
+  const defaultNode = graph?.nodes.find(
+    (n) => n.kind === "village" || n.kind === "lift_base"
+  ) ?? graph?.nodes[0];
+  const displayName = typeof input.memberName === "string" && input.memberName.trim() ? input.memberName.trim() : existing?.name ?? "Rider";
+  const initials = buildInitials(displayName, existing?.initials ?? "ME");
+  const now = Date.now();
+  const sessionExpiresAtMs = computeSessionExpiresAtMs(
+    graph?.summary.timezone ?? "Europe/Zurich",
+    now
+  );
+  if (!input.sharingActive) {
+    const fallbackLng = existing && existing.resortId === resortId ? existing.lng : defaultNode?.lng ?? graph?.summary.center[0] ?? 0;
+    const fallbackLat = existing && existing.resortId === resortId ? existing.lat : defaultNode?.lat ?? graph?.summary.center[1] ?? 0;
+    const fallbackElevationM = existing && existing.resortId === resortId ? existing.elevationM : defaultNode?.elevationM ?? graph?.summary.baseElevationM ?? 2e3;
+    const nearestNodeId2 = existing && existing.resortId === resortId ? existing.nearestNodeId : defaultNode?.id ?? "base";
+    const privateMember = {
+      id: memberId,
+      name: displayName,
+      initials,
+      color: existing?.color ?? "#1D5FA8",
+      resortId,
+      lng: fallbackLng,
+      lat: fallbackLat,
+      elevationM: fallbackElevationM,
+      nearestNodeId: nearestNodeId2,
+      runOrLiftLabel: "Sharing Off",
+      batteryPct: existing?.batteryPct ?? 96,
+      sharingActive: false,
+      updatedAtMs: now,
+      heading: {
+        state: "stationary",
+        edgeName: "Sharing Off",
+        targetNodeId: nearestNodeId2,
+        targetName: defaultNode?.name ?? "Private",
+        etaMin: 0,
+        bearingDeg: 0,
+        speedKmh: 0,
+        summary: "Location sharing off"
+      }
+    };
+    db.upsertGroupMember(groupCode, privateMember);
+    return { member: privateMember, sessionExpiresAtMs };
+  }
+  const hasExplicitCoords = typeof input.lng === "number" && Number.isFinite(input.lng) && typeof input.lat === "number" && Number.isFinite(input.lat);
+  const lng = hasExplicitCoords ? input.lng : existing && existing.resortId === resortId ? existing.lng : defaultNode?.lng ?? graph?.summary.center[0] ?? 0;
+  const lat = hasExplicitCoords ? input.lat : existing && existing.resortId === resortId ? existing.lat : defaultNode?.lat ?? graph?.summary.center[1] ?? 0;
+  let nearestNodeId = defaultNode?.id ?? "base";
+  let nearestElevationM = defaultNode?.elevationM ?? graph?.summary.baseElevationM ?? 2e3;
+  if (graph) {
+    try {
+      const nearest = findNearestNode(graph, lng, lat);
+      nearestNodeId = nearest.nodeId;
+      const foundNode = graph.nodes.find((n) => n.id === nearestNodeId);
+      if (foundNode) {
+        nearestElevationM = foundNode.elevationM;
+      }
+    } catch {
+    }
+  }
+  const elevationM = typeof input.elevationM === "number" && Number.isFinite(input.elevationM) ? input.elevationM : existing && existing.resortId === resortId && !hasExplicitCoords ? existing.elevationM : nearestElevationM;
+  let heading = {
+    state: "stationary",
+    edgeName: defaultNode?.name ?? "Live GPS",
+    targetNodeId: nearestNodeId,
+    targetName: defaultNode?.name ?? nearestNodeId,
+    etaMin: 0,
+    bearingDeg: 0,
+    speedKmh: 0,
+    summary: `Live at ${defaultNode?.name ?? resortId}`
+  };
+  if (graph) {
+    try {
+      heading = predictHeadingIntent(graph, lng, lat, 0, 0);
+    } catch {
+    }
+  }
+  const activeMember = {
+    id: memberId,
+    name: displayName,
+    initials,
+    color: existing?.color ?? "#1D5FA8",
+    resortId,
+    lng,
+    lat,
+    elevationM,
+    nearestNodeId,
+    runOrLiftLabel: heading.edgeName || defaultNode?.name || "On Mountain",
+    batteryPct: existing?.batteryPct ?? 96,
+    sharingActive: true,
+    updatedAtMs: now,
+    heading
+  };
+  db.upsertGroupMember(groupCode, activeMember);
+  return { member: activeMember, sessionExpiresAtMs };
+}
 function applyMemberTelemetry(db, input) {
-  const group = db.getGroup(input.groupCode);
+  const groupCode = normalizeGroupCode(input.groupCode) || input.groupCode;
+  const group = db.getGroup(groupCode);
   const resortId = input.resortId ?? group?.resortId ?? DEFAULT_RESORT_ID;
-  db.ensureGroup(input.groupCode, resortId);
-  const existing = db.getGroupMember(input.groupCode, input.memberId);
+  db.ensureGroup(groupCode, resortId);
+  const existing = db.getGroupMember(groupCode, input.memberId);
+  if (existing && !existing.sharingActive) {
+    return existing;
+  }
   const graph = safeGetResortGraph(resortId);
   let nearestNodeId = existing?.nearestNodeId ?? "base";
   if (graph) {
@@ -27484,7 +28990,7 @@ function applyMemberTelemetry(db, input) {
   }
   const now = Date.now();
   db.insertTelemetryPacket({
-    groupCode: input.groupCode,
+    groupCode,
     memberId: input.memberId,
     lng: input.lng,
     lat: input.lat,
@@ -27511,22 +29017,124 @@ function applyMemberTelemetry(db, input) {
     updatedAtMs: now,
     heading
   };
-  db.upsertGroupMember(input.groupCode, member);
+  db.upsertGroupMember(groupCode, member);
   return member;
 }
 
 // server/src/routes/groups.ts
+function parseClockOverride(query) {
+  const raw = query.clockMin ?? query.overrideMinutesOfDay;
+  if (typeof raw !== "string" || !raw.trim()) return void 0;
+  const trimmed = raw.trim();
+  if (/^\d{1,2}:\d{2}$/.test(trimmed)) {
+    const [h, m] = trimmed.split(":").map(Number);
+    if (Number.isFinite(h) && Number.isFinite(m) && h >= 0 && h < 24 && m >= 0 && m < 60) {
+      return h * 60 + m;
+    }
+  }
+  const parsed = Number(trimmed);
+  if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 24 * 60) {
+    return parsed;
+  }
+  return void 0;
+}
+function seedGroupMembersIfEmpty(db, groupCode, resortId) {
+  if (db.getGroupMembers(groupCode).length > 0) return;
+  if (groupCode === DEFAULT_GROUP_CODE && resortId === DEFAULT_RESORT_ID) {
+    new MountainSimulator(db).seedDefaultGroup();
+    return;
+  }
+  try {
+    const demoMembers = createDemoMembersForResort(resortId);
+    for (const demo of demoMembers) {
+      db.upsertGroupMember(groupCode, demo);
+    }
+  } catch {
+  }
+}
 function createGroupsRouter(db, wsHub) {
   const router = (0, import_express2.Router)();
+  router.post("/groups", (req, res) => {
+    const body = req.body ?? {};
+    const groupCode = normalizeGroupCode(body.groupCode);
+    if (!groupCode) {
+      res.status(400).json({ error: "Valid groupCode is required" });
+      return;
+    }
+    const existingGroup = db.getGroup(groupCode);
+    const resortId = typeof body.resortId === "string" && body.resortId.trim() ? body.resortId.trim() : existingGroup?.resortId ?? DEFAULT_RESORT_ID;
+    const graph = safeGetResortGraph(resortId);
+    if (!graph) {
+      res.status(400).json({ error: `Unknown resortId: ${resortId}` });
+      return;
+    }
+    db.setGroupResort(groupCode, resortId);
+    seedGroupMembersIfEmpty(db, groupCode, resortId);
+    if (typeof body.memberName === "string" && body.memberName.trim()) {
+      const { member } = upsertOptInMember(db, {
+        groupCode,
+        memberId: body.memberId,
+        memberName: body.memberName,
+        resortId,
+        sharingActive: Boolean(body.sharingActive),
+        lng: body.lng,
+        lat: body.lat,
+        elevationM: body.elevationM
+      });
+      wsHub?.broadcastMemberUpdate(groupCode, member);
+    }
+    const snapshot = buildGroupSnapshot(db, groupCode, resortId);
+    res.status(200).json(snapshot);
+  });
   router.get("/groups/:code", (req, res) => {
+    const groupCode = normalizeGroupCode(req.params.code) || req.params.code;
     const resortId = typeof req.query.resortId === "string" ? req.query.resortId : void 0;
-    const snapshot = buildGroupSnapshot(db, req.params.code, resortId);
+    const clockMin = parseClockOverride(req.query);
+    const snapshot = buildGroupSnapshot(db, groupCode, resortId, clockMin);
     res.json(snapshot);
   });
   router.get("/groups/:code/poll", (req, res) => {
+    const groupCode = normalizeGroupCode(req.params.code) || req.params.code;
     const resortId = typeof req.query.resortId === "string" ? req.query.resortId : void 0;
-    const snapshot = buildGroupSnapshot(db, req.params.code, resortId);
+    const clockMin = parseClockOverride(req.query);
+    const snapshot = buildGroupSnapshot(db, groupCode, resortId, clockMin);
     res.json(snapshot);
+  });
+  router.post("/groups/:code/opt-in", (req, res) => {
+    const groupCode = normalizeGroupCode(req.params.code);
+    if (!groupCode) {
+      res.status(400).json({ error: "Valid group code is required" });
+      return;
+    }
+    const body = req.body ?? {};
+    if (typeof body.sharingActive !== "boolean") {
+      res.status(400).json({ error: "sharingActive boolean is required" });
+      return;
+    }
+    if (typeof body.resortId === "string" && body.resortId.trim() && !safeGetResortGraph(body.resortId.trim())) {
+      res.status(400).json({ error: `Unknown resortId: ${body.resortId}` });
+      return;
+    }
+    const existingGroup = db.getGroup(groupCode);
+    const resolvedResortId = typeof body.resortId === "string" && body.resortId.trim() ? body.resortId.trim() : existingGroup?.resortId ?? DEFAULT_RESORT_ID;
+    db.ensureGroup(groupCode, resolvedResortId);
+    seedGroupMembersIfEmpty(db, groupCode, resolvedResortId);
+    const { member, sessionExpiresAtMs } = upsertOptInMember(db, {
+      groupCode,
+      memberId: body.memberId,
+      memberName: body.memberName,
+      resortId: resolvedResortId,
+      sharingActive: body.sharingActive,
+      lng: body.lng,
+      lat: body.lat,
+      elevationM: body.elevationM
+    });
+    wsHub?.broadcastMemberUpdate(groupCode, member);
+    res.json({
+      ok: true,
+      member,
+      sessionExpiresAtMs
+    });
   });
   router.post("/groups/:code/telemetry", (req, res) => {
     const body = req.body;
@@ -27536,8 +29144,9 @@ function createGroupsRouter(db, wsHub) {
       });
       return;
     }
+    const groupCode = normalizeGroupCode(req.params.code) || req.params.code;
     const member = applyMemberTelemetry(db, {
-      groupCode: req.params.code,
+      groupCode,
       memberId: body.memberId,
       lng: body.lng,
       lat: body.lat,
@@ -27547,7 +29156,9 @@ function createGroupsRouter(db, wsHub) {
       batteryPct: body.batteryPct,
       resortId: body.resortId
     });
-    wsHub?.broadcastMemberUpdate(req.params.code, member);
+    if (member.sharingActive) {
+      wsHub?.broadcastMemberUpdate(groupCode, member);
+    }
     res.json({ ok: true, member });
   });
   router.post("/groups/:code/meetup", (req, res) => {
@@ -27556,7 +29167,8 @@ function createGroupsRouter(db, wsHub) {
       res.status(400).json({ error: "nodeId is required" });
       return;
     }
-    const group = db.getGroup(req.params.code);
+    const groupCode = normalizeGroupCode(req.params.code) || req.params.code;
+    const group = db.getGroup(groupCode);
     const resortId = body.resortId ?? group?.resortId ?? DEFAULT_RESORT_ID;
     const graph = safeGetResortGraph(resortId);
     const node = graph?.nodes.find((n) => n.id === body.nodeId);
@@ -27571,7 +29183,7 @@ function createGroupsRouter(db, wsHub) {
     }
     const pin = {
       id: `pin_${crypto.randomBytes(6).toString("hex")}`,
-      groupCode: req.params.code,
+      groupCode,
       resortId,
       nodeId: body.nodeId,
       label: body.label ?? node?.name ?? "Meetup Point",
@@ -27583,8 +29195,23 @@ function createGroupsRouter(db, wsHub) {
       createdAtMs: Date.now()
     };
     db.insertMeetupPin(pin);
-    wsHub?.broadcastMeetupPin(req.params.code, pin);
+    wsHub?.broadcastMeetupPin(groupCode, pin);
     res.status(201).json(pin);
+  });
+  router.delete("/groups/:code/meetup/:pinId", (req, res) => {
+    const groupCode = normalizeGroupCode(req.params.code) || req.params.code;
+    const pinId = req.params.pinId;
+    const deleted = db.deleteMeetupPin(groupCode, pinId);
+    if (!deleted) {
+      res.status(404).json({ error: `Meetup pin not found: ${pinId}` });
+      return;
+    }
+    res.json({
+      ok: true,
+      deleted: true,
+      id: pinId,
+      groupCode
+    });
   });
   return router;
 }
@@ -27901,11 +29528,36 @@ function verifySignedShareToken(token) {
     return null;
   }
 }
-function createShareRouter(db) {
+function resolveShareSession(db, token) {
+  let session = db.getShareSession(token);
+  let recoveredFromToken = false;
+  if (!session) {
+    session = verifySignedShareToken(token);
+    if (!session) {
+      return { status: 404, error: "Share session not found" };
+    }
+    recoveredFromToken = true;
+  }
+  if (session.expiresAtMs <= Date.now()) {
+    return {
+      status: 410,
+      error: "Share session expired",
+      expiredAtMs: session.expiresAtMs
+    };
+  }
+  if (recoveredFromToken) {
+    db.createShareSession(session);
+    if (session.groupCode === DEFAULT_GROUP_CODE && db.getGroupMembers(DEFAULT_GROUP_CODE).length === 0) {
+      new MountainSimulator(db).seedDefaultGroup();
+    }
+  }
+  return { status: 200, session };
+}
+function createShareRouter(db, wsHub) {
   const router = (0, import_express7.Router)();
   router.post("/share", (req, res) => {
     const body = req.body ?? {};
-    const groupCode = body.groupCode?.trim() || DEFAULT_GROUP_CODE;
+    const groupCode = normalizeGroupCode(body.groupCode) || DEFAULT_GROUP_CODE;
     const group = db.getGroup(groupCode);
     const resortId = body.resortId?.trim() || group?.resortId || DEFAULT_RESORT_ID;
     const createdBy = body.createdBy?.trim() || "Maya Chen";
@@ -27929,39 +29581,88 @@ function createShareRouter(db) {
     res.status(201).json(session);
   });
   router.get("/share/:token", (req, res) => {
-    const token = req.params.token;
-    let session = db.getShareSession(token);
-    let recoveredFromToken = false;
-    if (!session) {
-      session = verifySignedShareToken(token);
-      if (!session) {
-        res.status(404).json({ error: "Share session not found" });
-        return;
-      }
-      recoveredFromToken = true;
+    const resolved = resolveShareSession(db, req.params.token);
+    if (resolved.status === 404) {
+      res.status(404).json({ error: resolved.error });
+      return;
     }
-    if (session.expiresAtMs <= Date.now()) {
+    if (resolved.status === 410) {
       res.status(410).json({
-        error: "Share session expired",
-        expiredAtMs: session.expiresAtMs
+        error: resolved.error,
+        expiredAtMs: resolved.expiredAtMs
       });
       return;
     }
-    if (recoveredFromToken) {
-      db.createShareSession(session);
-      if (session.groupCode === DEFAULT_GROUP_CODE && db.getGroupMembers(DEFAULT_GROUP_CODE).length === 0) {
-        new MountainSimulator(db).seedDefaultGroup();
-      }
-    }
     const snapshot = buildGroupSnapshot(
       db,
-      session.groupCode,
-      session.resortId
+      resolved.session.groupCode,
+      resolved.session.resortId
     );
     res.json({
-      session,
+      session: resolved.session,
       snapshot
     });
+  });
+  router.post("/share/:token/meetup", (req, res) => {
+    const resolved = resolveShareSession(db, req.params.token);
+    if (resolved.status === 404) {
+      res.status(404).json({ error: resolved.error });
+      return;
+    }
+    if (resolved.status === 410) {
+      res.status(410).json({
+        error: resolved.error,
+        expiredAtMs: resolved.expiredAtMs
+      });
+      return;
+    }
+    const body = req.body ?? {};
+    const rawNodeId = typeof body.nodeId === "string" ? body.nodeId.trim() : "";
+    if (!rawNodeId) {
+      res.status(400).json({ error: "nodeId is required" });
+      return;
+    }
+    const { session } = resolved;
+    let graph;
+    try {
+      graph = getResortGraph(session.resortId);
+    } catch {
+      res.status(404).json({ error: `Resort not found: ${session.resortId}` });
+      return;
+    }
+    const directNode = graph.nodes.find((n) => n.id === rawNodeId);
+    const matchingPoi = !directNode ? graph.pois.find((p) => p.id === rawNodeId || p.nodeId === rawNodeId) : void 0;
+    const poiAnchorNode = matchingPoi ? graph.nodes.find((n) => n.id === matchingPoi.nodeId) : void 0;
+    const resolvedNodeId = directNode?.id ?? matchingPoi?.nodeId;
+    const lng = directNode?.lng ?? poiAnchorNode?.lng ?? matchingPoi?.lng;
+    const lat = directNode?.lat ?? poiAnchorNode?.lat ?? matchingPoi?.lat;
+    const elevationM = directNode?.elevationM ?? poiAnchorNode?.elevationM ?? matchingPoi?.elevationM ?? 2e3;
+    const defaultLabel = directNode?.name ?? matchingPoi?.name ?? "Lunch Meetup";
+    if (!resolvedNodeId || typeof lng !== "number" || typeof lat !== "number") {
+      res.status(400).json({
+        error: `Unknown nodeId ${rawNodeId} for resort ${session.resortId}`
+      });
+      return;
+    }
+    const cleanLabel = typeof body.label === "string" && body.label.trim() ? body.label.trim() : defaultLabel;
+    const cleanNote = typeof body.note === "string" && body.note.trim() ? body.note.trim() : void 0;
+    const cleanCreatedBy = typeof body.createdBy === "string" && body.createdBy.trim() ? body.createdBy.trim() : "Spectator Companion";
+    const pin = {
+      id: `pin_${crypto3.randomBytes(6).toString("hex")}`,
+      groupCode: session.groupCode,
+      resortId: session.resortId,
+      nodeId: resolvedNodeId,
+      label: cleanLabel,
+      ...cleanNote ? { note: cleanNote } : {},
+      createdBy: cleanCreatedBy,
+      lng,
+      lat,
+      elevationM,
+      createdAtMs: Date.now()
+    };
+    db.insertMeetupPin(pin);
+    wsHub?.broadcastMeetupPin(session.groupCode, pin);
+    res.status(201).json({ pin });
   });
   return router;
 }
@@ -28006,6 +29707,20 @@ var MemoryStore = class {
     this.groups.set(code, created);
     this.persistSnapshot();
     return { ...created };
+  }
+  setGroupResort(code, resortId, name) {
+    const existing = this.groups.get(code);
+    if (!existing) {
+      return this.ensureGroup(code, resortId, name);
+    }
+    const updated = {
+      ...existing,
+      resortId,
+      name: name ?? existing.name
+    };
+    this.groups.set(code, updated);
+    this.persistSnapshot();
+    return { ...updated };
   }
   getGroup(code) {
     const found = this.groups.get(code);
@@ -28056,6 +29771,15 @@ var MemoryStore = class {
     const groupMap = this.meetupPins.get(groupCode);
     if (!groupMap) return [];
     return Array.from(groupMap.values()).map((p) => ({ ...p })).sort((a, b) => b.createdAtMs - a.createdAtMs);
+  }
+  deleteMeetupPin(groupCode, pinId) {
+    const groupMap = this.meetupPins.get(groupCode);
+    if (!groupMap) return false;
+    const deleted = groupMap.delete(pinId);
+    if (deleted) {
+      this.persistSnapshot();
+    }
+    return deleted;
   }
   createShareSession(session) {
     this.ensureGroup(session.groupCode, session.resortId);
@@ -28205,7 +29929,7 @@ function createVercelApp(options = {}) {
     });
   });
   app2.get("/api/groups/:code/poll", (req, _res, next) => {
-    if (req.params.code === DEFAULT_GROUP_CODE) {
+    if (normalizeGroupCode(req.params.code) === DEFAULT_GROUP_CODE) {
       simulator.syncToWallClock(Date.now());
     }
     next();

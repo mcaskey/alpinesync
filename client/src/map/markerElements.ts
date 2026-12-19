@@ -8,13 +8,43 @@ import type {
   WaitBadge,
 } from '@alpinesync/core';
 
-const WAIT_STYLES: Record<WaitBadge, { bg: string; border: string; fg: string }> = {
-  '<5m': { bg: '#1F7A4C', border: '#A7F3D0', fg: '#FFFFFF' },
-  '10m': { bg: '#D97706', border: '#FDE68A', fg: '#FFFFFF' },
-  '20m+': { bg: '#C8352B', border: '#FECACA', fg: '#FFFFFF' },
+export type MarkerUnitSystem = 'metric' | 'imperial';
+
+const WAIT_DOT_COLORS: Record<WaitBadge, string> = {
+  '<5m': '#1F7A4C',
+  '10m': '#B4690E',
+  '20m+': '#B91C1C',
 };
 
-const FONT_STACK = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+const POI_DOT_COLORS: Record<MountainPoi['kind'], string> = {
+  restaurant: '#1F7A4C',
+  patrol: '#B91C1C',
+  restroom: '#4A525C',
+  viewpoint: '#1D5FA8',
+};
+
+const FONT_SANS = '"Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+const FONT_MONO = '"Chivo Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+
+export function formatMarkerElevation(
+  elevationM: number,
+  unitSystem: MarkerUnitSystem = 'metric',
+): string {
+  if (unitSystem === 'imperial') {
+    return `${Math.round(elevationM * 3.28084)}ft`;
+  }
+  return `${Math.round(elevationM)}m`;
+}
+
+export function formatMarkerSpeed(
+  speedKmh: number,
+  unitSystem: MarkerUnitSystem = 'metric',
+): string {
+  if (unitSystem === 'imperial') {
+    return `${Math.round(speedKmh * 0.621371)} mph`;
+  }
+  return `${Math.round(speedKmh)} km/h`;
+}
 
 export function createMemberMarkerElement(
   member: GroupMember,
@@ -24,35 +54,39 @@ export function createMemberMarkerElement(
   const isDark = theme === 'dark';
   const root = document.createElement('button');
   root.type = 'button';
-  root.setAttribute('aria-label', `${member.name} — ${member.runOrLiftLabel}`);
+  root.setAttribute('aria-label', `${member.name} · ${member.runOrLiftLabel}`);
   root.style.cssText = [
     'position: relative',
+    'min-width: 44px',
+    'min-height: 44px',
     'display: flex',
     'flex-direction: column',
     'align-items: center',
+    'justify-content: center',
     'background: transparent',
     'border: none',
     'padding: 0',
     'cursor: pointer',
-    `font-family: ${FONT_STACK}`,
+    `font-family: ${FONT_SANS}`,
     `opacity: ${member.sharingActive ? '1' : '0.48'}`,
   ].join(';');
 
-  // Directional heading cone
+  // Subtle neutral directional heading cone (60-30-10 monochrome restraint)
+  const coneFill = isDark ? 'rgba(244, 246, 249, 0.22)' : 'rgba(16, 20, 24, 0.18)';
   const cone = document.createElement('div');
   cone.style.cssText = [
     'position: absolute',
-    'top: -12px',
+    'top: -11px',
     'left: 50%',
-    'width: 34px',
-    'height: 34px',
+    'width: 32px',
+    'height: 32px',
     'pointer-events: none',
     `transform: translate(-50%, 0) rotate(${member.heading.bearingDeg}deg)`,
-    'transform-origin: 50% 24px',
+    'transform-origin: 50% 23px',
   ].join(';');
-  cone.innerHTML = `<svg width="34" height="34" viewBox="0 0 34 34" fill="none"><path d="M17 2L25 22H9L17 2Z" fill="${member.color}" fill-opacity="0.34"/></svg>`;
+  cone.innerHTML = `<svg width="32" height="32" viewBox="0 0 32 32" fill="none"><path d="M16 2L23.5 21H8.5L16 2Z" fill="${coneFill}"/></svg>`;
 
-  // Avatar circle
+  // High-contrast monochrome avatar medallion
   const avatar = document.createElement('div');
   avatar.style.cssText = [
     'position: relative',
@@ -60,36 +94,53 @@ export function createMemberMarkerElement(
     'width: 28px',
     'height: 28px',
     'border-radius: 9999px',
-    `background: ${member.color}`,
-    'border: 2.5px solid #FFFFFF',
-    'box-shadow: 0 3px 10px rgba(15, 23, 42, 0.32)',
+    `background: ${isDark ? '#F4F6F9' : '#101418'}`,
+    `border: 2px solid ${isDark ? '#101418' : '#FFFFFF'}`,
+    'box-shadow: 0 3px 10px rgba(16, 20, 24, 0.26)',
     'display: flex',
     'align-items: center',
     'justify-content: center',
-    'color: #FFFFFF',
+    `color: ${isDark ? '#101418' : '#F9FAFB'}`,
     'font-size: 10px',
     'font-weight: 700',
     'letter-spacing: 0.02em',
   ].join(';');
   avatar.textContent = member.initials;
 
-  // Status chip
+  // Frosted Wayfind status chip with tiny 6px semantic dot
   const chip = document.createElement('div');
   chip.style.cssText = [
     'margin-top: 3px',
-    'padding: 2px 6px',
+    'display: inline-flex',
+    'align-items: center',
+    'gap: 5px',
+    'padding: 2px 7px',
     'border-radius: 9999px',
-    `background: ${isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)'}`,
-    `color: ${isDark ? '#F1F5F9' : '#0F172A'}`,
-    `border: 1px solid ${isDark ? 'rgba(148, 163, 184, 0.28)' : 'rgba(15, 23, 42, 0.12)'}`,
-    'box-shadow: 0 2px 6px rgba(15, 23, 42, 0.16)',
+    `background: ${isDark ? 'rgba(23, 28, 35, 0.94)' : 'rgba(255, 255, 255, 0.95)'}`,
+    `color: ${isDark ? '#F4F6F9' : '#101418'}`,
+    `border: 1px solid ${isDark ? 'rgba(244, 246, 249, 0.16)' : 'rgba(16, 20, 24, 0.12)'}`,
+    'box-shadow: 0 2px 6px rgba(16, 20, 24, 0.16)',
     'font-size: 10px',
     'font-weight: 600',
     'white-space: nowrap',
     'line-height: 1.2',
   ].join(';');
+
+  const dot = document.createElement('span');
+  dot.style.cssText = [
+    'width: 6px',
+    'height: 6px',
+    'border-radius: 9999px',
+    `background: ${member.color}`,
+    'flex-shrink: 0',
+  ].join(';');
+
+  const label = document.createElement('span');
   const etaSuffix = member.heading.etaMin > 0 ? ` · ${member.heading.etaMin}m` : '';
-  chip.textContent = `${member.name.split(' ')[0]} · ${member.runOrLiftLabel}${etaSuffix}`;
+  label.textContent = `${member.name.split(' ')[0]} · ${member.runOrLiftLabel}${etaSuffix}`;
+
+  chip.appendChild(dot);
+  chip.appendChild(label);
 
   root.appendChild(cone);
   root.appendChild(avatar);
@@ -112,7 +163,7 @@ export function createWaitBadgeElement(
   fromNodeId?: string,
 ): HTMLElement {
   const isDark = theme === 'dark';
-  const style = WAIT_STYLES[estimate.badge];
+  const dotColor = WAIT_DOT_COLORS[estimate.badge];
   const el = document.createElement('button');
   el.type = 'button';
   el.setAttribute('aria-label', `${estimate.liftName} wait ${estimate.badge}`);
@@ -135,11 +186,11 @@ export function createWaitBadgeElement(
     'gap: 4px',
     'padding: 2px 7px',
     'border-radius: 9999px',
-    `background: ${isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)'}`,
-    `color: ${isDark ? '#F1F5F9' : '#0F172A'}`,
-    `border: 1px solid ${isDark ? 'rgba(148, 163, 184, 0.28)' : 'rgba(15, 23, 42, 0.14)'}`,
-    'box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18)',
-    `font-family: ${FONT_STACK}`,
+    `background: ${isDark ? 'rgba(23, 28, 35, 0.94)' : 'rgba(255, 255, 255, 0.95)'}`,
+    `color: ${isDark ? '#F4F6F9' : '#101418'}`,
+    `border: 1px solid ${isDark ? 'rgba(244, 246, 249, 0.16)' : 'rgba(16, 20, 24, 0.12)'}`,
+    'box-shadow: 0 2px 6px rgba(16, 20, 24, 0.16)',
+    `font-family: ${FONT_MONO}`,
     'font-size: 10px',
     'font-weight: 700',
     'font-variant-numeric: tabular-nums',
@@ -152,7 +203,7 @@ export function createWaitBadgeElement(
     'width: 7px',
     'height: 7px',
     'border-radius: 9999px',
-    `background: ${style.bg}`,
+    `background: ${dotColor}`,
     'flex-shrink: 0',
   ].join(';');
 
@@ -179,14 +230,31 @@ export function createPoiMarkerElement(
   onSelect?: (poi: MountainPoi) => void,
 ): HTMLElement {
   const isDark = theme === 'dark';
-  const bg =
-    poi.kind === 'patrol'
-      ? '#C8352B'
-      : poi.kind === 'restaurant'
-        ? '#0F766E'
-        : poi.kind === 'viewpoint'
-          ? '#1D5FA8'
-          : '#475569';
+  const dotColor = POI_DOT_COLORS[poi.kind] ?? '#4A525C';
+
+  const pillBg = isSelected
+    ? isDark
+      ? '#F4F6F9'
+      : '#101418'
+    : isDark
+      ? 'rgba(23, 28, 35, 0.94)'
+      : 'rgba(255, 255, 255, 0.95)';
+
+  const pillFg = isSelected
+    ? isDark
+      ? '#101418'
+      : '#F4F6F9'
+    : isDark
+      ? '#F4F6F9'
+      : '#101418';
+
+  const pillBorder = isSelected
+    ? isDark
+      ? 'rgba(16, 20, 24, 0.25)'
+      : 'rgba(244, 246, 249, 0.28)'
+    : isDark
+      ? 'rgba(244, 246, 249, 0.16)'
+      : 'rgba(16, 20, 24, 0.12)';
 
   const el = document.createElement('button');
   el.type = 'button';
@@ -201,44 +269,42 @@ export function createPoiMarkerElement(
     'border: none',
     'padding: 0',
     'cursor: pointer',
-    `opacity: ${poi.isOpenNow ? '1' : '0.65'}`,
+    `opacity: ${poi.isOpenNow ? '1' : '0.68'}`,
   ].join(';');
 
   const pill = document.createElement('span');
   pill.style.cssText = [
     'display: inline-flex',
     'align-items: center',
-    'gap: 4px',
-    'padding: 3px 7px 3px 4px',
+    'gap: 5px',
+    'padding: 3px 8px',
     'border-radius: 9999px',
-    `background: ${isSelected ? '#1D5FA8' : isDark ? 'rgba(15, 23, 42, 0.9)' : 'rgba(255, 255, 255, 0.94)'}`,
-    `color: ${isSelected ? '#FFFFFF' : isDark ? '#E2E8F0' : '#0F172A'}`,
-    `border: 1.5px solid ${isSelected ? '#93C5FD' : isDark ? 'rgba(148, 163, 184, 0.3)' : 'rgba(15, 23, 42, 0.14)'}`,
-    'box-shadow: 0 2px 8px rgba(15, 23, 42, 0.2)',
-    `font-family: ${FONT_STACK}`,
+    `background: ${pillBg}`,
+    `color: ${pillFg}`,
+    `border: 1px solid ${pillBorder}`,
+    'box-shadow: 0 2px 8px rgba(16, 20, 24, 0.18)',
+    `font-family: ${FONT_SANS}`,
     'font-size: 10px',
     'font-weight: 600',
     'white-space: nowrap',
+    'line-height: 1.2',
   ].join(';');
 
   const dot = document.createElement('span');
+  const needsSubtleHalo = poi.kind === 'restroom' && ((isDark && !isSelected) || (!isDark && isSelected));
   dot.style.cssText = [
-    'width: 16px',
-    'height: 16px',
+    'width: 7px',
+    'height: 7px',
     'border-radius: 9999px',
-    `background: ${bg}`,
-    'color: #FFFFFF',
-    'display: inline-flex',
-    'align-items: center',
-    'justify-content: center',
-    'font-size: 9px',
-    'font-weight: 800',
-  ].join(';');
-  dot.textContent =
-    poi.kind === 'patrol' ? '+' : poi.kind === 'restaurant' ? 'H' : poi.kind === 'viewpoint' ? 'V' : 'R';
+    `background: ${dotColor}`,
+    needsSubtleHalo ? 'box-shadow: 0 0 0 1px rgba(244, 246, 249, 0.45)' : '',
+    'flex-shrink: 0',
+  ]
+    .filter(Boolean)
+    .join(';');
 
   const label = document.createElement('span');
-  label.textContent = poi.name;
+  label.textContent = poi.kind === 'restroom' ? `WC · ${poi.name}` : poi.name;
 
   pill.appendChild(dot);
   pill.appendChild(label);
@@ -259,53 +325,78 @@ export function createMeetupMarkerElement(
   onSelectNode?: (nodeId: string) => void,
 ): HTMLElement {
   const isDark = theme === 'dark';
+  const plateBg = isDark ? '#F4F6F9' : '#101418';
+  const plateFg = isDark ? '#101418' : '#F4F6F9';
+  const plateBorder = isDark ? '#101418' : '#FFFFFF';
+
   const el = document.createElement('button');
   el.type = 'button';
   el.setAttribute('aria-label', `Meetup: ${pin.label}`);
   el.style.cssText = [
+    'min-width: 44px',
+    'min-height: 44px',
     'display: flex',
     'flex-direction: column',
     'align-items: center',
+    'justify-content: flex-end',
     'background: transparent',
     'border: none',
     'padding: 0',
     'cursor: pointer',
-    `font-family: ${FONT_STACK}`,
+    `font-family: ${FONT_SANS}`,
   ].join(';');
 
   const badge = document.createElement('div');
   badge.style.cssText = [
+    'display: inline-flex',
+    'align-items: center',
+    'gap: 5px',
     'padding: 3px 8px',
     'border-radius: 9999px',
-    'background: #F59E0B',
-    'color: #111827',
-    'border: 2px solid #FFFFFF',
-    'box-shadow: 0 3px 10px rgba(245, 158, 11, 0.45)',
+    `background: ${plateBg}`,
+    `color: ${plateFg}`,
+    `border: 1.5px solid ${plateBorder}`,
+    'box-shadow: 0 3px 10px rgba(16, 20, 24, 0.26)',
     'font-size: 10px',
-    'font-weight: 800',
+    'font-weight: 700',
     'white-space: nowrap',
+    'line-height: 1.2',
   ].join(';');
-  badge.textContent = `MEET · ${pin.label}`;
+
+  const indicatorDot = document.createElement('span');
+  indicatorDot.style.cssText = [
+    'width: 7px',
+    'height: 7px',
+    'border-radius: 9999px',
+    'background: #B4690E',
+    'flex-shrink: 0',
+  ].join(';');
+
+  const text = document.createElement('span');
+  text.textContent = `Meet · ${pin.label}`;
+
+  badge.appendChild(indicatorDot);
+  badge.appendChild(text);
 
   const stem = document.createElement('div');
   stem.style.cssText = [
     'width: 2px',
-    'height: 8px',
-    `background: ${isDark ? '#FCD34D' : '#B45309'}`,
+    'height: 7px',
+    `background: ${plateBg}`,
   ].join(';');
 
-  const dot = document.createElement('div');
-  dot.style.cssText = [
-    'width: 10px',
-    'height: 10px',
+  const anchorDot = document.createElement('div');
+  anchorDot.style.cssText = [
+    'width: 7px',
+    'height: 7px',
     'border-radius: 9999px',
-    'background: #F59E0B',
-    'border: 2px solid #FFFFFF',
+    `background: ${plateBg}`,
+    `border: 1.5px solid ${plateBorder}`,
   ].join(';');
 
   el.appendChild(badge);
   el.appendChild(stem);
-  el.appendChild(dot);
+  el.appendChild(anchorDot);
 
   if (onSelectNode) {
     el.addEventListener('click', (e) => {
@@ -316,13 +407,17 @@ export function createMeetupMarkerElement(
   return el;
 }
 
-export function createUserPuckElement(bearingDeg: number): HTMLElement {
+export function createUserPuckElement(
+  bearingDeg: number,
+  theme: 'light' | 'dark' = 'light',
+): HTMLElement {
+  const isDark = theme === 'dark';
   const root = document.createElement('div');
   root.setAttribute('aria-label', 'Your GPS position');
   root.style.cssText = [
     'position: relative',
-    'width: 40px',
-    'height: 40px',
+    'width: 38px',
+    'height: 38px',
     'display: flex',
     'align-items: center',
     'justify-content: center',
@@ -338,64 +433,92 @@ export function createUserPuckElement(bearingDeg: number): HTMLElement {
     'align-items: flex-start',
     'justify-content: center',
   ].join(';');
-  cone.innerHTML =
-    '<svg width="26" height="26" viewBox="0 0 26 26" fill="none"><path d="M13 1L20 15H6L13 1Z" fill="#1D5FA8" fill-opacity="0.32"/></svg>';
+  const coneColor = isDark ? 'rgba(244, 246, 249, 0.24)' : 'rgba(16, 20, 24, 0.20)';
+  cone.innerHTML = `<svg width="26" height="26" viewBox="0 0 26 26" fill="none"><path d="M13 1L19.5 15H6.5L13 1Z" fill="${coneColor}"/></svg>`;
 
-  const halo = document.createElement('div');
-  halo.style.cssText = [
-    'position: absolute',
-    'width: 24px',
-    'height: 24px',
-    'border-radius: 9999px',
-    'background: rgba(29, 95, 168, 0.22)',
-  ].join(';');
-
-  const core = document.createElement('div');
-  core.style.cssText = [
+  const outerRing = document.createElement('div');
+  outerRing.style.cssText = [
     'position: relative',
-    'width: 13px',
-    'height: 13px',
+    'width: 18px',
+    'height: 18px',
     'border-radius: 9999px',
-    'background: #1D5FA8',
-    'border: 2.5px solid #FFFFFF',
-    'box-shadow: 0 2px 6px rgba(15, 23, 42, 0.35)',
+    'background: #101418',
+    'border: 2px solid #FFFFFF',
+    'box-shadow: 0 2px 6px rgba(16, 20, 24, 0.32)',
+    'display: flex',
+    'align-items: center',
+    'justify-content: center',
   ].join(';');
 
+  const centerDot = document.createElement('div');
+  centerDot.style.cssText = [
+    'width: 8px',
+    'height: 8px',
+    'border-radius: 9999px',
+    `background: ${isDark ? '#4A8FE7' : '#1D5FA8'}`,
+  ].join(';');
+
+  outerRing.appendChild(centerDot);
   root.appendChild(cone);
-  root.appendChild(halo);
-  root.appendChild(core);
+  root.appendChild(outerRing);
   return root;
 }
 
-export function createReplayCursorElement(point: TrackPoint): HTMLElement {
+export function createReplayCursorElement(
+  point: TrackPoint,
+  unitSystem: MarkerUnitSystem = 'metric',
+  theme: 'light' | 'dark' = 'light',
+): HTMLElement {
+  const isDark = theme === 'dark';
+  const speedText = formatMarkerSpeed(point.speedKmh, unitSystem);
+  const elevText = formatMarkerElevation(point.elevationM, unitSystem);
+
   const root = document.createElement('div');
-  root.setAttribute('aria-label', `Replay skier ${Math.round(point.speedKmh)} km/h`);
+  root.setAttribute('aria-label', `Replay skier ${speedText}`);
   root.style.cssText = [
     'display: flex',
     'flex-direction: column',
     'align-items: center',
     'pointer-events: none',
-    `font-family: ${FONT_STACK}`,
+    `font-family: ${FONT_MONO}`,
   ].join(';');
 
   const arrow = document.createElement('div');
   arrow.style.cssText = `transform: rotate(${point.bearingDeg}deg);`;
-  arrow.innerHTML =
-    '<svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M12 2L19 19L12 15.5L5 19L12 2Z" fill="#38BDF8" stroke="#0F172A" stroke-width="1.8"/></svg>';
+  arrow.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none"><path d="M12 2L19 19L12 15.5L5 19L12 2Z" fill="${isDark ? '#F4F6F9' : '#101418'}" stroke="${isDark ? '#101418' : '#FFFFFF'}" stroke-width="1.8"/></svg>`;
 
   const tag = document.createElement('div');
   tag.style.cssText = [
     'margin-top: 2px',
-    'padding: 1px 6px',
+    'display: inline-flex',
+    'align-items: center',
+    'gap: 5px',
+    'padding: 2px 7px',
     'border-radius: 9999px',
-    'background: rgba(15, 23, 42, 0.9)',
-    'color: #38BDF8',
+    `background: ${isDark ? '#F4F6F9' : '#101418'}`,
+    `color: ${isDark ? '#101418' : '#F4F6F9'}`,
+    `border: 1px solid ${isDark ? 'rgba(16, 20, 24, 0.2)' : 'rgba(255, 255, 255, 0.22)'}`,
+    'box-shadow: 0 2px 6px rgba(16, 20, 24, 0.22)',
     'font-size: 10px',
     'font-weight: 700',
     'font-variant-numeric: tabular-nums',
     'white-space: nowrap',
   ].join(';');
-  tag.textContent = `${Math.round(point.speedKmh)} km/h · ${Math.round(point.elevationM)}m`;
+
+  const dot = document.createElement('span');
+  dot.style.cssText = [
+    'width: 6px',
+    'height: 6px',
+    'border-radius: 9999px',
+    `background: ${isDark ? '#4A8FE7' : '#1D5FA8'}`,
+    'flex-shrink: 0',
+  ].join(';');
+
+  const label = document.createElement('span');
+  label.textContent = `${speedText} · ${elevText}`;
+
+  tag.appendChild(dot);
+  tag.appendChild(label);
 
   root.appendChild(arrow);
   root.appendChild(tag);
@@ -405,29 +528,41 @@ export function createReplayCursorElement(point: TrackPoint): HTMLElement {
 export function createPeakLabelElement(
   peak: { name: string; elevationM: number },
   theme: 'light' | 'dark',
+  unitSystem: MarkerUnitSystem = 'metric',
 ): HTMLElement {
   const isDark = theme === 'dark';
   const el = document.createElement('div');
   el.style.cssText = [
     'pointer-events: none',
-    `font-family: ${FONT_STACK}`,
+    `font-family: ${FONT_SANS}`,
     'font-size: 10px',
     'font-weight: 700',
-    'letter-spacing: 0.02em',
+    'letter-spacing: 0.01em',
+    'font-variant-numeric: tabular-nums',
     `color: ${isDark ? '#CBD5E1' : '#334155'}`,
-    `text-shadow: ${isDark ? '0 1px 3px rgba(0,0,0,0.85)' : '0 1px 2px rgba(255,255,255,0.9)'}`,
+    `text-shadow: ${isDark ? '0 1px 3px rgba(0,0,0,0.85)' : '0 1px 2px rgba(255,255,255,0.92)'}`,
     'white-space: nowrap',
   ].join(';');
-  el.textContent = `▲ ${peak.name} ${peak.elevationM}m`;
+  el.textContent = `▲ ${peak.name} ${formatMarkerElevation(peak.elevationM, unitSystem)}`;
   return el;
 }
 
 export function createInterceptRendezvousElement(
   interceptResult: InterceptResult,
   onSelectNode?: (nodeId: string) => void,
+  theme: 'light' | 'dark' = 'light',
 ): HTMLElement {
+  const isDark = theme === 'dark';
+  const plateBg = isDark ? '#F4F6F9' : '#101418';
+  const plateFg = isDark ? '#101418' : '#F4F6F9';
+  const plateBorder = isDark ? '#101418' : '#FFFFFF';
+
   const el = document.createElement('button');
   el.type = 'button';
+  el.setAttribute(
+    'aria-label',
+    `Intercept at ${interceptResult.rendezvousName} in ${interceptResult.selfEtaMin} minutes`,
+  );
   el.style.cssText = [
     'min-width: 44px',
     'min-height: 44px',
@@ -442,18 +577,37 @@ export function createInterceptRendezvousElement(
 
   const pill = document.createElement('span');
   pill.style.cssText = [
+    'display: inline-flex',
+    'align-items: center',
+    'gap: 5px',
     'padding: 3px 8px',
     'border-radius: 9999px',
-    'background: #10B981',
-    'color: #FFFFFF',
-    'border: 2px solid #FFFFFF',
-    'box-shadow: 0 3px 10px rgba(16, 185, 129, 0.4)',
-    `font-family: ${FONT_STACK}`,
+    `background: ${plateBg}`,
+    `color: ${plateFg}`,
+    `border: 1.5px solid ${plateBorder}`,
+    'box-shadow: 0 3px 10px rgba(16, 20, 24, 0.26)',
+    `font-family: ${FONT_SANS}`,
     'font-size: 10px',
     'font-weight: 700',
+    'font-variant-numeric: tabular-nums',
     'white-space: nowrap',
+    'line-height: 1.2',
   ].join(';');
-  pill.textContent = `INTERCEPT · ${interceptResult.rendezvousName} (${interceptResult.selfEtaMin}m)`;
+
+  const dot = document.createElement('span');
+  dot.style.cssText = [
+    'width: 7px',
+    'height: 7px',
+    'border-radius: 9999px',
+    'background: #1F7A4C',
+    'flex-shrink: 0',
+  ].join(';');
+
+  const text = document.createElement('span');
+  text.textContent = `Intercept · ${interceptResult.rendezvousName} (${interceptResult.selfEtaMin}m)`;
+
+  pill.appendChild(dot);
+  pill.appendChild(text);
   el.appendChild(pill);
 
   if (onSelectNode) {

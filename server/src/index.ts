@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express, { type Express } from 'express';
-import { createDatabase, type AlpineDb } from './db.js';
+import { createDatabase, type AlpineStore } from './db.js';
 import { createDownloadsRouter } from './routes/downloads.js';
 import { createGroupsRouter } from './routes/groups.js';
 import { createOpsRouter } from './routes/ops.js';
@@ -25,7 +25,7 @@ export interface AppServerOptions {
 export interface AppServerInstance {
   app: Express;
   server: http.Server;
-  db: AlpineDb;
+  db: AlpineStore;
   wsHub: AlpineWsHub;
   simulator: MountainSimulator;
   close: () => Promise<void>;
@@ -83,7 +83,7 @@ export function createAppServer(
   app.use('/api', createResortsRouter());
   app.use('/api', createRoutingRouter(db));
   app.use('/api', createGroupsRouter(db, wsHub));
-  app.use('/api', createShareRouter(db));
+  app.use('/api', createShareRouter(db, wsHub));
   app.use('/api', createOpsRouter(db, wsHub, simulator));
   app.use('/api', createRunsRouter(db));
   app.use('/api', createDownloadsRouter());

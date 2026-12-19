@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   aggregateLiftWaitTimes,
+  aggregateSeasonStats,
   buildSosPayload,
   classifyActivityState,
   createDemoMembersForResort,
@@ -8,13 +9,15 @@ import {
   evaluateLastLiftGuardrails,
   findNearestNode,
   getResortGraph,
+  getResortLocalMinutesOfDay,
   predictHeadingIntent,
   summarizeRunTrack,
+  type RunLog,
   type TrackPoint,
 } from '../src/index.js';
 
-describe('Ops Guardrails, Wait Times, Telemetry, Battery & SOS', () => {
-  it('triggers cross-border last-lift guardrail warnings for Cervinia -> Zermatt return', () => {
+describe('Ops Guardrails, Timezones, Wait Times, Telemetry, Season Stats, Battery & SOS', () => {
+  it('triggers cross-border last-lift guardrail warnings for Cervinia to Zermatt return', () => {
     const zermatt = getResortGraph('zermatt-cervinia');
     // At 15:05 (905 min), Plan Maison - Plateau Rosa Cable closes at 15:20 (15m remaining)
     const alerts = evaluateLastLiftGuardrails(zermatt, 'cervinia-plan-maison', 15 * 60 + 5);
@@ -23,6 +26,20 @@ describe('Ops Guardrails, Wait Times, Telemetry, Battery & SOS', () => {
     expect(crossBorderAlert).toBeDefined();
     expect(crossBorderAlert?.severity).toBe('urgent');
     expect(crossBorderAlert?.minutesRemaining).toBe(15);
+    expect(crossBorderAlert?.message).toContain('Cervinia to Zermatt');
+    expect(crossBorderAlert?.message).not.toMatch(/->|<->/);
+  });
+
+  it('computes resort-local minutes of day accurately across timezones with getResortLocalMinutesOfDay', () => {
+    // 2026-01-15T13:45:00Z -> Zurich (UTC+1) = 14:45 (885m), Denver (UTC-7) = 06:45 (405m), Vancouver (UTC-8) = 05:45 (345m)
+    const fixedUtcMs = Date.UTC(2026, 0, 15, 13, 45, 0);
+    expect(getResortLocalMinutesOfDay('Europe/Zurich', fixedUtcMs)).toBe(14 * 60 + 45);
+    expect(getResortLocalMinutesOfDay('America/Denver', fixedUtcMs)).toBe(6 * 60 + 45);
+    expect(getResortLocalMinutesOfDay('America/Vancouver', fixedUtcMs)).toBe(5 * 60 + 45);
+
+    const fallbackMin = getResortLocalMinutesOfDay('Invalid/Timezone_Name', fixedUtcMs);
+    expect(fallbackMin).toBeGreaterThanOrEqual(0);
+    expect(fallbackMin).toBeLessThan(24 * 60);
   });
 
   it('aggregates lift wait times with time-decayed trimmed mean and <5m / 10m / 20m+ badges', () => {
@@ -31,15 +48,12 @@ describe('Ops Guardrails, Wait Times, Telemetry, Battery & SOS', () => {
     const estimates = aggregateLiftWaitTimes(
       zermatt,
       [
-        // Sunnegga Funicular: ~3 min with one huge 45m outlier that should be trimmed
         { liftId: 'lift-sunnegga-funicular', dwellSec: 160, recordedAtMs: now - 60_000 },
         { liftId: 'lift-sunnegga-funicular', dwellSec: 180, recordedAtMs: now - 120_000 },
         { liftId: 'lift-sunnegga-funicular', dwellSec: 190, recordedAtMs: now - 180_000 },
         { liftId: 'lift-sunnegga-funicular', dwellSec: 170, recordedAtMs: now - 240_000 },
         { liftId: 'lift-sunnegga-funicular', dwellSec: 2700, recordedAtMs: now - 300_000 },
-        // Gant-Blauherd Gondola: ~10 min
         { liftId: 'lift-gant-blauherd-gondola', dwellSec: 600, recordedAtMs: now - 60_000 },
-        // MGP: ~22 min
         { liftId: 'lift-mgp-cable', dwellSec: 1320, recordedAtMs: now - 60_000 },
       ],
       now,
@@ -56,7 +70,6 @@ describe('Ops Guardrails, Wait Times, Telemetry, Battery & SOS', () => {
     const gant = zermatt.nodes.find((n) => n.id === 'gant')!;
     const blauherd = zermatt.nodes.find((n) => n.id === 'blauherd')!;
 
-    // Midpoint along Gant-Blauherd Gondola moving north-northeast (~14 deg) at 18 km/h
     const midLng = (gant.lng + blauherd.lng) / 2;
     const midLat = (gant.lat + blauherd.lat) / 2;
     const intent = predictHeadingIntent(zermatt, midLng, midLat, 18, 15);
@@ -67,9 +80,12 @@ describe('Ops Guardrails, Wait Times, Telemetry, Battery & SOS', () => {
     const members = createDemoMembersForResort('zermatt-cervinia');
     expect(members.length).toBe(4);
     expect(members[0].heading.summary).toContain('Riding');
+
+    const breckMembers = createDemoMembersForResort('breckenridge');
+    expect(breckMembers.length).toBe(4);
   });
 
-  it('classifies activity states, proves <15% 6h battery drain, and summarizes run tracks', () => {
+  it('classifies activity states, proves <15% 6h battery drain, summarizes run tracks, and aggregates season stats', () => {
     expect(classifyActivityState(0.4, 0, false)).toBe('indoor');
     expect(classifyActivityState(1.2, 0, true)).toBe('lift_queue');
     expect(classifyActivityState(16, 45, false)).toBe('riding_lift');
@@ -94,6 +110,69 @@ describe('Ops Guardrails, Wait Times, Telemetry, Battery & SOS', () => {
     expect(summary.runsCount).toBe(1);
     expect(summary.liftsCount).toBe(1);
     expect(summary.distanceM).toBeGreaterThan(1000);
+
+    expect(aggregateSeasonStats([])).toEqual({
+      totalVerticalM: 0,
+      totalDistanceM: 0,
+      topSpeedKmh: 0,
+      totalRuns: 0,
+      totalLifts: 0,
+      daysCount: 0,
+      resortsCount: 0,
+    });
+
+    const day1Ms = Date.UTC(2026, 0, 10, 10, 0, 0);
+    const day1AfternoonMs = Date.UTC(2026, 0, 10, 14, 0, 0);
+    const day2Ms = Date.UTC(2026, 0, 18, 9, 30, 0);
+    const runs: RunLog[] = [
+      {
+        id: 'r1',
+        resortId: 'zermatt-cervinia',
+        startedAtMs: day1Ms,
+        endedAtMs: day1Ms + 3600_000,
+        verticalM: 4200,
+        distanceM: 18500,
+        topSpeedKmh: 68.4,
+        runsCount: 6,
+        liftsCount: 6,
+        track,
+      },
+      {
+        id: 'r2',
+        resortId: 'zermatt-cervinia',
+        startedAtMs: day1AfternoonMs,
+        endedAtMs: day1AfternoonMs + 3600_000,
+        verticalM: 3100,
+        distanceM: 14200,
+        topSpeedKmh: 74.2,
+        runsCount: 4,
+        liftsCount: 4,
+        track,
+      },
+      {
+        id: 'r3',
+        resortId: 'jackson-hole',
+        startedAtMs: day2Ms,
+        endedAtMs: day2Ms + 7200_000,
+        verticalM: 6400,
+        distanceM: 25100,
+        topSpeedKmh: 81.6,
+        runsCount: 8,
+        liftsCount: 7,
+        track,
+      },
+    ];
+
+    const season = aggregateSeasonStats(runs);
+    expect(season).toEqual({
+      totalVerticalM: 13700,
+      totalDistanceM: 57800,
+      topSpeedKmh: 81.6,
+      totalRuns: 18,
+      totalLifts: 17,
+      daysCount: 2,
+      resortsCount: 2,
+    });
   });
 
   it('builds SOS payload and finds nearest node accurately', () => {

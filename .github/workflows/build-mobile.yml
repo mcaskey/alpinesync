@@ -8,6 +8,11 @@ on:
         required: false
         default: "https://alpinesync.vercel.app"
         type: string
+      release_tag:
+        description: "GitHub Release tag to publish or update"
+        required: false
+        default: "v1.1.0"
+        type: string
   push:
     tags:
       - "v*"
@@ -173,7 +178,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          RELEASE_TAG="v1.0.0"
+          RELEASE_TAG="${{ inputs.release_tag || 'v1.1.0' }}"
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             RELEASE_TAG="${{ github.ref_name }}"
           fi
@@ -189,6 +194,7 @@ jobs:
               release-artifacts/AlpineSync-android.apk \
               release-artifacts/AlpineSync-ios.ipa \
               release-artifacts/checksums.txt \
+              --latest \
               --title "AlpineSync $RELEASE_TAG" \
               --notes "Native Android APK (signed) and iOS IPA (unsigned, Sideloadly/AltStore compatible) built from ${GITHUB_SHA}."
           fi

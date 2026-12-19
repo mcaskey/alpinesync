@@ -26,13 +26,13 @@ function getEffectiveStatus(edge: MountainEdge, opsOverrides?: Record<string, Op
 
 function isEdgeAllowedByPreferences(edge: MountainEdge, prefs: RoutePreferences): boolean {
   if (edge.kind === 'lift') {
-    if (prefs.pisteOnly) return false;
     if (prefs.avoidDragLifts && edge.liftType === 't_bar') return false;
     return true;
   }
 
   const diff = edge.difficulty ?? 'blue';
-  if (prefs.avoidBlack && diff === 'black') return false;
+  if (prefs.pisteOnly && diff === 'yellow') return false;
+  if (prefs.avoidBlack && (diff === 'black' || diff === 'double_black')) return false;
   if (prefs.avoidDoubleBlack && (diff === 'double_black' || diff === 'yellow')) return false;
   if (prefs.maxDifficulty) {
     if (DIFFICULTY_RANK[diff] > DIFFICULTY_RANK[prefs.maxDifficulty]) {
@@ -50,6 +50,13 @@ function buildInstruction(edge: MountainEdge): string {
     return `Ride ${edge.name}`;
   }
   return `Ski ${edge.name}`;
+}
+
+function buildPisteMarkerRange(edge: MountainEdge): string | undefined {
+  if (edge.kind !== 'piste' || !edge.number) return undefined;
+  const endMarkerNum = Math.max(6, Math.min(28, Math.round(edge.lengthM / 150)));
+  const paddedEnd = String(endMarkerNum).padStart(2, '0');
+  return `Markers ${edge.number}-01 to ${edge.number}-${paddedEnd}`;
 }
 
 function runAStar(
@@ -195,7 +202,7 @@ export function findRoute(graph: ResortGraph, req: RouteRequest): RouteResult {
   let totalDistanceM = 0;
   let verticalDropM = 0;
 
-  const steps: RouteStep[] = result.pathEdges.map((edge) => {
+  const steps: RouteStep[] = result.pathEdges.map((edge, idx) => {
     const fromNode = nodeMap.get(edge.fromNodeId)!;
     const toNode = nodeMap.get(edge.toNodeId)!;
     const waitMin = edge.kind === 'lift' ? (req.waitEstimates?.[edge.id] ?? edge.baseWaitMin ?? 0) : 0;
@@ -207,6 +214,10 @@ export function findRoute(graph: ResortGraph, req: RouteRequest): RouteResult {
     if (elevationDeltaM < 0) {
       verticalDropM += Math.abs(elevationDeltaM);
     }
+
+    const nextEdge = result.pathEdges[idx + 1];
+    const pisteMarkerRange = buildPisteMarkerRange(edge);
+    const nextHint = nextEdge ? `Then: ${nextEdge.name}` : undefined;
 
     return {
       edgeId: edge.id,
@@ -225,6 +236,8 @@ export function findRoute(graph: ResortGraph, req: RouteRequest): RouteResult {
       waitMin,
       elevationDeltaM,
       coordinates: edge.coordinates,
+      ...(pisteMarkerRange ? { pisteMarkerRange } : {}),
+      ...(nextHint ? { nextHint } : {}),
     };
   });
 

@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { summarizeRunTrack, type RunLog, type TrackPoint } from '@alpinesync/core';
-import type { AlpineDb } from '../db.js';
+import type { AlpineStore } from '../db.js';
 
-export function createRunsRouter(db: AlpineDb): Router {
+export function createRunsRouter(db: AlpineStore): Router {
   const router = Router();
 
   router.get('/runs', (req, res) => {

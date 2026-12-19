@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Phone, ShieldAlert, X } from 'lucide-react';
 import type { SosPayload } from '@alpinesync/core';
+import { formatElevation, type UnitSystem } from '../lib/units';
 
 interface SosDialogProps {
   open: boolean;
   payload: SosPayload | null;
+  unitSystem?: UnitSystem;
   onClose: () => void;
 }
 
-export function SosDialog({ open, payload, onClose }: SosDialogProps) {
+export function SosDialog({ open, payload, unitSystem = 'metric', onClose }: SosDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [copied, setCopied] = useState(false);
 
@@ -24,7 +26,7 @@ export function SosDialog({ open, payload, onClose }: SosDialogProps) {
 
   const handleCopy = async () => {
     if (!payload) return;
-    const text = `SOS ${payload.resortName} | ${payload.formattedCoords} | ${payload.elevationM}m | Near ${payload.nearestPisteMarker} (${payload.nearestNodeName})`;
+    const text = `SOS ${payload.resortName} | ${payload.formattedCoords} | ${formatElevation(payload.elevationM, unitSystem)} | Near ${payload.nearestPisteMarker} (${payload.nearestNodeName})`;
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -78,7 +80,8 @@ export function SosDialog({ open, payload, onClose }: SosDialogProps) {
                 {payload.formattedCoords}
               </div>
               <div className="tabular-nums mt-1 text-xs text-[var(--color-ink-muted)]">
-                Elevation {payload.elevationM}m · Nearest marker: {payload.nearestPisteMarker} ({payload.nearestNodeName})
+                Elevation {formatElevation(payload.elevationM, unitSystem)} · Nearest marker:{' '}
+                {payload.nearestPisteMarker} ({payload.nearestNodeName})
               </div>
             </div>
 
@@ -112,7 +115,7 @@ export function SosDialog({ open, payload, onClose }: SosDialogProps) {
                 onClick={handleCopy}
                 className="touch-target flex items-center justify-center gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-4 py-3 text-sm font-semibold text-[var(--color-ink-primary)]"
               >
-                {copied ? <Check className="h-4 w-4 text-[#1F7A4C]" /> : <Copy className="h-4 w-4" />}
+                {copied ? <Check className="h-4 w-4 text-[var(--color-ops-open)]" /> : <Copy className="h-4 w-4" />}
                 <span>{copied ? 'Coordinates Copied' : 'Copy Coordinates & Marker'}</span>
               </button>
             </div>

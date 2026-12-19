@@ -15,6 +15,23 @@ const SEVERITY_ORDER: Record<LastLiftAlert['severity'], number> = {
   info: 2,
 };
 
+export function getResortLocalMinutesOfDay(timezone: string, nowMs = Date.now()): number {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: timezone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(nowMs));
+    const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '12') % 24;
+    const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+    return hour * 60 + minute;
+  } catch {
+    const d = new Date(nowMs);
+    return d.getHours() * 60 + d.getMinutes();
+  }
+}
+
 export function evaluateLastLiftGuardrails(
   graph: ResortGraph,
   currentNodeId: string,
@@ -90,7 +107,7 @@ export function evaluateLastLiftGuardrails(
       continue;
     }
 
-    const routeLabel = edge.crossBorderPair ?? `${fromNode.sector} -> ${toNode.sector}`;
+    const routeLabel = edge.crossBorderPair ?? `${fromNode.sector} to ${toNode.sector}`;
     const message =
       status === 'wind_hold' || status === 'closed'
         ? `${edge.name} (${routeLabel}) is currently ${status.replace('_', ' ')}. Plan alternate return immediately.`

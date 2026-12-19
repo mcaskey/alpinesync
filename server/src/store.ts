@@ -29,6 +29,7 @@ export interface TelemetryPacketInput {
 
 export interface AlpineStore {
   ensureGroup(code: string, resortId: string, name?: string): GroupRecord;
+  setGroupResort(code: string, resortId: string, name?: string): GroupRecord;
   getGroup(code: string): GroupRecord | null;
   upsertGroupMember(groupCode: string, member: GroupMember): void;
   getGroupMembers(groupCode: string): GroupMember[];
@@ -36,6 +37,7 @@ export interface AlpineStore {
   insertTelemetryPacket(packet: TelemetryPacketInput): void;
   insertMeetupPin(pin: MeetupPin): void;
   getMeetupPins(groupCode: string): MeetupPin[];
+  deleteMeetupPin(groupCode: string, pinId: string): boolean;
   createShareSession(session: ShareSession): void;
   getShareSession(token: string): ShareSession | null;
   setOpsOverride(resortId: string, edgeId: string, status: OpsStatus): void;
@@ -106,6 +108,21 @@ export class MemoryStore implements AlpineStore {
     return { ...created };
   }
 
+  setGroupResort(code: string, resortId: string, name?: string): GroupRecord {
+    const existing = this.groups.get(code);
+    if (!existing) {
+      return this.ensureGroup(code, resortId, name);
+    }
+    const updated: GroupRecord = {
+      ...existing,
+      resortId,
+      name: name ?? existing.name,
+    };
+    this.groups.set(code, updated);
+    this.persistSnapshot();
+    return { ...updated };
+  }
+
   getGroup(code: string): GroupRecord | null {
     const found = this.groups.get(code);
     return found ? { ...found } : null;
@@ -165,6 +182,16 @@ export class MemoryStore implements AlpineStore {
     return Array.from(groupMap.values())
       .map((p) => ({ ...p }))
       .sort((a, b) => b.createdAtMs - a.createdAtMs);
+  }
+
+  deleteMeetupPin(groupCode: string, pinId: string): boolean {
+    const groupMap = this.meetupPins.get(groupCode);
+    if (!groupMap) return false;
+    const deleted = groupMap.delete(pinId);
+    if (deleted) {
+      this.persistSnapshot();
+    }
+    return deleted;
   }
 
   createShareSession(session: ShareSession): void {

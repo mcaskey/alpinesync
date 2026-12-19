@@ -10,9 +10,9 @@ export function useVoiceGuidance() {
     }
   }, [supported]);
 
-  const speak = useCallback(
+  const speakImmediate = useCallback(
     (text: string) => {
-      if (!enabled || !supported || !text.trim()) return;
+      if (!supported || !text.trim()) return;
       try {
         window.speechSynthesis.cancel();
         const utterance = new SpeechSynthesisUtterance(text);
@@ -24,7 +24,15 @@ export function useVoiceGuidance() {
         // Ignore browser speech synthesis blocks
       }
     },
-    [enabled, supported],
+    [supported],
+  );
+
+  const speak = useCallback(
+    (text: string) => {
+      if (!enabled) return;
+      speakImmediate(text);
+    },
+    [enabled, speakImmediate],
   );
 
   const toggle = useCallback(() => {
@@ -43,5 +51,5 @@ export function useVoiceGuidance() {
     };
   }, [stop]);
 
-  return { enabled, supported, toggle, speak, stop };
+  return { enabled, supported, setEnabled, toggle, speak, speakImmediate, stop };
 }

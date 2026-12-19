@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createDemoMembersForResort,
   evaluateLastLiftGuardrails,
+  getResortLocalMinutesOfDay,
   type GroupMember,
   type LastLiftAlert,
   type LiftWaitEstimate,
@@ -10,7 +11,7 @@ import {
   type ResortGraph,
   type WsServerEvent,
 } from '@alpinesync/core';
-import { API_BASE, fetchHealth, pollGroupSnapshot } from '../lib/api';
+import { API_BASE, fetchHealth, pollGroupSnapshot, type GroupPollSnapshot } from '../lib/api';
 
 export function useGroupSync(
   groupCode: string,
@@ -18,6 +19,7 @@ export function useGroupSync(
   graph: ResortGraph | null,
   offlineMode: boolean,
   currentNodeId: string,
+  clockMinOverride?: number | null,
 ) {
   const [members, setMembers] = useState<GroupMember[]>([]);
   const [meetupPins, setMeetupPins] = useState<MeetupPin[]>([]);
@@ -25,27 +27,38 @@ export function useGroupSync(
   const [opsOverrides, setOpsOverrides] = useState<Record<string, OpsStatus>>({});
   const [serverAlerts, setServerAlerts] = useState<LastLiftAlert[]>([]);
   const [wsConnected, setWsConnected] = useState(false);
+  const [hasInitialSync, setHasInitialSync] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
+
+  const applySnapshot = useCallback((snap: GroupPollSnapshot) => {
+    setMembers(snap.members);
+    setMeetupPins(snap.meetupPins);
+    setWaitEstimatesList(snap.waitEstimates);
+    setOpsOverrides(snap.opsOverrides);
+    setServerAlerts(snap.lastLiftAlerts ?? []);
+    setHasInitialSync(true);
+  }, []);
+
+  useEffect(() => {
+    setHasInitialSync(false);
+  }, [groupCode, resortId]);
 
   const applyPoll = useCallback(async () => {
     if (offlineMode || !navigator.onLine) return;
     try {
-      const snap = await pollGroupSnapshot(groupCode, resortId);
-      setMembers(snap.members);
-      setMeetupPins(snap.meetupPins);
-      setWaitEstimatesList(snap.waitEstimates);
-      setOpsOverrides(snap.opsOverrides);
-      setServerAlerts(snap.lastLiftAlerts ?? []);
+      const snap = await pollGroupSnapshot(groupCode, resortId, clockMinOverride);
+      applySnapshot(snap);
     } catch {
-      // Keep existing state or demo fallback
+      setHasInitialSync(true);
     }
-  }, [groupCode, resortId, offlineMode]);
+  }, [groupCode, resortId, offlineMode, clockMinOverride, applySnapshot]);
 
   useEffect(() => {
     if (offlineMode || !navigator.onLine) {
       setWsConnected(false);
       setMembers((prev) => (prev.length > 0 ? prev : createDemoMembersForResort(resortId)));
+      setHasInitialSync(true);
       return;
     }
 
@@ -53,13 +66,13 @@ export function useGroupSync(
     let reconnectTimer: number | null = null;
     let pollInterval: number | null = null;
 
-    applyPoll();
+    void applyPoll();
 
     const startPolling = (intervalMs: number) => {
       if (cancelled || pollInterval !== null) return;
       pollInterval = window.setInterval(() => {
-        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-          applyPoll();
+        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || typeof clockMinOverride === 'number') {
+          void applyPoll();
         }
       }, intervalMs);
     };
@@ -91,8 +104,12 @@ export function useGroupSync(
               setWaitEstimatesList(msg.waitEstimates);
               setOpsOverrides(msg.opsOverrides);
               setServerAlerts(msg.lastLiftAlerts ?? []);
+              setHasInitialSync(true);
             } else if (msg.type === 'member_update') {
               setMembers((prev) => {
+                if (!msg.member.sharingActive) {
+                  return prev.filter((m) => m.id !== msg.member.id);
+                }
                 const idx = prev.findIndex((m) => m.id === msg.member.id);
                 if (idx === -1) return [...prev, msg.member];
                 const next = [...prev];
@@ -154,7 +171,7 @@ export function useGroupSync(
 
       if (useWs && API_BASE === '') {
         connectWs();
-        startPolling(10000);
+        startPolling(8000);
       } else {
         setWsConnected(false);
         startPolling(3500);
@@ -172,7 +189,7 @@ export function useGroupSync(
         wsRef.current = null;
       }
     };
-  }, [groupCode, resortId, offlineMode, applyPoll]);
+  }, [groupCode, resortId, offlineMode, clockMinOverride, applyPoll]);
 
   const waitEstimates = useMemo<Record<string, LiftWaitEstimate>>(() => {
     const map: Record<string, LiftWaitEstimate> = {};
@@ -193,9 +210,10 @@ export function useGroupSync(
   const lastLiftAlerts = useMemo<LastLiftAlert[]>(() => {
     if (!graph) return serverAlerts;
     try {
-      // Evaluate around late afternoon cross-border window if on a cross-border resort, or current time
-      const now = new Date();
-      const minutesOfDay = now.getHours() * 60 + now.getMinutes();
+      const minutesOfDay =
+        typeof clockMinOverride === 'number' && Number.isFinite(clockMinOverride)
+          ? clockMinOverride
+          : getResortLocalMinutesOfDay(graph.summary.timezone);
       const localAlerts = evaluateLastLiftGuardrails(
         graph,
         currentNodeId,
@@ -203,11 +221,14 @@ export function useGroupSync(
         waitMinutesByLift,
         opsOverrides,
       );
+      if (typeof clockMinOverride === 'number') {
+        return localAlerts.length > 0 ? localAlerts : serverAlerts;
+      }
       return localAlerts.length > 0 ? localAlerts : serverAlerts;
     } catch {
       return serverAlerts;
     }
-  }, [graph, currentNodeId, waitMinutesByLift, opsOverrides, serverAlerts]);
+  }, [graph, currentNodeId, clockMinOverride, waitMinutesByLift, opsOverrides, serverAlerts]);
 
   return {
     members,
@@ -217,7 +238,10 @@ export function useGroupSync(
     opsOverrides,
     lastLiftAlerts,
     wsConnected,
+    hasInitialSync,
     refresh: applyPoll,
+    applySnapshot,
+    setMembers,
     setOpsOverrides,
     setMeetupPins,
   };

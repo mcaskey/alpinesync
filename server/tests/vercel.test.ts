@@ -143,43 +143,50 @@ describe('Vercel Serverless Handler, MemoryStore & Downloads', () => {
     expect(pollRes.body.members).toHaveLength(3);
   });
 
-  it('serves /api/downloads with GitHub release metadata and 302 redirects', async () => {
-    const mockFetch = (async () =>
-      new Response(
+  it('serves /api/downloads dynamically from GitHub /releases/latest with 302 redirects', async () => {
+    const requestedUrls: string[] = [];
+    const mockFetch = (async (input: RequestInfo | URL) => {
+      requestedUrls.push(String(input));
+      return new Response(
         JSON.stringify({
-          tag_name: 'v1.0.0',
-          published_at: '2026-01-15T12:00:00Z',
-          html_url: 'https://github.com/mcaskey/alpinesync/releases/tag/v1.0.0',
+          tag_name: 'v1.1.0',
+          published_at: '2026-02-01T12:00:00Z',
+          html_url: 'https://github.com/mcaskey/alpinesync/releases/tag/v1.1.0',
           assets: [
             {
               name: 'AlpineSync-android.apk',
               browser_download_url:
-                'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-android.apk',
-              size: 18_432_000,
+                'https://github.com/mcaskey/alpinesync/releases/download/v1.1.0/AlpineSync-android.apk',
+              size: 19_200_000,
               digest: 'sha256:deadbeef1234',
             },
             {
               name: 'AlpineSync-ios.ipa',
               browser_download_url:
-                'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-ios.ipa',
-              size: 24_110_000,
+                'https://github.com/mcaskey/alpinesync/releases/download/v1.1.0/AlpineSync-ios.ipa',
+              size: 25_100_000,
               digest: 'sha256:cafebabe5678',
             },
           ],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
-      )) as typeof fetch;
+      );
+    }) as typeof fetch;
 
     const app = createVercelApp({ snapshotPath: null, fetchImpl: mockFetch });
 
     const manifestRes = await request(app).get('/api/downloads');
     expect(manifestRes.status).toBe(200);
-    expect(manifestRes.body.version).toBe('1.0.0');
+    expect(requestedUrls[0]).toBe(
+      'https://api.github.com/repos/mcaskey/alpinesync/releases/latest',
+    );
+    expect(manifestRes.body.version).toBe('1.1.0');
+    expect(manifestRes.body.tag).toBe('v1.1.0');
     expect(manifestRes.body.android.published).toBe(true);
-    expect(manifestRes.body.android.sizeBytes).toBe(18_432_000);
+    expect(manifestRes.body.android.sizeBytes).toBe(19_200_000);
     expect(manifestRes.body.android.sha256).toBe('deadbeef1234');
     expect(manifestRes.body.ios.published).toBe(true);
-    expect(manifestRes.body.ios.sizeBytes).toBe(24_110_000);
+    expect(manifestRes.body.ios.sizeBytes).toBe(25_100_000);
     expect(manifestRes.body.ios.sha256).toBe('cafebabe5678');
     expect(manifestRes.body.ios.mobileconfigPath).toBe(
       '/downloads/AlpineSync-iOS.mobileconfig',
@@ -188,13 +195,13 @@ describe('Vercel Serverless Handler, MemoryStore & Downloads', () => {
     const androidRedirect = await request(app).get('/api/downloads/android');
     expect(androidRedirect.status).toBe(302);
     expect(androidRedirect.headers.location).toBe(
-      'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-android.apk',
+      'https://github.com/mcaskey/alpinesync/releases/download/v1.1.0/AlpineSync-android.apk',
     );
 
     const iosRedirect = await request(app).get('/api/downloads/ios');
     expect(iosRedirect.status).toBe(302);
     expect(iosRedirect.headers.location).toBe(
-      'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-ios.ipa',
+      'https://github.com/mcaskey/alpinesync/releases/download/v1.1.0/AlpineSync-ios.ipa',
     );
   });
 
@@ -208,14 +215,89 @@ describe('Vercel Serverless Handler, MemoryStore & Downloads', () => {
     });
     const res = await request(app).get('/api/downloads');
     expect(res.status).toBe(200);
-    expect(res.body.version).toBe('1.0.0');
+    expect(res.body.version).toBe('1.1.0');
     expect(res.body.android.published).toBe(false);
     expect(res.body.android.url).toBe(
-      'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-android.apk',
+      'https://github.com/mcaskey/alpinesync/releases/download/v1.1.0/AlpineSync-android.apk',
     );
     expect(res.body.ios.published).toBe(false);
     expect(res.body.ios.mobileconfigPath).toBe(
       '/downloads/AlpineSync-iOS.mobileconfig',
     );
+  });
+
+  it('supports custom group creation, opt-in toggle, meetup pin deletion, stateless spectator lunch pins, and clockMin on Vercel handler', async () => {
+    const app = createVercelApp({ snapshotPath: null });
+
+    const createGroup = await request(app).post('/api/groups').send({
+      groupCode: 'vail-summit',
+      resortId: 'vail',
+      memberName: 'Casey Stone',
+      sharingActive: true,
+    });
+    expect(createGroup.status).toBe(200);
+    expect(createGroup.body.groupCode).toBe('VAIL-SUMMIT');
+    expect(createGroup.body.resortId).toBe('vail');
+    expect(
+      (createGroup.body.members as Array<{ id: string; sharingActive: boolean }>).find(
+        (m) => m.id === 'user-self',
+      )?.sharingActive,
+    ).toBe(true);
+
+    const optOut = await request(app)
+      .post('/api/groups/VAIL-SUMMIT/opt-in')
+      .send({
+        memberId: 'user-self',
+        sharingActive: false,
+      });
+    expect(optOut.status).toBe(200);
+    expect(optOut.body.member.sharingActive).toBe(false);
+
+    // Stateless signed share token recovery on cold-started Vercel instance for POST /api/share/:token/meetup
+    const statelessToken = signShareToken({
+      groupCode: 'VAIL-SUMMIT',
+      resortId: 'vail',
+      createdBy: 'Casey Stone',
+      expiresAtMs: Date.now() + 60 * 60 * 1000,
+    });
+    const vailPack = await request(app).get('/api/resorts/vail/pack');
+    const targetNodeId = vailPack.body.graph.nodes[0].id as string;
+
+    const lunchPinRes = await request(app)
+      .post(`/api/share/${statelessToken}/meetup`)
+      .send({
+        nodeId: targetNodeId,
+        label: 'Two Elk Family Lunch',
+        note: 'Meet near gondola top',
+        createdBy: 'Grandma',
+      });
+    expect(lunchPinRes.status).toBe(201);
+    expect(lunchPinRes.body.pin.createdBy).toBe('Grandma');
+    expect(lunchPinRes.body.pin.groupCode).toBe('VAIL-SUMMIT');
+
+    const groupPoll = await request(app).get(
+      '/api/groups/VAIL-SUMMIT/poll?resortId=vail',
+    );
+    expect(groupPoll.status).toBe(200);
+    expect(groupPoll.body.meetupPins).toHaveLength(1);
+
+    const pinId = lunchPinRes.body.pin.id as string;
+    const deleteRes = await request(app).delete(
+      `/api/groups/VAIL-SUMMIT/meetup/${pinId}`,
+    );
+    expect(deleteRes.status).toBe(200);
+    expect(deleteRes.body.deleted).toBe(true);
+
+    const afterDeletePoll = await request(app).get(
+      '/api/groups/VAIL-SUMMIT/poll?resortId=vail',
+    );
+    expect(afterDeletePoll.body.meetupPins).toHaveLength(0);
+
+    // Cross-border last-lift clockMin override on Vercel /poll
+    const lastLiftPoll = await request(app).get(
+      '/api/groups/ALPINE-2026/poll?resortId=zermatt-cervinia&clockMin=885',
+    );
+    expect(lastLiftPoll.status).toBe(200);
+    expect(lastLiftPoll.body.lastLiftAlerts.length).toBeGreaterThan(0);
   });
 });

@@ -120,3 +120,11 @@ dialog::backdrop {
   min-width: 40px;
   min-height: 40px;
 }
+
+@media (max-width: 640px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
