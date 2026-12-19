@@ -43,7 +43,7 @@ jobs:
       - name: Install root dependencies & build web client
         run: |
           npm ci
-          npx tsc -p packages/core/tsconfig.json --incremental false
+          npm --workspace=packages/core run build
           VITE_API_BASE_URL="${{ env.API_BASE_URL }}" npm --workspace=client run build
 
       - name: Install mobile dependencies & sync Android
@@ -107,7 +107,7 @@ jobs:
       - name: Install root dependencies & build web client
         run: |
           npm ci
-          npx tsc -p packages/core/tsconfig.json --incremental false
+          npm --workspace=packages/core run build
           VITE_API_BASE_URL="${{ env.API_BASE_URL }}" npm --workspace=client run build
 
       - name: Install mobile dependencies, CocoaPods & sync iOS
