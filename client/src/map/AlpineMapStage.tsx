@@ -44,6 +44,25 @@ function isWebGLSupported(): boolean {
   }
 }
 
+interface ManagedMarker {
+  marker: Marker;
+  element: HTMLElement;
+  lngLat: [number, number];
+  priority: number;
+  baseDisplay: string;
+}
+
+interface BoxRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+function rectsOverlap(a: BoxRect, b: BoxRect): boolean {
+  return !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+}
+
 const SOURCE_IDS = {
   pistes: 'alpinesync-pistes',
   lifts: 'alpinesync-lifts',
@@ -80,7 +99,8 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
   const [webglFailed, setWebglFailed] = useState<boolean>(() => !isWebGLSupported());
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
-  const markersRef = useRef<Marker[]>([]);
+  const markersRef = useRef<ManagedMarker[]>([]);
+  const declutterRafRef = useRef<number | null>(null);
   const styleReadyRef = useRef(false);
   const lastResortIdRef = useRef<string>(graph.summary.id);
   const onSelectNodeRef = useRef(onSelectNode);
@@ -350,6 +370,81 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     }
   };
 
+  const declutterMarkers = () => {
+    const map = mapRef.current;
+    const container = containerRef.current;
+    if (!map || !container || markersRef.current.length === 0) return;
+
+    const containerRect = container.getBoundingClientRect();
+    if (containerRect.width === 0 || containerRect.height === 0) return;
+
+    const safeTop = containerRect.height > 280 ? 64 : 8;
+    const safeBottom = containerRect.height > 280 ? 84 : 8;
+    const safeLeft = 8;
+    const safeRight = 8;
+
+    const sorted = [...markersRef.current].sort((a, b) => a.priority - b.priority);
+    const placed: BoxRect[] = [];
+
+    // First pass: quick projection cull + reset display for in-bounds candidates
+    for (const entry of sorted) {
+      const pt = map.project(entry.lngLat);
+      if (
+        pt.x < -10 ||
+        pt.x > containerRect.width + 10 ||
+        pt.y < -10 ||
+        pt.y > containerRect.height + 10
+      ) {
+        entry.element.style.display = 'none';
+      } else {
+        entry.element.style.display = entry.baseDisplay;
+      }
+    }
+
+    // Second pass: exact bounding-box edge clip & collision decluttering
+    for (const entry of sorted) {
+      if (entry.element.style.display === 'none') continue;
+
+      const rect = entry.element.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+
+      // Cull any marker whose label/box clips outside the safe viewport bounds
+      if (
+        rect.left < containerRect.left + safeLeft ||
+        rect.right > containerRect.right - safeRight ||
+        rect.top < containerRect.top + safeTop ||
+        rect.bottom > containerRect.bottom - safeBottom
+      ) {
+        entry.element.style.display = 'none';
+        continue;
+      }
+
+      const padded: BoxRect = {
+        left: rect.left - 4,
+        top: rect.top - 4,
+        right: rect.right + 4,
+        bottom: rect.bottom + 4,
+      };
+
+      if (placed.some((existing) => rectsOverlap(padded, existing))) {
+        entry.element.style.display = 'none';
+        continue;
+      }
+
+      placed.push(padded);
+    }
+  };
+
+  const scheduleDeclutter = () => {
+    if (declutterRafRef.current !== null) {
+      cancelAnimationFrame(declutterRafRef.current);
+    }
+    declutterRafRef.current = requestAnimationFrame(() => {
+      declutterRafRef.current = null;
+      declutterMarkers();
+    });
+  };
+
   // Initialize MapLibre GL JS v5 instance
   useEffect(() => {
     if (webglFailed || !containerRef.current) return;
@@ -388,8 +483,13 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     map.on('load', () => {
       styleReadyRef.current = true;
       attachOverlayLayers(map);
+      scheduleDeclutter();
       onMapReadyRef.current?.();
     });
+
+    map.on('move', scheduleDeclutter);
+    map.on('zoom', scheduleDeclutter);
+    map.on('resize', scheduleDeclutter);
 
     map.on('click', 'nodes-circles', (e) => {
       const feature = e.features?.[0];
@@ -407,7 +507,11 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     });
 
     return () => {
-      for (const m of markersRef.current) m.remove();
+      if (declutterRafRef.current !== null) {
+        cancelAnimationFrame(declutterRafRef.current);
+        declutterRafRef.current = null;
+      }
+      for (const m of markersRef.current) m.marker.remove();
       markersRef.current = [];
       styleReadyRef.current = false;
       map.remove();
@@ -483,93 +587,106 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     const map = mapRef.current;
     if (!map) return;
 
-    for (const m of markersRef.current) m.remove();
+    for (const m of markersRef.current) m.marker.remove();
     markersRef.current = [];
 
-    const nextMarkers: Marker[] = [];
+    const nextMarkers: ManagedMarker[] = [];
     const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
 
-    // Peak labels
-    for (const peak of graph.peaks) {
-      const el = createPeakLabelElement(peak, theme);
-      nextMarkers.push(
-        new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([peak.lng, peak.lat]).addTo(map),
+    const addManaged = (
+      element: HTMLElement,
+      lngLat: [number, number],
+      priority: number,
+      options: Omit<maplibregl.MarkerOptions, 'element'>,
+    ) => {
+      const baseDisplay = element.style.display || 'flex';
+      const marker = new maplibregl.Marker({ ...options, element }).setLngLat(lngLat).addTo(map);
+      nextMarkers.push({ marker, element, lngLat, priority, baseDisplay });
+    };
+
+    // Replay skier cursor (priority 1)
+    if (replayTrack && replayTrack.length > 0) {
+      const clampedIdx = Math.max(0, Math.min(replayIndex, replayTrack.length - 1));
+      const pt = replayTrack[clampedIdx];
+      addManaged(createReplayCursorElement(pt), [pt.lng, pt.lat], 1, { anchor: 'center' });
+    }
+
+    // User GPS puck (priority 2)
+    if (userPosition) {
+      addManaged(
+        createUserPuckElement(userPosition.bearingDeg),
+        [userPosition.lng, userPosition.lat],
+        2,
+        { anchor: 'center' },
       );
     }
 
-    // Lift wait badges at lift bases
-    for (const est of Object.values(waitEstimates)) {
-      const lift = graph.edges.find((e) => e.id === est.liftId);
-      const baseNode = lift ? nodeById.get(lift.fromNodeId) : undefined;
-      if (!baseNode) continue;
-      const el = createWaitBadgeElement(est, onSelectNode, baseNode.id);
-      nextMarkers.push(
-        new maplibregl.Marker({ element: el, anchor: 'left', offset: [10, -8] })
-          .setLngLat([baseNode.lng, baseNode.lat])
-          .addTo(map),
-      );
-    }
-
-    // Mountain huts / POIs
-    for (const poi of graph.pois) {
-      const el = createPoiMarkerElement(poi, selectedPoiId === poi.id, theme, onSelectPoi);
-      nextMarkers.push(
-        new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -6] })
-          .setLngLat([poi.lng, poi.lat])
-          .addTo(map),
-      );
-    }
-
-    // Smart Meetup pins
-    for (const pin of meetupPins) {
-      const el = createMeetupMarkerElement(pin, theme, onSelectNode);
-      nextMarkers.push(
-        new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([pin.lng, pin.lat]).addTo(map),
-      );
-    }
-
-    // Intercept rendezvous marker
+    // Intercept rendezvous marker (priority 3)
     if (interceptResult?.found) {
       const rNode = nodeById.get(interceptResult.rendezvousNodeId);
       if (rNode) {
-        const el = createInterceptRendezvousElement(interceptResult, onSelectNode);
-        nextMarkers.push(
-          new maplibregl.Marker({ element: el, anchor: 'bottom', offset: [0, -10] })
-            .setLngLat([rNode.lng, rNode.lat])
-            .addTo(map),
+        addManaged(
+          createInterceptRendezvousElement(interceptResult, onSelectNode),
+          [rNode.lng, rNode.lat],
+          3,
+          { anchor: 'bottom', offset: [0, -10] },
         );
       }
     }
 
-    // Live group members
+    // Smart Meetup pins (priority 4)
+    for (const pin of meetupPins) {
+      addManaged(
+        createMeetupMarkerElement(pin, theme, onSelectNode),
+        [pin.lng, pin.lat],
+        4,
+        { anchor: 'bottom' },
+      );
+    }
+
+    // Live group members (priority 5)
     for (const member of members) {
-      const el = createMemberMarkerElement(member, theme, onSelectMember);
-      nextMarkers.push(
-        new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([member.lng, member.lat]).addTo(map),
+      addManaged(
+        createMemberMarkerElement(member, theme, onSelectMember),
+        [member.lng, member.lat],
+        5,
+        { anchor: 'center' },
       );
     }
 
-    // User GPS puck
-    if (userPosition) {
-      const el = createUserPuckElement(userPosition.bearingDeg);
-      nextMarkers.push(
-        new maplibregl.Marker({ element: el, anchor: 'center' })
-          .setLngLat([userPosition.lng, userPosition.lat])
-          .addTo(map),
+    // Mountain huts / POIs (priority 6)
+    for (const poi of graph.pois) {
+      addManaged(
+        createPoiMarkerElement(poi, selectedPoiId === poi.id, theme, onSelectPoi),
+        [poi.lng, poi.lat],
+        6,
+        { anchor: 'bottom', offset: [0, -6] },
       );
     }
 
-    // Replay skier cursor
-    if (replayTrack && replayTrack.length > 0) {
-      const clampedIdx = Math.max(0, Math.min(replayIndex, replayTrack.length - 1));
-      const pt = replayTrack[clampedIdx];
-      const el = createReplayCursorElement(pt);
-      nextMarkers.push(
-        new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([pt.lng, pt.lat]).addTo(map),
+    // Lift wait badges at lift bases (priority 7)
+    for (const est of Object.values(waitEstimates)) {
+      const lift = graph.edges.find((e) => e.id === est.liftId);
+      const baseNode = lift ? nodeById.get(lift.fromNodeId) : undefined;
+      if (!baseNode) continue;
+      addManaged(
+        createWaitBadgeElement(est, onSelectNode, baseNode.id),
+        [baseNode.lng, baseNode.lat],
+        7,
+        { anchor: 'left', offset: [10, -8] },
       );
+    }
+
+    // Peak labels (priority 8)
+    for (const peak of graph.peaks) {
+      addManaged(createPeakLabelElement(peak, theme), [peak.lng, peak.lat], 8, {
+        anchor: 'bottom',
+      });
     }
 
     markersRef.current = nextMarkers;
+    declutterMarkers();
+    scheduleDeclutter();
   }, [
     graph.nodes,
     graph.peaks,

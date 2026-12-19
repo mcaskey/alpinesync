@@ -84,10 +84,10 @@ export function TopBar({
             }}
             aria-label="Select ski resort"
             aria-expanded={resortMenuOpen}
-            className="touch-target flex w-full items-center gap-2 rounded-xl px-3 text-left transition-colors duration-150 hover:bg-[var(--color-bg-surface)]"
+            className="touch-target flex w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-xl px-2 text-left transition-colors duration-150 hover:bg-[var(--color-bg-surface)] sm:gap-2 sm:px-3"
           >
             <MapPin className="h-4 w-4 shrink-0 text-[var(--color-action-primary-bg)]" />
-            <span className="truncate font-[var(--font-display)] text-lg font-bold tracking-wide text-[var(--color-ink-primary)]">
+            <span className="min-w-0 flex-1 truncate font-[var(--font-display)] text-base font-bold tracking-wide text-[var(--color-ink-primary)] sm:text-lg">
               {activeResort.name}
             </span>
             <ChevronDown className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
@@ -142,7 +142,7 @@ export function TopBar({
         </div>
 
         {/* Actions */}
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
           <button
             type="button"
             onClick={() => {

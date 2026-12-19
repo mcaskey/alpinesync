@@ -172,8 +172,37 @@ export async function createShareSession(payload: {
   return 'session' in res ? res.session : res;
 }
 
+interface RawShareResponse {
+  session: ShareSession;
+  snapshot?: Partial<GroupPollSnapshot>;
+  graph?: ResortGraph;
+  groupCode?: string;
+  members?: GroupMember[];
+  meetupPins?: MeetupPin[];
+  waitEstimates?: LiftWaitEstimate[];
+  opsOverrides?: Record<string, OpsStatus>;
+  lastLiftAlerts?: LastLiftAlert[];
+}
+
 export async function fetchShareSnapshot(token: string): Promise<ShareSnapshot> {
-  return fetchJson<ShareSnapshot>(`/api/share/${encodeURIComponent(token)}`);
+  const raw = await fetchJson<RawShareResponse>(`/api/share/${encodeURIComponent(token)}`);
+  const snap = raw.snapshot ?? raw;
+  const graph =
+    raw.graph ??
+    (await fetchResortPack(raw.session.resortId, false)
+      .then((p) => p.graph)
+      .catch(() => getResortGraph(raw.session.resortId)));
+
+  return {
+    session: raw.session,
+    graph,
+    groupCode: snap.groupCode ?? raw.session.groupCode,
+    members: snap.members ?? [],
+    meetupPins: snap.meetupPins ?? [],
+    waitEstimates: snap.waitEstimates ?? [],
+    opsOverrides: snap.opsOverrides ?? {},
+    lastLiftAlerts: snap.lastLiftAlerts ?? [],
+  };
 }
 
 export async function updateOpsStatus(payload: {

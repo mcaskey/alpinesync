@@ -115,6 +115,19 @@ export function createWaitBadgeElement(
   el.type = 'button';
   el.setAttribute('aria-label', `${estimate.liftName} wait ${estimate.badge}`);
   el.style.cssText = [
+    'min-width: 44px',
+    'min-height: 44px',
+    'display: inline-flex',
+    'align-items: center',
+    'justify-content: center',
+    'background: transparent',
+    'border: none',
+    'padding: 0',
+    'cursor: pointer',
+  ].join(';');
+
+  const pill = document.createElement('span');
+  pill.style.cssText = [
     'padding: 2px 7px',
     'border-radius: 9999px',
     `background: ${style.bg}`,
@@ -125,10 +138,11 @@ export function createWaitBadgeElement(
     'font-size: 10px',
     'font-weight: 700',
     'font-variant-numeric: tabular-nums',
-    'cursor: pointer',
     'white-space: nowrap',
+    'line-height: 1.2',
   ].join(';');
-  el.textContent = estimate.badge;
+  pill.textContent = estimate.badge;
+  el.appendChild(pill);
 
   if (onSelectNode && fromNodeId) {
     el.addEventListener('click', (e) => {
@@ -159,7 +173,21 @@ export function createPoiMarkerElement(
   el.type = 'button';
   el.setAttribute('aria-label', `${poi.name} (${poi.kind})`);
   el.style.cssText = [
-    'display: flex',
+    'min-width: 44px',
+    'min-height: 44px',
+    'display: inline-flex',
+    'align-items: center',
+    'justify-content: center',
+    'background: transparent',
+    'border: none',
+    'padding: 0',
+    'cursor: pointer',
+    `opacity: ${poi.isOpenNow ? '1' : '0.65'}`,
+  ].join(';');
+
+  const pill = document.createElement('span');
+  pill.style.cssText = [
+    'display: inline-flex',
     'align-items: center',
     'gap: 4px',
     'padding: 3px 7px 3px 4px',
@@ -171,9 +199,7 @@ export function createPoiMarkerElement(
     `font-family: ${FONT_STACK}`,
     'font-size: 10px',
     'font-weight: 600',
-    'cursor: pointer',
     'white-space: nowrap',
-    `opacity: ${poi.isOpenNow ? '1' : '0.65'}`,
   ].join(';');
 
   const dot = document.createElement('span');
@@ -195,8 +221,9 @@ export function createPoiMarkerElement(
   const label = document.createElement('span');
   label.textContent = poi.name;
 
-  el.appendChild(dot);
-  el.appendChild(label);
+  pill.appendChild(dot);
+  pill.appendChild(label);
+  el.appendChild(pill);
 
   if (onSelect) {
     el.addEventListener('click', (e) => {
@@ -383,6 +410,19 @@ export function createInterceptRendezvousElement(
   const el = document.createElement('button');
   el.type = 'button';
   el.style.cssText = [
+    'min-width: 44px',
+    'min-height: 44px',
+    'display: inline-flex',
+    'align-items: center',
+    'justify-content: center',
+    'background: transparent',
+    'border: none',
+    'padding: 0',
+    'cursor: pointer',
+  ].join(';');
+
+  const pill = document.createElement('span');
+  pill.style.cssText = [
     'padding: 3px 8px',
     'border-radius: 9999px',
     'background: #10B981',
@@ -392,10 +432,10 @@ export function createInterceptRendezvousElement(
     `font-family: ${FONT_STACK}`,
     'font-size: 10px',
     'font-weight: 700',
-    'cursor: pointer',
     'white-space: nowrap',
   ].join(';');
-  el.textContent = `INTERCEPT · ${interceptResult.rendezvousName} (${interceptResult.selfEtaMin}m)`;
+  pill.textContent = `INTERCEPT · ${interceptResult.rendezvousName} (${interceptResult.selfEtaMin}m)`;
+  el.appendChild(pill);
 
   if (onSelectNode) {
     el.addEventListener('click', (e) => {
