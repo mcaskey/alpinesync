@@ -35,13 +35,15 @@ jobs:
           distribution: "temurin"
           java-version: "21"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Verify Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls -la "$ANDROID_HOME/build-tools"
 
       - name: Install root dependencies & build web client
         run: |
           npm ci
-          npm --workspace=packages/core run build
+          npx tsc -p packages/core/tsconfig.json --incremental false
           VITE_API_BASE_URL="${{ env.API_BASE_URL }}" npm --workspace=client run build
 
       - name: Install mobile dependencies & sync Android
@@ -105,7 +107,7 @@ jobs:
       - name: Install root dependencies & build web client
         run: |
           npm ci
-          npm --workspace=packages/core run build
+          npx tsc -p packages/core/tsconfig.json --incremental false
           VITE_API_BASE_URL="${{ env.API_BASE_URL }}" npm --workspace=client run build
 
       - name: Install mobile dependencies, CocoaPods & sync iOS
