@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — AlpineSync
 
-## Status: COMPLETE & VERIFIED (`checkpoint/milestone-alpinesync-v3-complete`)
+## Status: COMPLETE & VERIFIED (`checkpoint/milestone-alpinesync-v4-3d-terrain-hud`)
 
 ## C-Suite Phase 0 Quorum
 - **Primary Officer:** CVFXO (60fps MapLibre WebGL 3D winter terrain)
@@ -88,3 +88,32 @@
     - `/share/:token --both-viewports`: `desktop 1440x900` **100 A**, `mobile 390x844` **100 A** (`0` fail, `0` warn)
     - Live `14:45` `LastLiftPill` active (`1440`, `1280`, `390`, `320`) & `MeetupToast` active (`1440`): **100 A** (`0` fail, `0` warn)
   - Live Playwright E2E on `https://alpinesync.vercel.app` (`/`, `/download`, `/share/:token`): **0 console errors, 0 page errors, 0 failed network requests, 0 bad HTTP responses, 0 WebSocket errors**
+
+---
+
+## Milestone v4: Real 3D DEM Terrain, OpenFreeMap Winter Cartography, Collision-Free Trail Labels & Non-Overlapping Spatial HUD (`checkpoint/milestone-alpinesync-v4-3d-terrain-hud`)
+- **Feature & Cartography Implementation Commit:** `06a7707` (`feat(v4): add real 3D DEM terrain, contour/vector alpine basemap, collision-free trail labels, and non-overlapping spatial HUD`)
+- **Real 3D Terrain Mesh, Contours & Winter Alpine Basemap (`client/src/map/winterStyle.ts`):**
+  - Enabled real vertex-displaced 3D DEM terrain (`terrain: { source: 'terrain-dem', exaggeration: 1.32 }`) by default using global 512px Mapterhorn Terrarium WebP DEM tiles (`https://tiles.mapterhorn.com/{z}/{x}/{y}.webp`), atmospheric alpine sky & horizon fog (`sky`), and multi-directional sculpted snowpack hillshading (`hillshade-dem`).
+  - Integrated `maplibre-contour` Web Worker (`contours-dem`) generating dynamic topographic contour lines and elevation numerals (`m` / `ft`).
+  - Styled global OpenFreeMap vector geography (`https://tiles.openfreemap.org/planet` + `Noto Sans` PBF glyphs) into a winter alpine trail basemap featuring real glaciers, conifer forests, rock ridges, alpine lakes/streams, chalet building footprints, valley villages, cogwheel railways, international borders, and surrounding OSM mountain peaks (with a smooth zero-wireframe offline fallback when `offlineMode` is active).
+- **Collision-Free WebGL Trail/Lift/Station/Peak Labels & Up-Mountain 3D Camera (`client/src/map/AlpineMapStage.tsx`, `client/src/map/geojsonBuilders.ts`, `client/src/map/markerElements.ts`):**
+  - Added GPU collision-managed WebGL `symbol` layers for downhill piste directional chevrons (`pistes-arrows`), piste number + name labels (`pistes-labels`), lift names + live queue wait badges (`lifts-labels`), mountain huts/patrol/viewpoints/restrooms (`pois-circles`, `pois-labels`), prioritized station/summit/village names + elevations (`nodes-labels` with `text-variable-anchor`), and resort peaks (`peaks-labels`).
+  - Added `computeUpMountainBearing(graph)` so every resort frames looking up-valley from the base village toward the 3D summits against the horizon sky, plus instant `0ms` synchronous resort switching (`handleSelectResort`) and non-interrupting `map.setPadding(mapPadding)`.
+- **Non-Overlapping Peripheral Spatial HUD & Maximized Open Map Space (`client/src/components/**`, `client/src/pages/SpectatorView.tsx`, `client/src/styles/tokens.css`, `packages/core/src/ops/lastLift.ts`):**
+  - Split `TopBar.tsx` on desktop (`>= 768px`) into compact top-left resort/search and top-right controls corner pills leaving the entire center 3D mountain sky open, with a single compact row on mobile.
+  - Docked `RouteDrawer`, `GroupDrawer`, `MountainDrawer`, `LastLiftPill` (now dismissible and strictly positive-countdown), `MeetupToast`, `TurnByTurnBanner` (auto-compacting when inspecting on mobile), and `MapInspectCard` (now also supporting tapped station/summit nodes) along the peripheral left rail on desktop (`372px` wide, leaving `> 73%` of the 3D mountain unobstructed) and compact `46vh` half-sheets on mobile.
+  - Repositioned and themed `.maplibregl-ctrl-bottom-right` above `BottomDock` on mobile and below the header in `[data-spectator="true"]`, eliminating all control-vs-dock and control-vs-sheet overlaps; added collapsible Peek mode on `SpectatorView.tsx` and a bottom-left desktop trail difficulty legend.
+- **Database Preservation (`npm run db:dump`):**
+  - **DDL Schema Dump:** `.backups/db/schemas/alpinesync.sql` (`sha256: dbfdfe4139388dec6f32bca99bcf876192b6c8159256866d44834d31ab892423`)
+- **GitHub Release `v1.2.0`:** `https://github.com/mcaskey/alpinesync/releases/tag/v1.2.0`
+  - **Android APK (`AlpineSync-android.apk`):** `4,263,163` bytes (`4.1 MB`), signed release APK, `sha256:2e4b6d5928f8bcb85aad487e08e1e495d8689b52af27cfbf1942914b50e6d5ba`
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,236,800` bytes (`1.2 MB`), compiled `arm64` IPA, `sha256:d19aa020a80fff5176f6b947a1bd4312687c83c6285eb23e225a86f9aba4f8cf`
+- **Milestone v4 Live Production (`https://alpinesync.vercel.app`) Verification:**
+  - `npm run typecheck`: exit `0`; `npm run test`: **35/35** Vitest tests passing; `npm run build`: exit `0`
+  - `audit_components.py client/src --format tsx`: **20 files, 0 issues, 0 errors, 0 warnings**; `wiring_guard.py verify`: **`PASS`**
+  - `ui_diff_fidelity.py probe --mode experience --simplicity calm` on **live `https://alpinesync.vercel.app`**:
+    - `--stage hero`: `hero1280` **100 A**, `hero1440` **100 A**, `mobile390` **100 A** (`0` fail, `0` warn)
+    - `--all-viewports`: `desktop 1440x900` **100 A**, `mobile 390x844` **100 A**, `reflow 320x740` **100 A** (`0` fail, `0` warn)
+    - `/share/:token --both-viewports`: `desktop 1440x900` **100 A**, `mobile 390x844` **100 A** (`0` fail, `0` warn)
+  - Live Playwright 3D WebGL E2E on `https://alpinesync.vercel.app`: **0 console errors, 0 page errors, 0 failed network requests, 0 bad HTTP responses**, verified `overlaps: false` across all mobile & spectator controls, and multimodal visual verification across Zermatt-Cervinia (Daylight & Storm Night 3D), Chamonix-Mont-Blanc 3D, Left-Rail Route Drawer, Mobile 390/320, and Spectator Peek View.
