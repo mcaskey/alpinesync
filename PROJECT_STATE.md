@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — AlpineSync
 
-## Status: COMPLETE & VERIFIED (`checkpoint/milestone-alpinesync-v5-global-production`)
+## Status: COMPLETE & VERIFIED (`checkpoint/milestone-alpinesync-v6-20of10-market-leader`)
 
 ## C-Suite Phase 0 Quorum
 - **Primary Officer:** CVFXO (60fps MapLibre WebGL 3D winter terrain)
@@ -143,3 +143,25 @@
     - `hero1280` **100 A**, `hero1440` **100 A**, `mobile390` **100 A**, `desktop 1440x900` **100 A**, `mobile 390x844` **100 A**, `reflow320` **100 A**, `/share/:token` `desktop` **100 A**, `/share/:token` `mobile` **100 A** (`0` fail, `0` warn across all 8 viewports)
   - Live 2-user Metal Playwright E2E on `https://alpinesync.vercel.app`: **0 console errors, 0 page errors, 0 failed network requests, 0 bad HTTP responses** across cold hero (`0` fake riders/runs), `/download`, Google OAuth `302`, 2-user registration + QR referral + immediate mutual friendship, Squad GPS + `/share/:token` Spectator sync, Chat + Pin + PTT Opus clip, Niseko search + Open-Meteo weather + Japan `110 / 119` SOS, Satellite + Avalanche Slope-Angle, and Live OSM A* routing (`61` options, `route_computed: true`).
   - Live Download Verification: `https://alpinesync.vercel.app/api/downloads` (`version: "1.3.0"`, `android.available: true`, `ios.available: true`), `/api/downloads/android` (`HTTP 200`), `/api/downloads/ios` (`HTTP 200`).
+
+---
+
+## Milestone v6: AlpineSync 20/10 Market-Leader Edition & Mobile `v1.4.0` (`checkpoint/milestone-alpinesync-v6-20of10-market-leader`)
+- **Implementation Commits:** `2445705` + `8608e2d` (`feat(v6): ship AlpineSync 20/10 with 3D solar physics, disused lift purge, route elevation SVG, GPX import/flyover, 12h goggle advisor & v1.4.0`)
+- **3D Solar Physics, Disused Lift Purge & Global Alpine POIs:**
+  - `client/src/map/solarPosition.ts`: NOAA astronomical solar azimuth/elevation engine (`computeSolarPosition`) driving real-time 60fps 3D hillshade lighting (`AlpineLegendBar.tsx` `Sun & Shade Aspect` scrubber `07:00–17:00`, collapsed by default).
+  - `client/src/map/winterStyle.ts` & `client/src/map/AlpineMapStage.tsx`: Filtered out `abandoned`/`disused`/`razed`/`proposed`/`construction` lifts & runs worldwide, scaled aerialway widths (`cable_car`/`gondola`/`funicular` vs chairlifts vs surface lifts), and surfaced OpenFreeMap on-mountain POIs (`alpine_hut`, `restaurant`, `cafe`, `toilets`, `viewpoint`, `shelter`, `hospital`) with human-readable inspection in `MapInspectCard.tsx`.
+- **Interactive SVG Route Elevation, Route Presets, GPX Import/Flyover & Hourly Goggle Advisor:**
+  - `client/src/map/liveOsmRouter.ts`, `RouteElevationProfile.tsx`, `RouteDrawer.tsx`: Added `RoutePreset` (`Fastest`, `Cruiser`, `Steepest`), proximity-sorted 200-item searchable route picker (filtering out `stillgelegt`/disused names), interactive `[data-signature="true"]` SVG elevation & difficulty profile, `Export .GPX` (`buildRouteGpxXml`), and `Share to Squad` (`Load Route on Map` card in `SquadDrawer.tsx`).
+  - `client/src/lib/openMeteoService.ts`, `client/src/lib/gpxExport.ts`, `MountainDrawer.tsx`: Fixed current-hour indexing (`findCurrentHourIndex`), added **Light & Goggle Lens** VLT advisor + **Next 12 Hours** hourly forecast strip, universal `.GPX` import (`parseGpxXml`), animated **3D Flyover** replay, and **Season Ski Passport** aggregation.
+  - `App.tsx`, `TopBar.tsx`, `BottomDock.tsx`, `client/vite.config.ts`: Added keyboard shortcuts (`Cmd/Ctrl+K`, `/`, `Esc`, `3`, `l`, `s`, `r`), compact Recenter button, `unreadGroupCount` badge on `Group` dock tab, and vendor chunk splitting (`vendor-maplibre`, `vendor-supabase`) with `0` chunk size warnings.
+- **GitHub Release `v1.4.0`:** `https://github.com/mcaskey/alpinesync/releases/tag/v1.4.0`
+  - **Android APK (`AlpineSync-android.apk`):** `4,361,750` bytes (`4.2 MB`), signed release APK, `sha256:356d4608a8d72e40936cba65cbf3b22ef5eee335a943eac5a7ba7912a942da5a`
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,336,370` bytes (`1.3 MB`), compiled `arm64` IPA, `sha256:fce0cb531efd49a28e6fab5cd6eec8d2afab62fc30eca56e6a63a544401d546f`
+- **Live Production (`https://alpinesync.vercel.app`) Verification:**
+  - `npm run typecheck`: exit `0`; `npm run test`: **45/45** Vitest tests passing across 7 suites (`client/tests/v6Features.test.ts` + core + server); `npm run build`: exit `0` (`0` chunk warnings)
+  - `audit_components.py client/src --format tsx`: **24 files, 0 issues, 0 errors, 0 warnings**; `contrast_checker.py`: `PASS` (`WCAG AAA`, `APCA |Lc| 101.18 / 98.97`); `wiring_guard.py verify`: `PASS`
+  - `ui_diff_fidelity.py probe --mode experience --simplicity calm` on **live `https://alpinesync.vercel.app`**:
+    - `hero1280` **100 A**, `hero1440` **100 A**, `mobile390` **100 A**, `desktop 1440x900` **100 A**, `mobile 390x844` **100 A**, `reflow320` **100 A**, `/share/:token` `desktop` **100 A**, `/share/:token` `mobile` **100 A** (`0` fail, `0` warn across all 8 viewports)
+  - Live 2-user Metal Playwright E2E on `https://alpinesync.vercel.app`: **0 console errors, 0 page errors, 0 HTTP >= 400 responses** across all 7 v6 feature assertions (`a_zermatt_clean_3d`, `b_sun_shade_legend`, `c_route_elevation_svg`, `d_squad_shared_route` with `unread badge=4`, `e_niseko_hourly_goggle`, `f_gpx_import_flyover`, `g_mobile_390_v6`).
+  - Live Download Verification: `https://alpinesync.vercel.app/api/downloads` (`version: "1.4.0"`, `android.available: true`, `ios.available: true`), `/api/downloads/android` (`HTTP 200`), `/api/downloads/ios` (`HTTP 200`).
