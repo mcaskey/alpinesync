@@ -11,7 +11,7 @@ on:
       release_tag:
         description: "GitHub Release tag to publish or update"
         required: false
-        default: "v1.3.0"
+        default: "v1.4.0"
         type: string
   push:
     tags:

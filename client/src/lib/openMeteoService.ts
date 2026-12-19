@@ -26,6 +26,25 @@ export interface DailyForecastItem {
   windGustsMaxKmh: number;
 }
 
+export interface HourlyMountainForecast {
+  time: string;
+  hourLabel: string;
+  temperatureC: number;
+  snowfallCm: number;
+  windSpeedKmh: number;
+  windGustsKmh: number;
+  cloudCoverPct: number;
+  weatherCode: number;
+  condition: string;
+}
+
+export interface GoggleLensAdvice {
+  lens: string;
+  lensLabel: string;
+  vltRange: string;
+  reason: string;
+}
+
 export interface MountainWeatherReport {
   lat: number;
   lng: number;
@@ -39,6 +58,8 @@ export interface MountainWeatherReport {
   snowfall24hCm: number;
   snowfall7dCm: number;
   dailyForecast: DailyForecastItem[];
+  hourly12h: HourlyMountainForecast[];
+  goggleAdvice: GoggleLensAdvice;
 }
 
 export interface WeatherFetchOutcome {
@@ -78,6 +99,69 @@ export function computeWindHoldRisk(
   return 'low';
 }
 
+export function computeGoggleLensAdvice(
+  cloudCoverPct: number,
+  snowfallCm: number,
+  uvIndex?: number,
+): GoggleLensAdvice {
+  if (snowfallCm > 0.2 || cloudCoverPct >= 75) {
+    const lens = 'Clear / Hi-Yellow';
+    return {
+      lens,
+      lensLabel: lens,
+      vltRange: '60-85% VLT',
+      reason: snowfallCm > 0.2
+        ? 'Active snowfall and flat contrast call for high-visibility storm optics.'
+        : 'Heavy overcast flattens snow contours; high-VLT tint preserves definition.',
+    };
+  }
+  if (cloudCoverPct >= 35) {
+    const lens = 'Rose / Amber';
+    return {
+      lens,
+      lensLabel: lens,
+      vltRange: '25-45% VLT',
+      reason: 'Mixed sun and cloud cover; balanced rose/amber tint adapts across shadows.',
+    };
+  }
+  const lens = 'Dark Mirror / Polarized';
+  return {
+    lens,
+    lensLabel: lens,
+    vltRange: '8-18% VLT',
+    reason: uvIndex !== undefined && uvIndex >= 6
+      ? 'High alpine UV and bright glare; low-VLT mirrored lens prevents eye fatigue.'
+      : 'Clear bluebird sky and strong snow reflection; dark sun lens recommended.',
+  };
+}
+
+export function findCurrentHourIndex(times: unknown, currentTime: unknown): number {
+  if (!Array.isArray(times) || times.length === 0) return 0;
+  if (typeof currentTime !== 'string' || currentTime.length < 13) return 0;
+
+  const hourPrefix = currentTime.slice(0, 13);
+  const exactIdx = times.findIndex(
+    (t) => typeof t === 'string' && (t === currentTime || t.slice(0, 13) === hourPrefix),
+  );
+  if (exactIdx >= 0) return exactIdx;
+
+  const targetMs = Date.parse(currentTime);
+  if (!Number.isFinite(targetMs)) return 0;
+
+  let bestIdx = 0;
+  let bestDiff = Infinity;
+  for (let i = 0; i < times.length; i++) {
+    const ms = typeof times[i] === 'string' ? Date.parse(times[i]) : NaN;
+    if (!Number.isFinite(ms)) continue;
+    const diff = Math.abs(ms - targetMs);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
 function buildCacheKey(
   lat: number,
   lng: number,
@@ -98,7 +182,14 @@ function readCachedWeather(key: string): MountainWeatherReport | null {
     if (!parsed || typeof parsed.fetchedAtMs !== 'number' || !parsed.summit || !parsed.base) {
       return null;
     }
-    return { ...parsed, fromCache: true };
+    return {
+      ...parsed,
+      fromCache: true,
+      hourly12h: Array.isArray(parsed.hourly12h) ? parsed.hourly12h : [],
+      goggleAdvice:
+        parsed.goggleAdvice ??
+        computeGoggleLensAdvice(0, parsed.summit.snowfallCm, parsed.summit.uvIndex),
+    };
   } catch {
     return null;
   }
@@ -120,7 +211,7 @@ function buildOpenMeteoUrl(lat: number, lng: number, elevM?: number): string {
     current:
       'temperature_2m,apparent_temperature,wind_speed_10m,wind_gusts_10m,wind_direction_10m,snowfall,weather_code,surface_pressure',
     hourly:
-      'temperature_2m,snowfall,snow_depth,freezing_level_height,visibility,wind_speed_10m,wind_gusts_10m,uv_index',
+      'temperature_2m,snowfall,snow_depth,freezing_level_height,visibility,wind_speed_10m,wind_gusts_10m,uv_index,cloud_cover,weather_code',
     daily:
       'snowfall_sum,temperature_2m_max,temperature_2m_min,wind_gusts_10m_max,weather_code',
     timezone: 'auto',
@@ -135,8 +226,9 @@ function buildOpenMeteoUrl(lat: number, lng: number, elevM?: number): string {
 function parseSnapshot(payload: any, fallbackElevM: number): ElevationWeatherSnapshot {
   const cur = payload?.current ?? {};
   const hourly = payload?.hourly ?? {};
-  const weatherCode = Number(cur.weather_code ?? 0);
-  const rawSnowDepthM = hourly.snow_depth?.[0];
+  const nowIdx = findCurrentHourIndex(hourly.time, cur.time);
+  const weatherCode = Number(cur.weather_code ?? hourly.weather_code?.[nowIdx] ?? 0);
+  const rawSnowDepthM = hourly.snow_depth?.[nowIdx];
 
   return {
     elevationM:
@@ -153,10 +245,10 @@ function parseSnapshot(payload: any, fallbackElevM: number): ElevationWeatherSna
     condition: describeWmoCode(weatherCode),
     surfacePressureHpa: Number(cur.surface_pressure ?? 1013.25),
     visibilityM:
-      typeof hourly.visibility?.[0] === 'number' ? Number(hourly.visibility[0]) : undefined,
+      typeof hourly.visibility?.[nowIdx] === 'number' ? Number(hourly.visibility[nowIdx]) : undefined,
     snowDepthCm:
       typeof rawSnowDepthM === 'number' ? Math.round(rawSnowDepthM * 100) : undefined,
-    uvIndex: typeof hourly.uv_index?.[0] === 'number' ? Number(hourly.uv_index[0]) : undefined,
+    uvIndex: typeof hourly.uv_index?.[nowIdx] === 'number' ? Number(hourly.uv_index[nowIdx]) : undefined,
   };
 }
 
@@ -207,9 +299,34 @@ export async function fetchMountainWeatherWithStatus(
     const summit = parseSnapshot(summitJson, summitElevM ?? summitJson?.elevation ?? 0);
     const base = parseSnapshot(baseJson, baseElevM ?? baseJson?.elevation ?? summit.elevationM);
 
-    const hourlySnow: number[] = Array.isArray(summitJson?.hourly?.snowfall)
-      ? summitJson.hourly.snowfall.slice(0, 24).map((v: any) => Number(v) || 0)
+    const summitHourly = summitJson?.hourly ?? {};
+    const nowIdx = findCurrentHourIndex(summitHourly.time, summitJson?.current?.time);
+
+    const hourlySnow: number[] = Array.isArray(summitHourly.snowfall)
+      ? summitHourly.snowfall.slice(nowIdx, nowIdx + 24).map((v: any) => Number(v) || 0)
       : [];
+
+    const hourlyTimes: string[] = Array.isArray(summitHourly.time)
+      ? summitHourly.time.slice(nowIdx, nowIdx + 12)
+      : [];
+    const hourly12h: HourlyMountainForecast[] = hourlyTimes.map((time, offset) => {
+      const idx = nowIdx + offset;
+      const code = Number(summitHourly.weather_code?.[idx] ?? 0);
+      const timeStr = String(time);
+      const hourLabel = timeStr.length >= 16 ? timeStr.slice(11, 16) : timeStr;
+      return {
+        time: timeStr,
+        hourLabel,
+        temperatureC: Number(summitHourly.temperature_2m?.[idx] ?? 0),
+        snowfallCm: Number(summitHourly.snowfall?.[idx] ?? 0),
+        windSpeedKmh: Number(summitHourly.wind_speed_10m?.[idx] ?? 0),
+        windGustsKmh: Number(summitHourly.wind_gusts_10m?.[idx] ?? 0),
+        cloudCoverPct: Number(summitHourly.cloud_cover?.[idx] ?? 0),
+        weatherCode: code,
+        condition: describeWmoCode(code),
+      };
+    });
+
     const daily = summitJson?.daily ?? {};
     const dates: string[] = Array.isArray(daily.time) ? daily.time : [];
     const dailyForecast: DailyForecastItem[] = dates.map((date, idx) => {
@@ -233,11 +350,18 @@ export async function fetchMountainWeatherWithStatus(
     const snowfall7dCm =
       Math.round(dailyForecast.reduce((acc, d) => acc + d.snowfallCm, 0) * 10) / 10;
 
-    const freezingRaw = summitJson?.hourly?.freezing_level_height?.[0];
+    const freezingRaw = summitHourly.freezing_level_height?.[nowIdx];
     const freezingLevelM =
       typeof freezingRaw === 'number' && Number.isFinite(freezingRaw)
         ? Math.round(freezingRaw)
         : null;
+
+    const currentCloudCoverPct = Number(summitHourly.cloud_cover?.[nowIdx] ?? 0);
+    const goggleAdvice = computeGoggleLensAdvice(
+      currentCloudCoverPct,
+      summit.snowfallCm,
+      summit.uvIndex,
+    );
 
     const report: MountainWeatherReport = {
       lat,
@@ -252,6 +376,8 @@ export async function fetchMountainWeatherWithStatus(
       snowfall24hCm,
       snowfall7dCm,
       dailyForecast,
+      hourly12h,
+      goggleAdvice,
     };
 
     writeCachedWeather(cacheKey, report);

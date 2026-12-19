@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Compass } from 'lucide-react';
 import {
   buildSosPayload,
   getResortGraph,
@@ -10,6 +11,7 @@ import {
   type TrackPoint,
 } from '@alpinesync/core';
 import { AccountReferralsModal } from './components/AccountReferralsModal';
+import { AlpineLegendBar } from './components/AlpineLegendBar';
 import { AuthDialog } from './components/AuthDialog';
 import { BottomDock, type NavTab } from './components/BottomDock';
 import { DownloadAppsDialog } from './components/DownloadAppsDialog';
@@ -39,6 +41,7 @@ import {
   type WorldSkiDestination,
 } from './lib/openSkiMapService';
 import { supabase } from './lib/supabase';
+import { sendMessage } from './lib/socialService';
 import { loadUnitSystem, saveUnitSystem, type UnitSystem } from './lib/units';
 import { AlpineMapStage, type OsmInspectFeature } from './map/AlpineMapStage';
 import {
@@ -48,6 +51,7 @@ import {
   type LiveOsmInterceptResult,
   type LiveOsmRouteResult,
   type OsmTopologyGraph,
+  type RoutePreset,
 } from './map/liveOsmRouter';
 import { SpectatorView } from './pages/SpectatorView';
 
@@ -81,6 +85,8 @@ function MainExperience() {
   const [basemapMode, setBasemapMode] = useState<BasemapMode>('topo');
   const [is3D, setIs3D] = useState(true);
   const [showSlopeAngle, setShowSlopeAngle] = useState(false);
+  const [sunHourLocal, setSunHourLocal] = useState<number | null>(null);
+  const [searchTrigger, setSearchTrigger] = useState(0);
   const [offlineMode, setOfflineMode] = useState(false);
   const [unitSystem, setUnitSystem] = useState<UnitSystem>(() => loadUnitSystem());
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
@@ -294,6 +300,77 @@ function MainExperience() {
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [selectedMeetupPinId, setSelectedMeetupPinId] = useState<string | null>(null);
   const [dismissedPinId, setDismissedPinId] = useState<string | null>(null);
+  const [unreadGroupCount, setUnreadGroupCount] = useState(0);
+  const lastSeenMsgCountRef = useRef<number>(0);
+
+  useEffect(() => {
+    lastSeenMsgCountRef.current = 0;
+    setUnreadGroupCount(0);
+  }, [squad.activeGroupId]);
+
+  useEffect(() => {
+    const count = squad.groupState?.messages.length ?? 0;
+    if (activeTab === 'group') {
+      setUnreadGroupCount(0);
+      lastSeenMsgCountRef.current = count;
+      return;
+    }
+    if (count > lastSeenMsgCountRef.current) {
+      setUnreadGroupCount((prev) => prev + (count - lastSeenMsgCountRef.current));
+    }
+    lastSeenMsgCountRef.current = count;
+  }, [activeTab, squad.groupState?.messages.length]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (document.querySelector('dialog[open]')) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchTrigger((n) => n + 1);
+        return;
+      }
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === '/') {
+        e.preventDefault();
+        setSearchTrigger((n) => n + 1);
+        return;
+      }
+      if (e.key === 'Escape') {
+        setActiveTab('map');
+        setSelectedOsmFeature(null);
+        setSelectedMemberId(null);
+        setSelectedMeetupPinId(null);
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const lower = e.key.toLowerCase();
+      if (e.key === '3') {
+        setIs3D((v) => !v);
+      } else if (lower === 'l') {
+        setBasemapMode((m) => (m === 'topo' ? 'satellite' : m === 'satellite' ? 'night' : 'topo'));
+      } else if (lower === 's') {
+        setShowSlopeAngle((v) => !v);
+      } else if (lower === 'r') {
+        setFocusTarget({
+          lng: activeMountain.center[0],
+          lat: activeMountain.center[1],
+          zoom: 13.3,
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeMountain.center]);
 
   // Live OpenSkiMap Viewport Topology Graph
   const [osmGraph, setOsmGraph] = useState<OsmTopologyGraph>(() =>
@@ -317,6 +394,7 @@ function MainExperience() {
   // Routing State
   const [originPoint, setOriginPoint] = useState<RoutePointSelection | null>(null);
   const [destinationPoint, setDestinationPoint] = useState<RoutePointSelection | null>(null);
+  const [routePreset, setRoutePreset] = useState<RoutePreset>('fastest');
   const [preferences, setPreferences] = useState<
     RoutePreferences & { groomedOnly?: boolean; patrolledOnly?: boolean }
   >({
@@ -427,6 +505,7 @@ function MainExperience() {
     const res = findLiveOsmRoute(osmGraph, {
       fromLngLat: startLngLat,
       toLngLat: destinationPoint.lngLat,
+      preset: routePreset,
       ...preferences,
     });
     if (!res) {
@@ -445,6 +524,7 @@ function MainExperience() {
     interceptMode,
     mapMembers,
     selectedFriendId,
+    routePreset,
     preferences,
   ]);
 
@@ -539,6 +619,7 @@ function MainExperience() {
           is3D={is3D}
           showOnlineTerrain={!offlineMode}
           showSlopeAngle={showSlopeAngle}
+          sunHourLocal={sunHourLocal}
           offlineMode={offlineMode}
           unitSystem={unitSystem}
           topHudOffsetPx={72}
@@ -579,6 +660,7 @@ function MainExperience() {
         showSlopeAngle={showSlopeAngle}
         unitSystem={unitSystem}
         profile={session?.profile ?? null}
+        searchOpenExternal={searchTrigger}
         onSelectDestination={handleSelectDestination}
         onSelectGlobalResult={handleSelectGlobalResult}
         onChangeBasemapMode={setBasemapMode}
@@ -588,6 +670,39 @@ function MainExperience() {
         onOpenSos={handleOpenSos}
         onOpenAuth={() => setAuthDialogOpen(true)}
         onOpenAccount={() => setAccountModalOpen(true)}
+      />
+
+      {/* Recenter Mountain Camera Floating Control */}
+      <button
+        type="button"
+        onClick={() =>
+          setFocusTarget({
+            lng: activeMountain.center[0],
+            lat: activeMountain.center[1],
+            zoom: 13.3,
+          })
+        }
+        aria-label="Recenter mountain camera"
+        title="Recenter mountain camera (R)"
+        className="fixed right-2 bottom-[12.25rem] z-15 flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 text-[var(--color-ink-primary)] shadow-md backdrop-blur-md transition-colors duration-150 hover:bg-[var(--color-bg-surface)] md:right-3.5 md:bottom-[8.75rem]"
+      >
+        <Compass className="h-4 w-4" />
+      </button>
+
+      {/* Desktop Trail Key & Solar Aspect Pill */}
+      <AlpineLegendBar
+        visible={Boolean(
+          activeTab === 'map' &&
+            !selectedOsmFeature &&
+            !selectedMember &&
+            !selectedMeetupPin &&
+            !(session && squad.activeGroupId && walkie.radioEnabled),
+        )}
+        showSlopeAngle={showSlopeAngle}
+        sunHourLocal={sunHourLocal}
+        mountainLat={activeMountain.center[1]}
+        mountainLng={activeMountain.center[0]}
+        onChangeSunHour={setSunHourLocal}
       />
 
       {/* Active Route Turn-By-Turn Banner + Live Meetup Toast */}
@@ -647,6 +762,66 @@ function MainExperience() {
         interceptResult={interceptResult}
         activeStepIndex={activeStepIndex}
         routeError={routeError}
+        mountainCenter={activeMountain.center}
+        preset={routePreset}
+        onChangePreset={setRoutePreset}
+        onRequestMyGpsOrigin={() => {
+          if (typeof navigator === 'undefined' || !navigator.geolocation) {
+            setRouteError('GPS is unavailable in this browser.');
+            return;
+          }
+          navigator.geolocation.getCurrentPosition(
+            (pos) => {
+              const elev =
+                typeof pos.coords.altitude === 'number' && Number.isFinite(pos.coords.altitude)
+                  ? Math.round(pos.coords.altitude)
+                  : activeMountain.baseElevationM;
+              setOriginPoint({
+                label: 'My GPS Position',
+                lngLat: [pos.coords.longitude, pos.coords.latitude],
+                elevationM: elev,
+              });
+              setRouteError(null);
+            },
+            () => {
+              setRouteError('Unable to read GPS location.');
+            },
+            { enableHighAccuracy: true, timeout: 8000 },
+          );
+        }}
+        onShareRouteToSquad={(route) => {
+          if (!session) {
+            setAuthDialogOpen(true);
+            return;
+          }
+          if (!squad.activeGroupId) {
+            setActiveTab('group');
+            return;
+          }
+          const originLabel = originPoint?.label ?? 'Start';
+          const destLabel = destinationPoint?.label ?? 'Finish';
+          const title = `${originLabel} to ${destLabel}`;
+          const originLngLat: [number, number] =
+            originPoint?.lngLat ?? route.coordinates[0] ?? activeMountain.center;
+          const destLngLat: [number, number] =
+            destinationPoint?.lngLat ??
+            route.coordinates[route.coordinates.length - 1] ??
+            activeMountain.center;
+          void sendMessage(squad.activeGroupId, 'text', `Shared route: ${title}`, {
+            sharedRoute: {
+              title,
+              originLabel,
+              destLabel,
+              originLngLat,
+              destLngLat,
+              preset: routePreset,
+              totalDurationSec: route.totalDurationSec,
+              totalDistanceM: route.totalDistanceM,
+              totalVerticalDropM: route.totalVerticalDropM,
+            },
+          });
+          setActiveTab('group');
+        }}
         onClose={() => setActiveTab('map')}
         onSetPickMode={(mode) => setPickMode(mode)}
         onChangeOriginPoint={setOriginPoint}
@@ -727,6 +902,25 @@ function MainExperience() {
             createdBy: session?.profile.display_name ?? 'Rider',
           });
           return { url: `${window.location.origin}${created.urlPath}`, token: created.token };
+        }}
+        onLoadSharedRoute={(shared) => {
+          setOriginPoint({
+            label: shared.originLabel,
+            lngLat: shared.originLngLat,
+          });
+          setDestinationPoint({
+            label: shared.destLabel,
+            lngLat: shared.destLngLat,
+          });
+          if (shared.preset) {
+            setRoutePreset(shared.preset);
+          }
+          setActiveTab('map');
+          setFocusTarget({
+            lng: (shared.originLngLat[0] + shared.destLngLat[0]) / 2,
+            lat: (shared.originLngLat[1] + shared.destLngLat[1]) / 2,
+            zoom: 13.6,
+          });
         }}
       />
 
@@ -829,7 +1023,11 @@ function MainExperience() {
       />
 
       {/* Bottom 4-Pillar Dock */}
-      <BottomDock activeTab={activeTab} onSelectTab={setActiveTab} />
+      <BottomDock
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        unreadGroupCount={unreadGroupCount}
+      />
 
       {/* Native <dialog> Modals */}
       <AuthDialog

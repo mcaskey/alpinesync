@@ -53,9 +53,20 @@ export interface BuildLiveOsmGraphOptions {
   clusterRadiusM?: number;
 }
 
+export type RoutePreset = 'fastest' | 'cruiser' | 'steepest';
+
+export interface RouteElevationSample {
+  distanceM: number;
+  elevationM: number;
+  kind: 'lift' | 'piste';
+  difficulty?: PisteDifficulty;
+  stepIndex: number;
+}
+
 export interface LiveOsmRouteRequest {
   fromLngLat: [number, number];
   toLngLat: [number, number];
+  preset?: RoutePreset;
   maxDifficulty?: PisteDifficulty;
   groomedOnly?: boolean;
   patrolledOnly?: boolean;
@@ -68,6 +79,9 @@ export interface LiveOsmRouteRequest {
 
 export interface LiveOsmRouteResult extends RouteResult {
   coordinates: [number, number][];
+  elevationProfile: RouteElevationSample[];
+  totalVerticalDropM: number;
+  totalVerticalClimbM: number;
 }
 
 export interface LiveOsmInterceptRequest {
@@ -123,6 +137,14 @@ function polylineLengthM(coords: [number, number][]): number {
   }
   return Math.max(10, Math.round(total));
 }
+
+const INACTIVE_OSM_STATUSES = new Set([
+  'abandoned',
+  'disused',
+  'razed',
+  'proposed',
+  'construction',
+]);
 
 function mapOsmDifficulty(props: Record<string, any>): PisteDifficulty {
   const raw = String(props['piste:difficulty'] ?? props.difficulty ?? '').toLowerCase();
@@ -301,6 +323,8 @@ export function buildLiveOsmGraph(
   const processFeatures = (features: OsmGeoJsonFeature[], kind: 'piste' | 'lift') => {
     features.forEach((feature, fIdx) => {
       const props = feature.properties ?? {};
+      const status = String(props.status ?? 'operating').toLowerCase();
+      if (INACTIVE_OSM_STATUSES.has(status)) return;
       const featureId = String(feature.id ?? props.id ?? `${kind}-${fIdx}`);
       const lines = extractLines(feature.geometry);
       if (lines.length === 0) return;
@@ -458,6 +482,45 @@ function isEdgeAllowed(
   return true;
 }
 
+function getEdgeCost(edge: OsmTopologyEdge, preset: RoutePreset = 'fastest'): number {
+  const base = edge.durationSec;
+  if (preset === 'fastest') return base;
+
+  let multiplier = 1;
+  if (preset === 'cruiser') {
+    if (edge.kind === 'lift') {
+      if (edge.liftType === 't_bar') {
+        multiplier *= 2.2;
+      }
+    } else {
+      const diff = edge.difficulty ?? 'blue';
+      if (diff === 'black' || diff === 'double_black' || diff === 'yellow') {
+        multiplier *= 4.5;
+      } else if ((diff === 'green' || diff === 'blue') && edge.groomed) {
+        multiplier *= 0.82;
+      }
+      if (!edge.groomed) {
+        multiplier *= 2.8;
+      }
+    }
+  } else if (preset === 'steepest') {
+    if (edge.kind === 'lift') {
+      if (edge.liftType === 'gondola' || edge.liftType === 'cable_car') {
+        multiplier *= 0.85;
+      }
+    } else {
+      const diff = edge.difficulty ?? 'blue';
+      if (diff === 'red' || diff === 'black' || diff === 'double_black') {
+        multiplier *= 0.68;
+      } else if (diff === 'green') {
+        multiplier *= 1.9;
+      }
+    }
+  }
+
+  return Math.max(1, base * multiplier);
+}
+
 function runOsmAStar(
   graph: OsmTopologyGraph,
   fromNodeId: string,
@@ -470,10 +533,13 @@ function runOsmAStar(
   if (!goal) return null;
   if (fromNodeId === toNodeId) return [];
 
+  const preset: RoutePreset = req.preset ?? 'fastest';
+  const heuristicDivisor = preset === 'fastest' ? 14.0 : 20.0;
+
   const heuristic = (nodeId: string): number => {
     const n = graph.nodeMap.get(nodeId);
     if (!n) return 0;
-    return haversineMeters(n.lng, n.lat, goal.lng, goal.lat) / 14.0;
+    return haversineMeters(n.lng, n.lat, goal.lng, goal.lat) / heuristicDivisor;
   };
 
   const gScore = new Map<string, number>([[fromNodeId, 0]]);
@@ -513,7 +579,7 @@ function runOsmAStar(
       if (closedNodes.has(edge.toNodeId)) continue;
       if (!isEdgeAllowed(edge, req, closedSet, ignoreClosed)) continue;
 
-      const tentativeG = (gScore.get(current) ?? Infinity) + edge.durationSec;
+      const tentativeG = (gScore.get(current) ?? Infinity) + getEdgeCost(edge, preset);
       if (tentativeG < (gScore.get(edge.toNodeId) ?? Infinity)) {
         cameFrom.set(edge.toNodeId, { prevNodeId: current, edge });
         gScore.set(edge.toNodeId, tentativeG);
@@ -524,6 +590,60 @@ function runOsmAStar(
   }
 
   return null;
+}
+
+function buildRouteElevationProfile(
+  graph: OsmTopologyGraph,
+  path: OsmTopologyEdge[],
+  totalDistanceM: number,
+): RouteElevationSample[] {
+  if (path.length === 0) return [];
+
+  const targetTotalSamples = Math.min(80, Math.max(20, path.length * 6));
+  const safeTotalDist = Math.max(1, totalDistanceM);
+
+  // Allocate sample counts per step so total stays within 20..80
+  const rawCounts = path.map((edge) =>
+    Math.max(2, Math.round((edge.lengthM / safeTotalDist) * targetTotalSamples)),
+  );
+  let sumCounts = rawCounts.reduce((acc, n) => acc + n, 0);
+  while (sumCounts > 80) {
+    let maxIdx = 0;
+    for (let i = 1; i < rawCounts.length; i++) {
+      if (rawCounts[i] > rawCounts[maxIdx]) maxIdx = i;
+    }
+    if (rawCounts[maxIdx] <= 1) break;
+    rawCounts[maxIdx] -= 1;
+    sumCounts -= 1;
+  }
+
+  const samples: RouteElevationSample[] = [];
+  let cumDistM = 0;
+
+  path.forEach((edge, stepIndex) => {
+    const fromNode = graph.nodeMap.get(edge.fromNodeId);
+    const toNode = graph.nodeMap.get(edge.toNodeId);
+    const fromElev = fromNode?.elevationM ?? 2000;
+    const toElev = toNode?.elevationM ?? fromElev + edge.elevationDeltaM;
+    const stepSamples = rawCounts[stepIndex] ?? 2;
+
+    for (let i = 0; i < stepSamples; i++) {
+      // Avoid duplicating exact boundary point between consecutive steps except first/last
+      if (stepIndex > 0 && i === 0 && stepSamples > 1) continue;
+      const t = stepSamples === 1 ? 1 : i / (stepSamples - 1);
+      samples.push({
+        distanceM: Math.round(cumDistM + t * edge.lengthM),
+        elevationM: Math.round(fromElev + t * (toElev - fromElev)),
+        kind: edge.kind,
+        difficulty: edge.difficulty,
+        stepIndex,
+      });
+    }
+
+    cumDistM += edge.lengthM;
+  });
+
+  return samples;
 }
 
 export function findLiveOsmRoute(
@@ -539,6 +659,9 @@ export function findLiveOsmRoute(
     verticalDropM: 0,
     steps: [],
     coordinates: [],
+    elevationProfile: [],
+    totalVerticalDropM: 0,
+    totalVerticalClimbM: 0,
   });
 
   if (graph.nodes.length === 0 || graph.edges.length === 0) {
@@ -563,6 +686,7 @@ export function findLiveOsmRoute(
   let totalDurationSec = 0;
   let totalDistanceM = 0;
   let verticalDropM = 0;
+  let totalVerticalClimbM = 0;
   const coordinates: [number, number][] = [];
 
   const steps: RouteStep[] = path.map((edge) => {
@@ -570,6 +694,8 @@ export function findLiveOsmRoute(
     totalDistanceM += edge.lengthM;
     if (edge.elevationDeltaM < 0) {
       verticalDropM += Math.abs(edge.elevationDeltaM);
+    } else if (edge.elevationDeltaM > 0) {
+      totalVerticalClimbM += edge.elevationDeltaM;
     }
 
     for (let i = 0; i < edge.coordinates.length; i++) {
@@ -623,6 +749,8 @@ export function findLiveOsmRoute(
     }
   }
 
+  const elevationProfile = buildRouteElevationProfile(graph, path, totalDistanceM);
+
   return {
     found: true,
     totalDurationSec,
@@ -631,6 +759,9 @@ export function findLiveOsmRoute(
     verticalDropM,
     steps,
     coordinates,
+    elevationProfile,
+    totalVerticalDropM: verticalDropM,
+    totalVerticalClimbM,
     reroutedAroundClosed,
   };
 }
@@ -648,6 +779,9 @@ export function findLiveOsmIntercept(
     verticalDropM: 0,
     steps: [],
     coordinates: [],
+    elevationProfile: [],
+    totalVerticalDropM: 0,
+    totalVerticalClimbM: 0,
   };
 
   const friendNode = findNearestOsmNode(graph, request.friendLngLat);

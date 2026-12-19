@@ -9,6 +9,7 @@ import mlcontour from 'maplibre-contour';
 import { Protocol } from 'pmtiles';
 import type { ResortGraph } from '@alpinesync/core';
 import { registerSlopeAngleProtocol } from './slopeShader';
+import { computeSolarPosition } from './solarPosition';
 
 export type BasemapMode = 'topo' | 'satellite' | 'night';
 
@@ -20,6 +21,8 @@ export interface WinterStyleOptions {
   offlineMode?: boolean;
   showOnlineTerrain?: boolean;
   showSlopeAngle?: boolean;
+  sunHourLocal?: number | null;
+  mountainLatLng?: [number, number];
   graph?: ResortGraph;
 }
 
@@ -242,6 +245,8 @@ export function buildWinterStyle({
   offlineMode = false,
   showOnlineTerrain = true,
   showSlopeAngle = false,
+  sunHourLocal = null,
+  mountainLatLng,
   graph,
 }: WinterStyleOptions): StyleSpecification {
   const effectiveDark = basemapMode === 'night' || (basemapMode !== 'satellite' && theme === 'dark');
@@ -449,15 +454,28 @@ export function buildWinterStyle({
     );
   }
 
+  const solar =
+    typeof sunHourLocal === 'number' && mountainLatLng
+      ? computeSolarPosition(mountainLatLng[0], mountainLatLng[1], sunHourLocal)
+      : null;
+
   // 3. Sculpted 3D Alpine Snowpack Hillshade
   layers.push({
     id: 'alpine-terrain-hillshade',
     type: 'hillshade',
     source: 'hillshade-dem',
     paint: {
-      'hillshade-illumination-direction': 315,
+      'hillshade-illumination-direction': solar ? solar.hillshadeDirectionDeg : 315,
       'hillshade-illumination-anchor': 'map',
-      'hillshade-exaggeration': isSatellite ? 0.24 : effectiveDark ? 0.48 : 0.58,
+      'hillshade-exaggeration': solar
+        ? isSatellite
+          ? Number((solar.hillshadeExaggeration * 0.5).toFixed(2))
+          : solar.hillshadeExaggeration
+        : isSatellite
+          ? 0.24
+          : effectiveDark
+            ? 0.48
+            : 0.58,
       'hillshade-shadow-color': palette.hillshadeShadow,
       'hillshade-highlight-color': palette.hillshadeHighlight,
       'hillshade-accent-color': palette.hillshadeAccent,
@@ -749,6 +767,15 @@ export function buildWinterStyle({
   const runCasingColor =
     effectiveDark || isSatellite ? 'rgba(248, 250, 252, 0.88)' : 'rgba(255, 255, 255, 0.94)';
 
+  const isOperatingFilter: maplibregl.FilterSpecification = [
+    '!',
+    [
+      'in',
+      ['coalesce', ['get', 'status'], 'operating'],
+      ['literal', ['abandoned', 'disused', 'razed', 'proposed', 'construction']],
+    ],
+  ];
+
   const isNordicFilter: maplibregl.FilterSpecification = [
     'in',
     'nordic',
@@ -776,6 +803,43 @@ export function buildWinterStyle({
     ['!', isUngroomedFilter],
   ];
 
+  const liftTypeExpr: maplibregl.ExpressionSpecification = [
+    'coalesce',
+    ['get', 'liftType'],
+    ['get', 'lift_type'],
+    '',
+  ];
+  const isMajorAerialwayExpr: maplibregl.ExpressionSpecification = [
+    'in',
+    liftTypeExpr,
+    ['literal', ['cable_car', 'gondola', 'funicular']],
+  ];
+  const isSurfaceLiftExpr: maplibregl.ExpressionSpecification = [
+    'in',
+    liftTypeExpr,
+    ['literal', ['drag_lift', 't-bar', 'j-bar', 'platter', 'rope_tow', 'magic_carpet']],
+  ];
+  const mountainPoiFilter: maplibregl.FilterSpecification = [
+    'in',
+    ['coalesce', ['get', 'subclass'], ['get', 'class'], ''],
+    [
+      'literal',
+      [
+        'alpine_hut',
+        'wilderness_hut',
+        'restaurant',
+        'cafe',
+        'biergarten',
+        'shelter',
+        'toilets',
+        'viewpoint',
+        'hospital',
+        'doctors',
+        'information',
+      ],
+    ],
+  ];
+
   layers.push(
     {
       id: 'osm-runs-casing',
@@ -783,6 +847,7 @@ export function buildWinterStyle({
       source: 'openskimap',
       'source-layer': 'runs',
       minzoom: 10.5,
+      filter: isOperatingFilter,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': runCasingColor,
@@ -796,7 +861,7 @@ export function buildWinterStyle({
       source: 'openskimap',
       'source-layer': 'runs',
       minzoom: 10.5,
-      filter: isDownhillFilter,
+      filter: ['all', isOperatingFilter, isDownhillFilter],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': runDifficultyColor,
@@ -810,7 +875,7 @@ export function buildWinterStyle({
       source: 'openskimap',
       'source-layer': 'runs',
       minzoom: 10.5,
-      filter: isUngroomedFilter,
+      filter: ['all', isOperatingFilter, isUngroomedFilter],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': runDifficultyColor,
@@ -825,7 +890,7 @@ export function buildWinterStyle({
       source: 'openskimap',
       'source-layer': 'runs',
       minzoom: 10.5,
-      filter: isSkitourFilter,
+      filter: ['all', isOperatingFilter, isSkitourFilter],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': '#C2850A',
@@ -840,7 +905,7 @@ export function buildWinterStyle({
       source: 'openskimap',
       'source-layer': 'runs',
       minzoom: 10.5,
-      filter: isNordicFilter,
+      filter: ['all', isOperatingFilter, isNordicFilter],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': '#0F766E',
@@ -855,7 +920,7 @@ export function buildWinterStyle({
       source: 'openskimap',
       'source-layer': 'runs',
       minzoom: 12,
-      filter: isDownhillFilter,
+      filter: ['all', isOperatingFilter, isDownhillFilter],
       layout: {
         'symbol-placement': 'line',
         'symbol-spacing': 150,
@@ -879,7 +944,7 @@ export function buildWinterStyle({
       source: 'openskimap',
       'source-layer': 'runs',
       minzoom: 11.4,
-      filter: ['any', ['has', 'name'], ['has', 'ref']],
+      filter: ['all', isOperatingFilter, ['any', ['has', 'name'], ['has', 'ref']]],
       layout: {
         'symbol-placement': 'line',
         'symbol-spacing': 260,
@@ -902,6 +967,7 @@ export function buildWinterStyle({
       source: 'openskimap',
       'source-layer': 'runs',
       minzoom: 10.5,
+      filter: isOperatingFilter,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': '#000000',
@@ -915,10 +981,18 @@ export function buildWinterStyle({
       source: 'openskimap',
       'source-layer': 'lifts',
       minzoom: 10.5,
+      filter: isOperatingFilter,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': effectiveDark ? 'rgba(12, 18, 28, 0.9)' : 'rgba(255, 255, 255, 0.92)',
-        'line-width': 4.4,
+        'line-width': [
+          'case',
+          isMajorAerialwayExpr,
+          5.0,
+          isSurfaceLiftExpr,
+          3.4,
+          4.4,
+        ],
       },
     },
     {
@@ -927,10 +1001,18 @@ export function buildWinterStyle({
       source: 'openskimap',
       'source-layer': 'lifts',
       minzoom: 10.5,
+      filter: isOperatingFilter,
       layout: { 'line-cap': 'butt', 'line-join': 'round' },
       paint: {
         'line-color': effectiveDark || isSatellite ? '#F8FAFC' : '#1E293B',
-        'line-width': 2.2,
+        'line-width': [
+          'case',
+          isMajorAerialwayExpr,
+          2.8,
+          isSurfaceLiftExpr,
+          1.6,
+          2.2,
+        ],
         'line-dasharray': [3, 1.5],
       },
     },
@@ -940,7 +1022,7 @@ export function buildWinterStyle({
       source: 'openskimap',
       'source-layer': 'lifts',
       minzoom: 11.4,
-      filter: ['any', ['has', 'name_and_type'], ['has', 'name']],
+      filter: ['all', isOperatingFilter, ['any', ['has', 'name_and_type'], ['has', 'name']]],
       layout: {
         'symbol-placement': 'line',
         'symbol-spacing': 280,
@@ -963,11 +1045,50 @@ export function buildWinterStyle({
       source: 'openskimap',
       'source-layer': 'lifts',
       minzoom: 10.5,
+      filter: isOperatingFilter,
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': '#000000',
         'line-width': 16,
         'line-opacity': 0.005,
+      },
+    },
+    {
+      id: 'osm-mountain-pois-circle',
+      type: 'circle',
+      source: 'openmaptiles',
+      'source-layer': 'poi',
+      minzoom: 12.8,
+      filter: mountainPoiFilter,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 12.8, 3.6, 15.5, 5.2],
+        'circle-color': effectiveDark || isSatellite ? '#1E293B' : '#FFFFFF',
+        'circle-stroke-color': effectiveDark || isSatellite ? '#FFFFFF' : '#1E293B',
+        'circle-stroke-width': 1.6,
+        'circle-opacity': 0.94,
+      },
+    },
+    {
+      id: 'osm-mountain-pois-label',
+      type: 'symbol',
+      source: 'openmaptiles',
+      'source-layer': 'poi',
+      minzoom: 12.8,
+      filter: ['all', mountainPoiFilter, ['has', 'name']],
+      layout: {
+        'symbol-sort-key': 30,
+        'text-field': ['get', 'name'],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 12.8, 9.5, 15.5, 11],
+        'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+        'text-radial-offset': 0.7,
+        'text-padding': 5,
+        'text-max-width': 9,
+      },
+      paint: {
+        'text-color': effectiveDark || isSatellite ? '#E2E8F0' : '#1E293B',
+        'text-halo-color': palette.haloColor,
+        'text-halo-width': 1.8,
       },
     },
     {

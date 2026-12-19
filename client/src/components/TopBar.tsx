@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   Layers,
@@ -50,6 +50,7 @@ interface TopBarProps {
   onOpenSos: () => void;
   onOpenAuth: () => void;
   onOpenAccount: () => void;
+  searchOpenExternal?: number;
 }
 
 type ContinentTab =
@@ -85,6 +86,7 @@ export function TopBar({
   onOpenSos,
   onOpenAuth,
   onOpenAccount,
+  searchOpenExternal,
 }: TopBarProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
@@ -94,6 +96,17 @@ export function TopBar({
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (searchOpenExternal && searchOpenExternal > 0) {
+      setSearchOpen(true);
+      setLayersOpen(false);
+      window.setTimeout(() => {
+        searchInputRef.current?.focus();
+      }, 0);
+    }
+  }, [searchOpenExternal]);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -376,6 +389,7 @@ export function TopBar({
             <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2">
               <Search className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
               <input
+                ref={searchInputRef}
                 type="search"
                 autoFocus
                 value={query}

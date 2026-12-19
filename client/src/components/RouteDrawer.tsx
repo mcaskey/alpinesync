@@ -3,8 +3,11 @@ import {
   ArrowRight,
   Compass,
   Crosshair,
+  Download,
   GitMerge,
+  LocateFixed,
   Navigation,
+  Share2,
   X,
 } from 'lucide-react';
 import type {
@@ -12,6 +15,7 @@ import type {
   PisteDifficulty,
   RoutePreferences,
 } from '@alpinesync/core';
+import { downloadRouteGpxFile } from '../lib/gpxExport';
 import {
   formatDurationMin,
   getPisteDotClass,
@@ -21,7 +25,9 @@ import type {
   LiveOsmInterceptResult,
   LiveOsmRouteResult,
   OsmTopologyGraph,
+  RoutePreset,
 } from '../map/liveOsmRouter';
+import { RouteElevationProfile } from './RouteElevationProfile';
 
 export interface RoutePointSelection {
   label: string;
@@ -44,6 +50,11 @@ interface RouteDrawerProps {
   interceptResult: LiveOsmInterceptResult | null;
   activeStepIndex: number;
   routeError: string | null;
+  mountainCenter?: [number, number];
+  preset?: RoutePreset;
+  onChangePreset?: (preset: RoutePreset) => void;
+  onRequestMyGpsOrigin?: () => void;
+  onShareRouteToSquad?: (route: LiveOsmRouteResult) => void;
   onClose: () => void;
   onSetPickMode: (mode: 'origin' | 'destination' | null) => void;
   onChangeOriginPoint: (pt: RoutePointSelection) => void;
@@ -65,6 +76,12 @@ const MAX_SKILL_OPTIONS: Array<{ value: '' | PisteDifficulty; label: string }> =
   { value: 'black', label: 'Up to Black' },
 ];
 
+const ROUTE_PRESET_OPTIONS: Array<{ value: RoutePreset; label: string }> = [
+  { value: 'fastest', label: 'Fastest' },
+  { value: 'cruiser', label: 'Cruiser' },
+  { value: 'steepest', label: 'Steepest' },
+];
+
 export function RouteDrawer({
   open,
   osmGraph,
@@ -80,6 +97,11 @@ export function RouteDrawer({
   interceptResult,
   activeStepIndex,
   routeError,
+  mountainCenter,
+  preset = 'fastest',
+  onChangePreset,
+  onRequestMyGpsOrigin,
+  onShareRouteToSquad,
   onClose,
   onSetPickMode,
   onChangeOriginPoint,
@@ -91,13 +113,23 @@ export function RouteDrawer({
   onSelectStep,
 }: RouteDrawerProps) {
   const [showOriginSelect, setShowOriginSelect] = useState(false);
+  const [originQuery, setOriginQuery] = useState('');
+  const [destQuery, setDestQuery] = useState('');
 
-  // Build selectable named locations from loaded OpenSkiMap runs/lifts in viewport
+  // Build selectable named locations from loaded OpenSkiMap runs/lifts in viewport,
+  // sorted by proximity to the active mountain center so local runs/lifts appear first.
   const namedLocations = useMemo(() => {
     const seen = new Set<string>();
     const items: Array<{ id: string; label: string; lngLat: [number, number]; elevationM: number }> = [];
     for (const edge of osmGraph.edges) {
-      if (!edge.name || edge.name === 'Unnamed' || seen.has(edge.name)) continue;
+      if (
+        !edge.name ||
+        edge.name === 'Unnamed' ||
+        /\b(stillgelegt|abandoned|disused|dismantled|closed permanently)\b/i.test(edge.name) ||
+        seen.has(edge.name)
+      ) {
+        continue;
+      }
       const start = edge.coordinates[0];
       if (!start) continue;
       seen.add(edge.name);
@@ -108,10 +140,43 @@ export function RouteDrawer({
         lngLat: start,
         elevationM: fromNode?.elevationM ?? 2000,
       });
-      if (items.length >= 60) break;
     }
-    return items.sort((a, b) => a.label.localeCompare(b.label));
-  }, [osmGraph]);
+    if (items.length === 0) return items;
+
+    let centerLng: number;
+    let centerLat: number;
+    if (mountainCenter && Number.isFinite(mountainCenter[0]) && Number.isFinite(mountainCenter[1])) {
+      [centerLng, centerLat] = mountainCenter;
+    } else {
+      const sortedLngs = items.map((i) => i.lngLat[0]).sort((a, b) => a - b);
+      const sortedLats = items.map((i) => i.lngLat[1]).sort((a, b) => a - b);
+      const mid = Math.floor(items.length / 2);
+      centerLng = sortedLngs[mid];
+      centerLat = sortedLats[mid];
+    }
+
+    return items.sort((a, b) => {
+      const distA = (a.lngLat[0] - centerLng) ** 2 + (a.lngLat[1] - centerLat) ** 2;
+      const distB = (b.lngLat[0] - centerLng) ** 2 + (b.lngLat[1] - centerLat) ** 2;
+      return distA - distB || a.label.localeCompare(b.label);
+    });
+  }, [osmGraph, mountainCenter]);
+
+  const filteredOriginLocations = useMemo(() => {
+    const q = originQuery.trim().toLowerCase();
+    const matched = q
+      ? namedLocations.filter((loc) => loc.label.toLowerCase().includes(q))
+      : namedLocations;
+    return matched.slice(0, 200);
+  }, [namedLocations, originQuery]);
+
+  const filteredDestLocations = useMemo(() => {
+    const q = destQuery.trim().toLowerCase();
+    const matched = q
+      ? namedLocations.filter((loc) => loc.label.toLowerCase().includes(q))
+      : namedLocations;
+    return matched.slice(0, 200);
+  }, [namedLocations, destQuery]);
 
   if (!open) return null;
 
@@ -182,6 +247,19 @@ export function RouteDrawer({
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1">
+              {onRequestMyGpsOrigin && (
+                <button
+                  type="button"
+                  onClick={onRequestMyGpsOrigin}
+                  title="Use my current GPS location"
+                  className="min-h-[38px] rounded-lg bg-[var(--color-bg-elevated)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+                >
+                  <span className="flex items-center gap-1">
+                    <LocateFixed className="h-3.5 w-3.5" />
+                    <span>My GPS</span>
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onSetPickMode(pickMode === 'origin' ? null : 'origin')}
@@ -207,29 +285,44 @@ export function RouteDrawer({
           </div>
 
           {showOriginSelect && namedLocations.length > 0 && (
-            <select
-              value=""
-              onChange={(e) => {
-                const found = namedLocations.find((l) => l.id === e.target.value);
-                if (found) {
-                  onChangeOriginPoint({
-                    label: found.label,
-                    lngLat: found.lngLat,
-                    elevationM: found.elevationM,
-                  });
-                  setShowOriginSelect(false);
-                }
-              }}
-              aria-label="Choose start lift or run"
-              className="mt-2 min-h-[44px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-2.5 text-base text-[var(--color-ink-primary)] sm:text-sm"
-            >
-              <option value="">Choose viewport lift or run...</option>
-              {namedLocations.map((loc) => (
-                <option key={loc.id} value={loc.id}>
-                  {loc.label}
+            <div className="mt-2 space-y-1.5">
+              <input
+                type="search"
+                value={originQuery}
+                onChange={(e) => setOriginQuery(e.target.value)}
+                placeholder="Filter runs and lifts..."
+                aria-label="Filter start lifts or runs"
+                className="min-h-[38px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-2.5 text-base text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)] sm:text-xs"
+              />
+              <select
+                value=""
+                onChange={(e) => {
+                  const found = namedLocations.find((l) => l.id === e.target.value);
+                  if (found) {
+                    onChangeOriginPoint({
+                      label: found.label,
+                      lngLat: found.lngLat,
+                      elevationM: found.elevationM,
+                    });
+                    setShowOriginSelect(false);
+                    setOriginQuery('');
+                  }
+                }}
+                aria-label="Choose start lift or run"
+                className="min-h-[44px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-2.5 text-base text-[var(--color-ink-primary)] sm:text-sm"
+              >
+                <option value="">
+                  {filteredOriginLocations.length > 0
+                    ? `Choose viewport lift or run (${filteredOriginLocations.length})...`
+                    : 'No matching lifts or runs'}
                 </option>
-              ))}
-            </select>
+                {filteredOriginLocations.map((loc) => (
+                  <option key={loc.id} value={loc.id}>
+                    {loc.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
         </div>
 
@@ -261,28 +354,43 @@ export function RouteDrawer({
             </div>
 
             {namedLocations.length > 0 && (
-              <select
-                value=""
-                onChange={(e) => {
-                  const found = namedLocations.find((l) => l.id === e.target.value);
-                  if (found) {
-                    onChangeDestinationPoint({
-                      label: found.label,
-                      lngLat: found.lngLat,
-                      elevationM: found.elevationM,
-                    });
-                  }
-                }}
-                aria-label="Choose destination lift or run"
-                className="mt-2 min-h-[44px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-2.5 text-base text-[var(--color-ink-primary)] sm:text-sm"
-              >
-                <option value="">Choose viewport lift or run...</option>
-                {namedLocations.map((loc) => (
-                  <option key={loc.id} value={loc.id}>
-                    {loc.label}
+              <div className="mt-2 space-y-1.5">
+                <input
+                  type="search"
+                  value={destQuery}
+                  onChange={(e) => setDestQuery(e.target.value)}
+                  placeholder="Filter runs and lifts..."
+                  aria-label="Filter destination lifts or runs"
+                  className="min-h-[38px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-2.5 text-base text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)] sm:text-xs"
+                />
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const found = namedLocations.find((l) => l.id === e.target.value);
+                    if (found) {
+                      onChangeDestinationPoint({
+                        label: found.label,
+                        lngLat: found.lngLat,
+                        elevationM: found.elevationM,
+                      });
+                      setDestQuery('');
+                    }
+                  }}
+                  aria-label="Choose destination lift or run"
+                  className="min-h-[44px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-2.5 text-base text-[var(--color-ink-primary)] sm:text-sm"
+                >
+                  <option value="">
+                    {filteredDestLocations.length > 0
+                      ? `Choose viewport lift or run (${filteredDestLocations.length})...`
+                      : 'No matching lifts or runs'}
                   </option>
-                ))}
-              </select>
+                  {filteredDestLocations.map((loc) => (
+                    <option key={loc.id} value={loc.id}>
+                      {loc.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
           </div>
         ) : (
@@ -315,8 +423,33 @@ export function RouteDrawer({
         )}
       </div>
 
-      {/* Filters */}
+      {/* Filters & Route Preset */}
       <div className="mt-3 space-y-2">
+        <div
+          role="group"
+          aria-label="Route style preset"
+          className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--color-bg-surface)] p-1"
+        >
+          {ROUTE_PRESET_OPTIONS.map((opt) => {
+            const active = preset === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                aria-pressed={active}
+                onClick={() => onChangePreset?.(opt.value)}
+                className={`min-h-[38px] rounded-lg px-2 text-xs font-semibold transition-colors duration-150 ${
+                  active
+                    ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                    : 'text-[var(--color-ink-muted)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="flex items-center justify-between gap-2">
           <label
             htmlFor="max-skill-select"
@@ -425,6 +558,40 @@ export function RouteDrawer({
                 {formatElevation(activeRoute.verticalDropM, unitSystem)}
               </div>
             </div>
+          </div>
+
+          <RouteElevationProfile
+            samples={activeRoute.elevationProfile}
+            totalVerticalDropM={activeRoute.totalVerticalDropM}
+            totalVerticalClimbM={activeRoute.totalVerticalClimbM}
+            activeStepIndex={activeStepIndex}
+            unitSystem={unitSystem}
+            onSelectStep={onSelectStep}
+          />
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const routeName = `${originPoint?.label ?? 'Start'} to ${
+                  destinationPoint?.label ?? 'Destination'
+                }`;
+                downloadRouteGpxFile(routeName, activeRoute.coordinates);
+              }}
+              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-ink-primary)]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export .GPX</span>
+            </button>
+            <button
+              type="button"
+              disabled={!onShareRouteToSquad}
+              onClick={() => onShareRouteToSquad?.(activeRoute)}
+              className="flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              <span>Share to Squad</span>
+            </button>
           </div>
 
           <div className="space-y-1">

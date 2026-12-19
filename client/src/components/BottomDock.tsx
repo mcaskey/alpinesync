@@ -5,6 +5,7 @@ export type NavTab = 'map' | 'route' | 'group' | 'mountain';
 interface BottomDockProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
+  unreadGroupCount?: number;
 }
 
 const TABS: Array<{ id: NavTab; label: string; Icon: typeof MapIcon }> = [
@@ -14,7 +15,7 @@ const TABS: Array<{ id: NavTab; label: string; Icon: typeof MapIcon }> = [
   { id: 'mountain', label: 'Mountain', Icon: Mountain },
 ];
 
-export function BottomDock({ activeTab, onSelectTab }: BottomDockProps) {
+export function BottomDock({ activeTab, onSelectTab, unreadGroupCount }: BottomDockProps) {
   return (
     <nav
       aria-label="Primary navigation"
@@ -23,6 +24,11 @@ export function BottomDock({ activeTab, onSelectTab }: BottomDockProps) {
       <div className="pointer-events-auto mx-auto grid w-full max-w-md grid-cols-4 gap-1 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 p-1 shadow-md backdrop-blur-md">
         {TABS.map(({ id, label, Icon }) => {
           const selected = activeTab === id;
+          const showUnreadBadge =
+            id === 'group' &&
+            typeof unreadGroupCount === 'number' &&
+            unreadGroupCount > 0 &&
+            activeTab !== 'group';
           return (
             <button
               key={id}
@@ -37,6 +43,14 @@ export function BottomDock({ activeTab, onSelectTab }: BottomDockProps) {
             >
               <Icon className="h-4 w-4 shrink-0" />
               <span>{label}</span>
+              {showUnreadBadge && (
+                <span
+                  aria-label={`${unreadGroupCount} unread group messages`}
+                  className="tabular-nums inline-flex min-w-[18px] items-center justify-center rounded-full bg-[var(--color-control-selected-bg)] px-1.5 py-0.5 text-[10px] font-bold leading-none text-[var(--color-control-selected-fg)]"
+                >
+                  {unreadGroupCount > 99 ? '99+' : unreadGroupCount}
+                </span>
+              )}
             </button>
           );
         })}

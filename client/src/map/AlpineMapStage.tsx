@@ -4,6 +4,7 @@ import type { GeoJSONSource, Map as MapLibreMap, Marker } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { AlpineMapStageProps } from '@alpinesync/core';
 import { buildWinterStyle, type BasemapMode } from './winterStyle';
+import { computeSolarPosition } from './solarPosition';
 
 export interface OsmInspectFeature {
   id: string;
@@ -25,6 +26,7 @@ export interface OsmInspectFeature {
 export interface ExtendedAlpineMapStageProps extends AlpineMapStageProps {
   basemapMode?: BasemapMode;
   showSlopeAngle?: boolean;
+  sunHourLocal?: number | null;
   pickMode?: 'origin' | 'destination' | 'meetup' | null;
   onSelectOsmFeature?: (feat: OsmInspectFeature) => void;
   onSelectSkiArea?: (area: { name: string; lng: number; lat: number }) => void;
@@ -127,7 +129,17 @@ const OSM_FEATURE_HIT_LAYERS = [
   'osm-runs-nordic',
   'osm-spots-avalanche',
   'osm-spots-halfpipe',
+  'osm-mountain-pois-circle',
+  'osm-mountain-pois-label',
 ] as const;
+
+const CLOSED_OSM_STATUSES = new Set([
+  'abandoned',
+  'disused',
+  'razed',
+  'proposed',
+  'construction',
+]);
 
 function extractCoordinates(geometry: GeoJSON.Geometry | null | undefined): [number, number][] {
   if (!geometry) return [];
@@ -168,7 +180,7 @@ function buildOsmInspectFeature(
   const layerId = raw.layer?.id ?? '';
   const kind: OsmInspectFeature['kind'] = layerId.includes('lift')
     ? 'lift'
-    : layerId.includes('spot')
+    : layerId.includes('spot') || layerId.includes('mountain-pois')
       ? 'spot'
       : 'run';
 
@@ -270,6 +282,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     is3D,
     showOnlineTerrain = true,
     showSlopeAngle = false,
+    sunHourLocal = null,
     offlineMode = false,
     pickMode = null,
     mapPadding,
@@ -1067,6 +1080,8 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
           offlineMode,
           showOnlineTerrain,
           showSlopeAngle,
+          sunHourLocal,
+          mountainLatLng: [graph.summary.center[1], graph.summary.center[0]],
           graph,
         }),
         center: graph.summary.center,
@@ -1120,8 +1135,12 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
       try {
         const rawRuns = map.querySourceFeatures('openskimap', { sourceLayer: 'runs' });
         const rawLifts = map.querySourceFeatures('openskimap', { sourceLayer: 'lifts' });
-        const runFeatures = dedupeOsmFeatures(rawRuns);
-        const liftFeatures = dedupeOsmFeatures(rawLifts);
+        const isOperating = (f: GeoJSON.Feature) => {
+          const status = String(f.properties?.status ?? 'operating').toLowerCase();
+          return !CLOSED_OSM_STATUSES.has(status);
+        };
+        const runFeatures = dedupeOsmFeatures(rawRuns).filter(isOperating);
+        const liftFeatures = dedupeOsmFeatures(rawLifts).filter(isOperating);
         onViewportNetworkChangeRef.current({
           runFeatures,
           liftFeatures,
@@ -1285,11 +1304,47 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
         offlineMode,
         showOnlineTerrain,
         showSlopeAngle,
+        sunHourLocal,
+        mountainLatLng: [graph.summary.center[1], graph.summary.center[0]],
         graph,
       }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [styleSignature]);
+
+  // Live solar hillshade update without full style rebuild when scrubbing sun hour
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current || !map.getLayer('alpine-terrain-hillshade')) return;
+
+    const isSatellite = basemapMode === 'satellite';
+    const effectiveDark = basemapMode === 'night' || (basemapMode !== 'satellite' && theme === 'dark');
+
+    if (typeof sunHourLocal === 'number') {
+      const solar = computeSolarPosition(
+        graph.summary.center[1],
+        graph.summary.center[0],
+        sunHourLocal,
+      );
+      map.setPaintProperty(
+        'alpine-terrain-hillshade',
+        'hillshade-illumination-direction',
+        solar.hillshadeDirectionDeg,
+      );
+      map.setPaintProperty(
+        'alpine-terrain-hillshade',
+        'hillshade-exaggeration',
+        isSatellite ? Number((solar.hillshadeExaggeration * 0.5).toFixed(2)) : solar.hillshadeExaggeration,
+      );
+    } else {
+      map.setPaintProperty('alpine-terrain-hillshade', 'hillshade-illumination-direction', 315);
+      map.setPaintProperty(
+        'alpine-terrain-hillshade',
+        'hillshade-exaggeration',
+        isSatellite ? 0.24 : effectiveDark ? 0.48 : 0.58,
+      );
+    }
+  }, [sunHourLocal, graph, basemapMode, theme]);
 
   const pendingResortJumpRef = useRef(false);
 

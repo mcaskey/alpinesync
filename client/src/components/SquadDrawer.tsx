@@ -39,6 +39,18 @@ import type { IncomingSpeaker } from '../hooks/useWalkieTalkie';
 
 export type SquadDrawerTab = 'chat' | 'squad' | 'invite';
 
+export interface SharedSquadRoutePayload {
+  title: string;
+  originLabel: string;
+  destLabel: string;
+  originLngLat: [number, number];
+  destLngLat: [number, number];
+  preset?: 'fastest' | 'cruiser' | 'steepest';
+  totalDurationSec: number;
+  totalDistanceM: number;
+  totalVerticalDropM?: number;
+}
+
 export interface SquadDrawerProps {
   open: boolean;
   session: AuthSession | null;
@@ -89,6 +101,42 @@ export interface SquadDrawerProps {
   onAddFriend: (userId: string) => Promise<unknown>;
   onRespondFriend: (friendshipId: string, accept: boolean) => Promise<unknown>;
   onCreateShareLink?: () => Promise<{ url?: string; shareUrl?: string; token?: string } | string | null>;
+  onLoadSharedRoute?: (shared: SharedSquadRoutePayload) => void;
+}
+
+function extractSharedRoute(payload: unknown): SharedSquadRoutePayload | null {
+  if (!payload || typeof payload !== 'object' || !('sharedRoute' in payload)) return null;
+  const candidate = (payload as { sharedRoute?: unknown }).sharedRoute;
+  if (!candidate || typeof candidate !== 'object') return null;
+  const r = candidate as Record<string, unknown>;
+  if (
+    typeof r.title !== 'string' ||
+    typeof r.originLabel !== 'string' ||
+    typeof r.destLabel !== 'string' ||
+    !Array.isArray(r.originLngLat) ||
+    r.originLngLat.length < 2 ||
+    !Array.isArray(r.destLngLat) ||
+    r.destLngLat.length < 2 ||
+    typeof r.totalDurationSec !== 'number' ||
+    typeof r.totalDistanceM !== 'number'
+  ) {
+    return null;
+  }
+  return {
+    title: r.title,
+    originLabel: r.originLabel,
+    destLabel: r.destLabel,
+    originLngLat: [Number(r.originLngLat[0]), Number(r.originLngLat[1])],
+    destLngLat: [Number(r.destLngLat[0]), Number(r.destLngLat[1])],
+    preset:
+      r.preset === 'fastest' || r.preset === 'cruiser' || r.preset === 'steepest'
+        ? r.preset
+        : undefined,
+    totalDurationSec: r.totalDurationSec,
+    totalDistanceM: r.totalDistanceM,
+    totalVerticalDropM:
+      typeof r.totalVerticalDropM === 'number' ? r.totalVerticalDropM : undefined,
+  };
 }
 
 function formatMessageTime(iso: string): string {
@@ -133,6 +181,7 @@ export function SquadDrawer({
   onAddFriend,
   onRespondFriend,
   onCreateShareLink,
+  onLoadSharedRoute,
 }: SquadDrawerProps) {
   const [activeTab, setActiveTab] = useState<SquadDrawerTab>('chat');
   const [squadPanel, setSquadPanel] = useState<'none' | 'create' | 'join'>('none');
@@ -605,6 +654,7 @@ export function SquadDrawer({
                             ? msg.payload.durationSec
                             : null;
                         const hasAudio = typeof msg.payload?.audioBase64 === 'string';
+                        const sharedRoute = extractSharedRoute(msg.payload);
 
                         return (
                           <div
@@ -622,7 +672,46 @@ export function SquadDrawer({
                               <span className="tabular-nums">{formatMessageTime(msg.created_at)}</span>
                             </div>
 
-                            {msg.kind === 'pin' && lat !== null && lng !== null ? (
+                            {sharedRoute ? (
+                              <div className="mt-1.5 space-y-2 rounded-lg bg-[var(--color-bg-surface)] p-2.5">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 font-semibold text-[var(--color-ink-primary)]">
+                                      <Navigation className="h-3.5 w-3.5 shrink-0 text-[var(--color-action-primary-bg)]" />
+                                      <span className="truncate">{sharedRoute.title}</span>
+                                    </div>
+                                    <div className="mt-0.5 truncate text-[11px] text-[var(--color-ink-muted)]">
+                                      {sharedRoute.originLabel} to {sharedRoute.destLabel}
+                                    </div>
+                                  </div>
+                                  {sharedRoute.preset && (
+                                    <span className="shrink-0 rounded-md bg-[var(--color-bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold capitalize text-[var(--color-ink-muted)]">
+                                      {sharedRoute.preset}
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                                  {Math.max(1, Math.round(sharedRoute.totalDurationSec / 60))} min ·{' '}
+                                  {(sharedRoute.totalDistanceM / 1000).toFixed(1)} km
+                                  {typeof sharedRoute.totalVerticalDropM === 'number' &&
+                                  sharedRoute.totalVerticalDropM > 0
+                                    ? ` · ${Math.round(sharedRoute.totalVerticalDropM)} m vert`
+                                    : ''}
+                                </div>
+
+                                {onLoadSharedRoute && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onLoadSharedRoute(sharedRoute)}
+                                    className="touch-target flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--color-action-primary-bg)] px-3 py-2 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+                                  >
+                                    <Navigation className="h-3.5 w-3.5" />
+                                    <span>Load Route on Map</span>
+                                  </button>
+                                )}
+                              </div>
+                            ) : msg.kind === 'pin' && lat !== null && lng !== null ? (
                               <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg bg-[var(--color-bg-surface)] p-2">
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-1 font-semibold text-[var(--color-ink-primary)]">

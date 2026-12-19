@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
+  Clock,
   Compass,
+  ExternalLink,
   GitMerge,
   MapPin,
   Navigation,
@@ -41,6 +43,49 @@ function mapOsmDifficulty(diff?: string): PisteDifficulty | undefined {
   if (d === 'expert' || d === 'extreme' || d === 'double_black') return 'double_black';
   if (d === 'freeride' || d === 'yellow') return 'yellow';
   return undefined;
+}
+
+function formatSpotLabel(properties?: Record<string, unknown>): string {
+  const raw =
+    (typeof properties?.subclass === 'string' && properties.subclass) ||
+    (typeof properties?.class === 'string' && properties.class) ||
+    '';
+  const normalized = raw.trim().toLowerCase();
+  switch (normalized) {
+    case 'alpine_hut':
+    case 'wilderness_hut':
+      return 'Alpine Hut';
+    case 'restaurant':
+    case 'biergarten':
+      return 'Mountain Restaurant';
+    case 'cafe':
+      return 'Cafe';
+    case 'viewpoint':
+      return 'Panoramic Viewpoint';
+    case 'toilets':
+      return 'Public Restrooms';
+    case 'shelter':
+      return 'Mountain Shelter';
+    case 'hospital':
+    case 'doctors':
+    case 'clinic':
+      return 'Medical / Patrol';
+    case 'information':
+      return 'Trail Info';
+    default:
+      return normalized
+        ? normalized.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())
+        : 'Alpine Spot';
+  }
+}
+
+function normalizeWebsiteUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}/i.test(trimmed)) return `https://${trimmed}`;
+  return null;
 }
 
 function polylineLengthM(coords: [number, number][]): number {
@@ -120,6 +165,19 @@ export function MapInspectCard({
       typeof selectedOsmFeature.properties?.ref === 'string'
         ? selectedOsmFeature.properties.ref
         : undefined;
+    const isSpot = selectedOsmFeature.kind === 'spot';
+    const spotLabel = isSpot ? formatSpotLabel(selectedOsmFeature.properties) : null;
+    const spotOpeningHours =
+      isSpot && typeof selectedOsmFeature.properties?.opening_hours === 'string'
+        ? selectedOsmFeature.properties.opening_hours.trim()
+        : null;
+    const spotWebsiteUrl = isSpot
+      ? normalizeWebsiteUrl(
+          selectedOsmFeature.properties?.website ?? selectedOsmFeature.properties?.url,
+        )
+      : null;
+    const spotElevM =
+      selectedOsmFeature.maxElevationM ?? selectedOsmFeature.minElevationM ?? undefined;
     const latestReport = reports[0] ?? null;
 
     const handleReportSubmit = async (e: React.FormEvent) => {
@@ -163,8 +221,8 @@ export function MapInspectCard({
                 />
                 {selectedOsmFeature.kind === 'lift'
                   ? selectedOsmFeature.liftType?.replace(/_/g, ' ') ?? 'Lift'
-                  : selectedOsmFeature.kind === 'spot'
-                    ? 'Alpine Spot'
+                  : isSpot
+                    ? spotLabel
                     : mappedDiff
                       ? getPisteLabel(mappedDiff)
                       : selectedOsmFeature.difficulty ?? 'Run'}
@@ -193,12 +251,50 @@ export function MapInspectCard({
             </h3>
 
             <p className="tabular-nums mt-0.5 text-xs text-[var(--color-ink-muted)]">
-              {lengthM > 0 ? `${formatDistance(lengthM, unitSystem)}` : 'Point feature'}
-              {elevDeltaM !== null ? ` · ${formatElevation(elevDeltaM, unitSystem)} vertical` : ''}
-              {selectedOsmFeature.maxElevationM !== undefined
-                ? ` · Top ${formatElevation(selectedOsmFeature.maxElevationM, unitSystem)}`
-                : ''}
+              {isSpot ? (
+                <>
+                  {spotLabel}
+                  {selectedOsmFeature.minElevationM !== undefined &&
+                  selectedOsmFeature.maxElevationM !== undefined &&
+                  Math.round(selectedOsmFeature.minElevationM) !==
+                    Math.round(selectedOsmFeature.maxElevationM)
+                    ? ` · ${formatElevation(selectedOsmFeature.minElevationM, unitSystem)} to ${formatElevation(selectedOsmFeature.maxElevationM, unitSystem)}`
+                    : spotElevM !== undefined
+                      ? ` · Elev ${formatElevation(spotElevM, unitSystem)}`
+                      : ''}
+                </>
+              ) : (
+                <>
+                  {lengthM > 0 ? `${formatDistance(lengthM, unitSystem)}` : 'Point feature'}
+                  {elevDeltaM !== null ? ` · ${formatElevation(elevDeltaM, unitSystem)} vertical` : ''}
+                  {selectedOsmFeature.maxElevationM !== undefined
+                    ? ` · Top ${formatElevation(selectedOsmFeature.maxElevationM, unitSystem)}`
+                    : ''}
+                </>
+              )}
             </p>
+
+            {isSpot && (spotOpeningHours || spotWebsiteUrl) && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--color-ink-muted)]">
+                {spotOpeningHours && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-[var(--color-bg-surface)] px-2 py-0.5">
+                    <Clock className="h-3 w-3 shrink-0" />
+                    <span className="truncate max-w-[200px]">{spotOpeningHours}</span>
+                  </span>
+                )}
+                {spotWebsiteUrl && (
+                  <a
+                    href={spotWebsiteUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md bg-[var(--color-bg-surface)] px-2 py-0.5 font-semibold text-[var(--color-ink-primary)] hover:underline"
+                  >
+                    <span>Website</span>
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                )}
+              </div>
+            )}
           </div>
 
           <button

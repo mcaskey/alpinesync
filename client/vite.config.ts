@@ -7,6 +7,24 @@ export default defineConfig({
   build: {
     target: 'esnext',
     outDir: 'dist',
+    chunkSizeWarningLimit: 1800,
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (
+            id.includes('maplibre-gl') ||
+            id.includes('maplibre-contour') ||
+            id.includes('pmtiles')
+          ) {
+            return 'vendor-maplibre';
+          }
+          if (id.includes('@supabase')) {
+            return 'vendor-supabase';
+          }
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     port: 5173,
