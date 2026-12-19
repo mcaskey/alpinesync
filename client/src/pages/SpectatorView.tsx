@@ -178,14 +178,15 @@ export function SpectatorView({ token }: SpectatorViewProps) {
               onClick={() => setFocusTarget({ lng: m.lng, lat: m.lat, zoom: 15 })}
               className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl bg-[var(--color-bg-surface)] px-3 py-2 text-left"
             >
-              <div className="flex min-w-0 items-center gap-2.5">
-                <span
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
-                  style={{ backgroundColor: m.color || '#1D5FA8' }}
-                >
+              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] text-xs font-bold text-[var(--color-ink-primary)]">
                   {m.initials}
+                  <span
+                    className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border border-[var(--color-bg-elevated)]"
+                    style={{ backgroundColor: m.color || '#1D5FA8' }}
+                  />
                 </span>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-semibold text-[var(--color-ink-primary)]">
                     {m.name}
                   </div>

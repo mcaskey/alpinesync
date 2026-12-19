@@ -84,10 +84,13 @@ export function TopBar({
             }}
             aria-label="Select ski resort"
             aria-expanded={resortMenuOpen}
-            className="touch-target flex w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-xl px-2 text-left transition-colors duration-150 hover:bg-[var(--color-bg-surface)] sm:gap-2 sm:px-3"
+            className="touch-target flex w-full min-w-0 items-center gap-1.5 rounded-xl px-1.5 text-left transition-colors duration-150 hover:bg-[var(--color-bg-surface)] sm:gap-2 sm:px-3"
           >
-            <MapPin className="h-4 w-4 shrink-0 text-[var(--color-action-primary-bg)]" />
-            <span className="min-w-0 flex-1 truncate font-[var(--font-display)] text-base font-bold tracking-wide text-[var(--color-ink-primary)] sm:text-lg">
+            <MapPin className="hidden h-4 w-4 shrink-0 text-[var(--color-action-primary-bg)] sm:block" />
+            <span
+              title={activeResort.name}
+              className="min-w-0 flex-1 truncate font-[var(--font-display)] text-sm font-bold tracking-wide text-[var(--color-ink-primary)] sm:text-lg"
+            >
               {activeResort.name}
             </span>
             <ChevronDown className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
@@ -186,7 +189,7 @@ export function TopBar({
             type="button"
             onClick={onOpenSos}
             aria-label="Emergency SOS"
-            className="touch-target flex items-center justify-center gap-1.5 rounded-xl bg-[#B91C1C] px-3 font-[var(--font-display)] text-sm font-bold tracking-wider text-white transition-opacity duration-150 hover:opacity-90"
+            className="touch-target flex items-center justify-center gap-1 rounded-xl bg-[#B91C1C] px-2.5 font-[var(--font-display)] text-sm font-bold tracking-wider text-white transition-opacity duration-150 hover:opacity-90 sm:gap-1.5 sm:px-3"
           >
             <ShieldAlert className="h-4 w-4" />
             <span>SOS</span>

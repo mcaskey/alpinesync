@@ -107,9 +107,11 @@ export function createMemberMarkerElement(
 
 export function createWaitBadgeElement(
   estimate: LiftWaitEstimate,
+  theme: 'light' | 'dark',
   onSelectNode?: (nodeId: string) => void,
   fromNodeId?: string,
 ): HTMLElement {
+  const isDark = theme === 'dark';
   const style = WAIT_STYLES[estimate.badge];
   const el = document.createElement('button');
   el.type = 'button';
@@ -128,12 +130,15 @@ export function createWaitBadgeElement(
 
   const pill = document.createElement('span');
   pill.style.cssText = [
+    'display: inline-flex',
+    'align-items: center',
+    'gap: 4px',
     'padding: 2px 7px',
     'border-radius: 9999px',
-    `background: ${style.bg}`,
-    `color: ${style.fg}`,
-    `border: 1.5px solid ${style.border}`,
-    'box-shadow: 0 2px 6px rgba(15, 23, 42, 0.28)',
+    `background: ${isDark ? 'rgba(15, 23, 42, 0.92)' : 'rgba(255, 255, 255, 0.94)'}`,
+    `color: ${isDark ? '#F1F5F9' : '#0F172A'}`,
+    `border: 1px solid ${isDark ? 'rgba(148, 163, 184, 0.28)' : 'rgba(15, 23, 42, 0.14)'}`,
+    'box-shadow: 0 2px 6px rgba(15, 23, 42, 0.18)',
     `font-family: ${FONT_STACK}`,
     'font-size: 10px',
     'font-weight: 700',
@@ -141,7 +146,21 @@ export function createWaitBadgeElement(
     'white-space: nowrap',
     'line-height: 1.2',
   ].join(';');
-  pill.textContent = estimate.badge;
+
+  const dot = document.createElement('span');
+  dot.style.cssText = [
+    'width: 7px',
+    'height: 7px',
+    'border-radius: 9999px',
+    `background: ${style.bg}`,
+    'flex-shrink: 0',
+  ].join(';');
+
+  const text = document.createElement('span');
+  text.textContent = estimate.badge;
+
+  pill.appendChild(dot);
+  pill.appendChild(text);
   el.appendChild(pill);
 
   if (onSelectNode && fromNodeId) {
@@ -302,8 +321,8 @@ export function createUserPuckElement(bearingDeg: number): HTMLElement {
   root.setAttribute('aria-label', 'Your GPS position');
   root.style.cssText = [
     'position: relative',
-    'width: 24px',
-    'height: 24px',
+    'width: 40px',
+    'height: 40px',
     'display: flex',
     'align-items: center',
     'justify-content: center',
@@ -313,7 +332,7 @@ export function createUserPuckElement(bearingDeg: number): HTMLElement {
   const cone = document.createElement('div');
   cone.style.cssText = [
     'position: absolute',
-    'inset: -10px',
+    'inset: -2px',
     `transform: rotate(${bearingDeg}deg)`,
     'display: flex',
     'align-items: flex-start',

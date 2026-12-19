@@ -670,7 +670,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
       const baseNode = lift ? nodeById.get(lift.fromNodeId) : undefined;
       if (!baseNode) continue;
       addManaged(
-        createWaitBadgeElement(est, onSelectNode, baseNode.id),
+        createWaitBadgeElement(est, theme, onSelectNode, baseNode.id),
         [baseNode.lng, baseNode.lat],
         7,
         { anchor: 'left', offset: [10, -8] },
