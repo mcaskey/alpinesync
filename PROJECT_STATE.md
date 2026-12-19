@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — AlpineSync
 
-## Status: COMPLETE & VERIFIED (`checkpoint/milestone-alpinesync-v6-20of10-market-leader`)
+## Status: COMPLETE & VERIFIED (`checkpoint/milestone-alpinesync-v7-mountain-os`)
 
 ## C-Suite Phase 0 Quorum
 - **Primary Officer:** CVFXO (60fps MapLibre WebGL 3D winter terrain)
@@ -165,3 +165,27 @@
     - `hero1280` **100 A**, `hero1440` **100 A**, `mobile390` **100 A**, `desktop 1440x900` **100 A**, `mobile 390x844` **100 A**, `reflow320` **100 A**, `/share/:token` `desktop` **100 A**, `/share/:token` `mobile` **100 A** (`0` fail, `0` warn across all 8 viewports)
   - Live 2-user Metal Playwright E2E on `https://alpinesync.vercel.app`: **0 console errors, 0 page errors, 0 HTTP >= 400 responses** across all 7 v6 feature assertions (`a_zermatt_clean_3d`, `b_sun_shade_legend`, `c_route_elevation_svg`, `d_squad_shared_route` with `unread badge=4`, `e_niseko_hourly_goggle`, `f_gpx_import_flyover`, `g_mobile_390_v6`).
   - Live Download Verification: `https://alpinesync.vercel.app/api/downloads` (`version: "1.4.0"`, `android.available: true`, `ios.available: true`), `/api/downloads/android` (`HTTP 200`), `/api/downloads/ios` (`HTTP 200`).
+
+---
+
+## Milestone v7: AlpineSync Mountain OS (`v1.5.0`) (`checkpoint/milestone-alpinesync-v7-mountain-os`)
+- **Implementation Commit:** `77479a4` (`feat(v7): ship true IndexedDB offline mountain packs, 360 peak radar, multi-stop ski itinerary, smooth 3D camera flyover & v1.5.0`)
+- **True IndexedDB Offline Mountain Packs (`client/src/lib/offlinePackService.ts`, `winterStyle.ts`, `AlpineMapStage.tsx`):**
+  - Built `alpinesync-offline-packs-v1` IndexedDB store (`saveOfflineMountainPack`, `listOfflineMountainPacks`, `loadOfflineMountainPack`, `deleteOfflineMountainPack`, `createOfflineElevationSampler`) caching real loaded `planet-ski` runs, lifts, `_startElevM`/`_endElevM` elevations, horizon peaks, and 7-day Open-Meteo forecasts for any mountain worldwide.
+  - Updated `winterStyle.ts` & `AlpineMapStage.tsx` so `offlineMode` renders cached OpenSkiMap runs/lifts/peaks directly and keeps full offline A* trail/lift routing operational with zero network calls.
+- **360° Horizon Peaks Radar (`AlpineMapStage.tsx`, `MountainDrawer.tsx`):**
+  - Extracted live OpenFreeMap `mountain_peak` summits within `35 km`, sorted by elevation with compass bearing (`N`–`NW`), distance, `Fly to Peak`, and 1-tap `Route`.
+- **Multi-Stop Ski Itinerary, Named Stations & Slope Pitch (`liveOsmRouter.ts`, `RouteDrawer.tsx`, `RouteElevationProfile.tsx`, `MapInspectCard.tsx`, `TurnByTurnBanner.tsx`):**
+  - Eliminated `"Junction"` node names using connected lift Base/Top, piste, and elevation labels; added `computeSlopeDeg`, `maxSlopeDeg`, `nextHint`, `Swap`, `+ Add Stop`, and `findMultiStopOsmRoute` (`Start -> Via -> Destination`).
+  - Upgraded `TurnByTurnBanner` and `MapInspectCard` with slope pitch (`°`), `Add Stop`, and `>= 44x44px` gloved touch targets; fixed dynamic `v{RELEASE_VERSION}` badge in `MountainDrawer.tsx`.
+- **Densified 120-Frame 3D GPX Flyover (`gpxExport.ts`, `MountainDrawer.tsx`, `App.tsx`):**
+  - Added `densifyReplayTrack` (`120` smooth frames) + `computeTrackFocusTarget` auto-camera jump on `.GPX` import, `1x / 2x` speed toggle, 12-frame 3D camera follow, and live `Elevation` / `Speed` telemetry readout.
+- **GitHub Release `v1.5.0`:** `https://github.com/mcaskey/alpinesync/releases/tag/v1.5.0`
+  - **Android APK (`AlpineSync-android.apk`):** `4,369,942` bytes (`4.2 MB`), signed release APK (`versionCode 6`, `versionName "1.5.0"`), `sha256:771db6ab3b67c1b4784ecb9985097b41d5f498f7adf2296b090e6a6a1481b00c`
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,343,037` bytes (`1.3 MB`), compiled `arm64` IPA (`MARKETING_VERSION 1.5.0`), `sha256:534f327bb3127cac13b204d792c914158f9ddd9801570f2264b110aac73a0dd2`
+- **Live Production (`https://alpinesync.vercel.app`) Verification:**
+  - `npm run typecheck`: exit `0`; `npm run test`: **50/50** Vitest tests passing across 8 suites (`client/tests/v7Features.test.ts` + core + server); `npm run build`: exit `0`
+  - `audit_components.py client/src --format tsx`: **24 files, 0 issues, 0 errors, 0 warnings**; `contrast_checker.py`: `PASS`; `wiring_guard.py verify`: `PASS`
+  - `ui_diff_fidelity.py probe --mode experience --simplicity calm` on **live `https://alpinesync.vercel.app`**: **100 A** (`0` fail, `0` warn) across all 8 viewports (`hero1280`, `hero1440`, `mobile390`, `desktop`, `mobile`, `reflow320`, `/share` desktop, `/share` mobile).
+  - Live Metal Playwright E2E on `https://alpinesync.vercel.app`: **0 console errors, 0 page errors, 0 HTTP >= 400 responses** across Cold Hero, Multi-stop `Start -> Via -> Dest` (`Max Pitch`, `0` `"Junction"`), 16-peak Horizon Radar, Offline Mountain Pack (`v1.5.0`), and 5-pt Matterhorn `.GPX` 3D Flyover (`2x`).
+  - Live Download Verification: `https://alpinesync.vercel.app/api/downloads` (`version: "1.5.0"`, `tag: "v1.5.0"`), `/api/downloads/android` (`HTTP 200`), `/api/downloads/ios` (`HTTP 200`).
