@@ -54,23 +54,23 @@ export interface DownloadManifest {
 }
 
 const FALLBACK_ANDROID_URL =
-  'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-android.apk';
+  'https://github.com/mcaskey/alpinesync/releases/latest/download/AlpineSync-android.apk';
 const FALLBACK_IOS_IPA_URL =
-  'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-ios.ipa';
+  'https://github.com/mcaskey/alpinesync/releases/latest/download/AlpineSync-ios.ipa';
 const FALLBACK_IOS_PROFILE_PATH = '/downloads/AlpineSync-iOS.mobileconfig';
 
 export function getFallbackDownloadManifest(): DownloadManifest {
   return {
-    version: '1.0.0',
+    version: '1.2.0',
     android: {
-      version: '1.0.0',
+      version: '1.2.0',
       url: FALLBACK_ANDROID_URL,
       filename: 'AlpineSync-android.apk',
       sizeBytes: null,
       sha256: null,
     },
     ios: {
-      version: '1.0.0',
+      version: '1.2.0',
       url: FALLBACK_IOS_IPA_URL,
       filename: 'AlpineSync-ios.ipa',
       sizeBytes: null,

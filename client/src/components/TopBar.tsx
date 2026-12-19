@@ -82,10 +82,11 @@ export function TopBar({
   };
 
   return (
-    <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex flex-col gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-      <div className="pointer-events-auto mx-auto flex w-full max-w-5xl items-center justify-between gap-1.5 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 px-2 py-1.5 shadow-md backdrop-blur-md sm:gap-2">
-        {/* Resort Selector */}
-        <div className="relative min-w-0 flex-1 sm:flex-initial">
+    <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex flex-col gap-1.5 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3">
+      {/* Peripheral Split HUD on Desktop (>=768px) leaving center 3D horizon open; unified compact bar on Mobile */}
+      <div className="pointer-events-auto flex w-full items-center justify-between gap-1 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 px-1.5 py-1 shadow-md backdrop-blur-md md:pointer-events-none md:border-none md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none">
+        {/* Top-Left: Resort Selector + Search Pill */}
+        <div className="pointer-events-auto relative flex min-w-0 flex-1 items-center gap-1 md:flex-initial md:rounded-2xl md:border md:border-[var(--color-border-whisper)] md:bg-[var(--color-bg-elevated)]/92 md:p-1 md:shadow-md md:backdrop-blur-md">
           <button
             type="button"
             onClick={() => {
@@ -94,20 +95,40 @@ export function TopBar({
             }}
             aria-label="Select ski resort"
             aria-expanded={resortMenuOpen}
-            className="touch-target flex w-full min-w-0 items-center gap-1 rounded-xl px-1.5 text-left transition-colors duration-150 hover:bg-[var(--color-bg-surface)] sm:gap-2 sm:px-3"
+            className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-xl px-2 text-left transition-colors duration-150 hover:bg-[var(--color-bg-surface)] md:min-h-[46px] md:flex-initial md:px-2.5"
           >
             <MapPin className="hidden h-4 w-4 shrink-0 text-[var(--color-ink-muted)] sm:block" />
             <span
               title={activeResort.name}
-              className="min-w-0 flex-1 font-[var(--font-display)] text-[13px] font-bold leading-tight tracking-normal text-[var(--color-ink-primary)] min-[380px]:text-base sm:text-lg sm:tracking-wide"
+              className="min-w-0 flex-1 font-[var(--font-display)] text-[13px] font-bold leading-[1.1] text-[var(--color-ink-primary)] min-[400px]:text-[15px] md:flex-initial md:whitespace-nowrap md:text-[17px]"
             >
               {activeResort.name}
             </span>
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-muted)] sm:h-4 sm:w-4" />
+            <span className="tabular-nums hidden rounded-md bg-[var(--color-bg-surface)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--color-ink-muted)] lg:inline-block">
+              {formatElevation(activeResort.summitElevationM, unitSystem)}
+            </span>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-muted)]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSearchOpen((v) => !v);
+              setResortMenuOpen(false);
+            }}
+            aria-label="Search lifts, pistes, friends, or huts"
+            aria-expanded={searchOpen}
+            className={`flex min-h-[44px] min-w-[38px] shrink-0 items-center justify-center rounded-xl px-2 transition-colors duration-150 md:min-h-[46px] md:min-w-[46px] ${
+              searchOpen
+                ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
+            }`}
+          >
+            <Search className="h-4 w-4" />
           </button>
 
           {resortMenuOpen && (
-            <div className="absolute left-0 top-full mt-2 w-[min(92vw,340px)] rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-2 shadow-xl">
+            <div className="absolute left-0 top-full z-40 mt-2 w-[min(92vw,340px)] rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-2 shadow-xl">
               <div className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-1.5">
                 <Search className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
                 <input
@@ -137,7 +158,7 @@ export function TopBar({
                           : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
                       }`}
                     >
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="truncate font-semibold">{r.name}</div>
                         <div className="truncate text-xs opacity-75">
                           {r.region}, {r.country}
@@ -154,30 +175,13 @@ export function TopBar({
           )}
         </div>
 
-        {/* Actions */}
-        <div className="flex shrink-0 items-center gap-0.5 min-[380px]:gap-1 sm:gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              setSearchOpen((v) => !v);
-              setResortMenuOpen(false);
-            }}
-            aria-label="Search lifts, pistes, friends, or huts"
-            aria-expanded={searchOpen}
-            className={`flex min-h-[44px] min-w-[36px] items-center justify-center rounded-xl px-1.5 transition-colors duration-150 min-[380px]:min-w-[40px] min-[380px]:px-2 sm:min-h-[48px] sm:min-w-[48px] sm:px-3 ${
-              searchOpen
-                ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
-                : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
-            }`}
-          >
-            <Search className="h-4 w-4 sm:h-5 sm:w-5" />
-          </button>
-
+        {/* Top-Right: Compact Map Mode, Polarity, Mobile Downloads & SOS Cluster */}
+        <div className="pointer-events-auto flex shrink-0 items-center gap-1 md:rounded-2xl md:border md:border-[var(--color-border-whisper)] md:bg-[var(--color-bg-elevated)]/92 md:p-1 md:shadow-md md:backdrop-blur-md">
           <button
             type="button"
             onClick={onToggle3D}
-            aria-label={is3D ? 'Switch to 2D map' : 'Switch to 3D terrain'}
-            className={`flex min-h-[44px] min-w-[36px] items-center justify-center rounded-xl px-1.5 font-[var(--font-mono)] text-xs font-bold transition-colors duration-150 min-[380px]:min-w-[40px] min-[380px]:px-2 sm:min-h-[48px] sm:min-w-[48px] sm:px-3 ${
+            aria-label={is3D ? 'Switch to 2D flat map' : 'Switch to 3D terrain relief'}
+            className={`flex min-h-[44px] min-w-[38px] items-center justify-center rounded-xl px-2 font-[var(--font-mono)] text-xs font-bold transition-colors duration-150 md:min-h-[46px] md:min-w-[46px] md:px-2.5 ${
               is3D
                 ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                 : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
@@ -190,9 +194,9 @@ export function TopBar({
             type="button"
             onClick={onToggleTheme}
             aria-label={theme === 'light' ? 'Enable Storm Night mode' : 'Enable Daylight Glare mode'}
-            className="flex min-h-[44px] min-w-[36px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90 min-[380px]:min-w-[40px] sm:min-h-[48px] sm:min-w-[48px]"
+            className="flex min-h-[44px] min-w-[38px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90 md:min-h-[46px] md:min-w-[46px]"
           >
-            {theme === 'light' ? <Moon className="h-4 w-4 sm:h-5 sm:w-5" /> : <Sun className="h-4 w-4 sm:h-5 sm:w-5" />}
+            {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
           </button>
 
           <button
@@ -200,28 +204,28 @@ export function TopBar({
             onClick={onOpenDownloads}
             aria-label="Get Android and iOS apps"
             title="Get Apps"
-            className="hidden min-[380px]:flex min-h-[44px] min-w-[40px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90 sm:min-h-[48px] sm:min-w-[48px] sm:px-3"
+            className="hidden min-[380px]:flex min-h-[44px] min-w-[40px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90 md:min-h-[46px]"
           >
-            <Smartphone className="h-4 w-4 sm:h-5 sm:w-5" />
-            <span className="hidden md:inline">Get Apps</span>
+            <Smartphone className="h-4 w-4" />
+            <span className="hidden lg:inline">Get Apps</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenSos}
             aria-label="Emergency SOS"
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-2 font-[var(--font-display)] text-xs font-bold tracking-wider text-[var(--color-ink-primary)] transition-colors duration-150 hover:bg-[var(--color-bg-canvas)] sm:min-h-[48px] sm:min-w-[48px] sm:gap-1.5 sm:px-3 sm:text-sm"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-2 font-[var(--font-display)] text-xs font-bold tracking-wider text-[var(--color-ink-primary)] transition-colors duration-150 hover:bg-[var(--color-bg-canvas)] md:min-h-[46px] md:px-3"
           >
             <span className="hidden h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-ops-alert)] min-[380px]:block" />
-            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-primary)] min-[380px]:h-4 min-[380px]:w-4" />
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-primary)]" />
             <span>SOS</span>
           </button>
         </div>
       </div>
 
-      {/* Global Search Popover */}
+      {/* Anchored Top-Left Global Search Popover */}
       {searchOpen && (
-        <div className="pointer-events-auto mx-auto w-full max-w-xl rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-3 shadow-xl">
+        <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-2.5 shadow-xl">
           <div className="flex items-center gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2">
             <Search className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
             <input
@@ -229,7 +233,7 @@ export function TopBar({
               autoFocus
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search lifts, pistes, friends, or mountain places..."
+              placeholder="Search lifts, pistes, friends, or huts..."
               aria-label="Search lifts, pistes, friends, or mountain places"
               className="w-full bg-transparent text-base text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)] focus:outline-none sm:text-sm"
             />
@@ -238,7 +242,7 @@ export function TopBar({
                 type="button"
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search"
-                className="flex h-10 w-10 items-center justify-center rounded-lg text-[var(--color-ink-muted)] hover:bg-[var(--color-bg-elevated)]"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--color-ink-muted)] hover:bg-[var(--color-bg-elevated)]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -246,7 +250,7 @@ export function TopBar({
           </div>
 
           {searchQuery.trim().length > 0 && (
-            <div className="mt-2 max-h-72 space-y-1 overflow-y-auto">
+            <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">
               {searchResults.members.map((m) => (
                 <button
                   key={m.id}
@@ -297,7 +301,9 @@ export function TopBar({
                 >
                   <div>
                     <div className="font-semibold text-[var(--color-ink-primary)]">
-                      {edge.number ? `${edge.name} (#${edge.number})` : edge.name}
+                      {edge.number && !edge.name.includes(`#${edge.number}`)
+                        ? `#${edge.number} ${edge.name}`
+                        : edge.name}
                     </div>
                     <div className="text-xs text-[var(--color-ink-muted)]">
                       {edge.kind === 'lift' ? 'Lift' : 'Piste'} · {edge.sector}

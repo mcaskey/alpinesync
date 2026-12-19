@@ -27932,7 +27932,7 @@ function evaluateLastLiftGuardrails(graph, currentNodeId, nowMinutesOfDay, waitE
     const minutesRemaining = Math.round(closesMin - nowMinutesOfDay);
     const isCrossBorderLift = Boolean(edge.isCrossBorderReturn);
     const windowMin = isCrossBorderLift ? 120 : 90;
-    if (minutesRemaining < -30 || minutesRemaining > windowMin) {
+    if (minutesRemaining <= 0 || minutesRemaining > windowMin) {
       if (!(isCrossBorderLift && (status === "wind_hold" || status === "closed"))) {
         continue;
       }

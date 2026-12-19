@@ -15,6 +15,8 @@ export interface AlpineMapStageProps {
   theme: 'light' | 'dark';
   is3D: boolean;
   showOnlineTerrain?: boolean;
+  offlineMode?: boolean;
+  mapPadding?: { top: number; right: number; bottom: number; left: number };
   members: GroupMember[];
   meetupPins: MeetupPin[];
   waitEstimates: Record<string, LiftWaitEstimate>;
@@ -28,9 +30,11 @@ export interface AlpineMapStageProps {
   focusTarget: { lng: number; lat: number; zoom?: number } | null;
   selectedPoiId?: string | null;
   selectedEdgeId?: string | null;
+  selectedNodeId?: string | null;
   topHudOffsetPx?: number;
   unitSystem?: 'metric' | 'imperial';
   onSelectNode?: (nodeId: string) => void;
+  onInspectNode?: (nodeId: string) => void;
   onSelectEdge?: (edgeId: string) => void;
   onSelectMember?: (memberId: string) => void;
   onSelectPoi?: (poi: MountainPoi) => void;

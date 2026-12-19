@@ -114,11 +114,55 @@ dialog::backdrop {
   backdrop-filter: blur(4px);
 }
 
+.maplibregl-ctrl-bottom-right {
+  bottom: calc(4.65rem + env(safe-area-inset-bottom)) !important;
+  right: 0.5rem !important;
+  z-index: 15;
+}
+
+.maplibregl-ctrl-bottom-right .maplibregl-ctrl {
+  margin: 0 !important;
+}
+
+@media (min-width: 768px) {
+  .maplibregl-ctrl-bottom-right {
+    bottom: 0.85rem !important;
+    right: 0.85rem !important;
+  }
+}
+
+[data-spectator="true"] .maplibregl-ctrl-bottom-right {
+  top: calc(5.75rem + env(safe-area-inset-top)) !important;
+  bottom: auto !important;
+  right: 0.65rem !important;
+}
+
+@media (min-width: 1280px) {
+  [data-spectator="true"] .maplibregl-ctrl-bottom-right {
+    top: auto !important;
+    bottom: 1rem !important;
+    right: 1rem !important;
+  }
+}
+
+.maplibregl-ctrl-group {
+  background-color: var(--color-bg-elevated) !important;
+  border: 1px solid var(--color-border-whisper) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 4px 14px oklch(0 0 0 / 0.14) !important;
+  overflow: hidden;
+}
+
 .maplibregl-ctrl-group button {
   width: 40px !important;
   height: 40px !important;
   min-width: 40px;
   min-height: 40px;
+  border-color: var(--color-border-whisper) !important;
+}
+
+[data-theme="dark"] .maplibregl-ctrl-group button .maplibregl-ctrl-icon {
+  filter: invert(0.92) hue-rotate(180deg);
 }
 
 @media (max-width: 640px) {

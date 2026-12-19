@@ -1,598 +1,662 @@
+import maplibregl from 'maplibre-gl';
+import type {
+  LayerSpecification,
+  SkySpecification,
+  SourceSpecification,
+  StyleSpecification,
+} from 'maplibre-gl';
+import mlcontour from 'maplibre-contour';
 import type { ResortGraph } from '@alpinesync/core';
-import type { LayerSpecification, SourceSpecification, StyleSpecification } from 'maplibre-gl';
 
 export interface WinterStyleOptions {
   theme: 'light' | 'dark';
-  graph?: ResortGraph;
+  is3D?: boolean;
+  unitSystem?: 'metric' | 'imperial';
+  offlineMode?: boolean;
   showOnlineTerrain?: boolean;
+  graph?: ResortGraph;
 }
 
-interface TerrainPalette {
-  snowBackground: string;
-  subalpineFill: string;
-  forestZoneFill: string;
-  forestZoneOutline: string;
-  bandFills: string[];
-  ridgeShadow: string;
-  ridgeHighlight: string;
+const MAPTERHORN_DEM_TILES = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
+const OPENFREEMAP_PLANET_URL = 'https://tiles.openfreemap.org/planet';
+const OPENFREEMAP_GLYPHS_URL = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
+
+let sharedDemSource: InstanceType<typeof mlcontour.DemSource> | null = null;
+let protocolRegistered = false;
+
+function getContourDemSource(): InstanceType<typeof mlcontour.DemSource> | null {
+  if (typeof window === 'undefined') return null;
+  if (!sharedDemSource) {
+    try {
+      sharedDemSource = new mlcontour.DemSource({
+        url: MAPTERHORN_DEM_TILES,
+        encoding: 'terrarium',
+        maxzoom: 13,
+        minzoom: 0,
+        sparse: true,
+        worker: typeof Worker !== 'undefined',
+        cacheSize: 120,
+      });
+    } catch {
+      return null;
+    }
+  }
+  if (sharedDemSource && !protocolRegistered) {
+    try {
+      sharedDemSource.setupMaplibre(maplibregl);
+      protocolRegistered = true;
+    } catch {
+      // Protocol may already be registered across hot reloads
+      protocolRegistered = true;
+    }
+  }
+  return sharedDemSource;
+}
+
+interface AlpinePalette {
+  snowCanvas: string;
+  forestFill: string;
+  parkFill: string;
+  glacierFill: string;
+  glacierLine: string;
+  rockFill: string;
+  villageLanduse: string;
+  waterFill: string;
+  waterwayLine: string;
+  buildingFill: string;
+  buildingOutline: string;
+  roadCasing: string;
+  roadMinor: string;
+  roadMajor: string;
+  railwayLine: string;
+  borderLine: string;
+  osmAerialway: string;
   contourMinor: string;
   contourMajor: string;
-  glacierTint: string;
-  glacierCrevasse: string;
+  contourText: string;
+  placeText: string;
+  peakText: string;
+  haloColor: string;
+  hillshadeShadow: string;
+  hillshadeHighlight: string;
+  hillshadeAccent: string;
+  sky: SkySpecification;
 }
 
-const LIGHT_PALETTE: TerrainPalette = {
-  snowBackground: '#EEF3F7',
-  subalpineFill: '#E1ECE5',
-  forestZoneFill: '#D4E4DA',
-  forestZoneOutline: 'rgba(66, 108, 86, 0.16)',
-  bandFills: ['#E6EEF6', '#ECF3FA', '#F2F7FC', '#F7FAFE', '#FBFDFF'],
-  ridgeShadow: 'rgba(108, 138, 174, 0.20)',
-  ridgeHighlight: 'rgba(255, 255, 255, 0.56)',
-  contourMinor: 'rgba(84, 115, 150, 0.20)',
-  contourMajor: 'rgba(56, 88, 124, 0.38)',
-  glacierTint: 'rgba(186, 218, 252, 0.34)',
-  glacierCrevasse: 'rgba(56, 112, 174, 0.36)',
+const LIGHT_ALPINE: AlpinePalette = {
+  snowCanvas: '#EFF4F9',
+  forestFill: '#CFE2D5',
+  parkFill: '#DCEBE0',
+  glacierFill: '#CEE6FA',
+  glacierLine: 'rgba(66, 132, 196, 0.34)',
+  rockFill: '#D7DFE9',
+  villageLanduse: '#E4E8EE',
+  waterFill: '#9BC5E6',
+  waterwayLine: '#7FB2DC',
+  buildingFill: '#CFD8E3',
+  buildingOutline: '#BAC6D4',
+  roadCasing: 'rgba(182, 194, 208, 0.72)',
+  roadMinor: 'rgba(255, 255, 255, 0.88)',
+  roadMajor: '#F8FAFC',
+  railwayLine: 'rgba(100, 116, 139, 0.58)',
+  borderLine: 'rgba(100, 116, 139, 0.55)',
+  osmAerialway: 'rgba(71, 85, 105, 0.24)',
+  contourMinor: 'rgba(74, 105, 138, 0.17)',
+  contourMajor: 'rgba(52, 84, 118, 0.32)',
+  contourText: 'rgba(52, 84, 118, 0.78)',
+  placeText: '#334155',
+  peakText: '#1E293B',
+  haloColor: 'rgba(248, 251, 255, 0.94)',
+  hillshadeShadow: '#516D8E',
+  hillshadeHighlight: '#FFFFFF',
+  hillshadeAccent: '#3C5675',
+  sky: {
+    'sky-color': '#B8D4F2',
+    'sky-horizon-blend': 0.45,
+    'horizon-color': '#EDF4FC',
+    'horizon-fog-blend': 0.55,
+    'fog-color': '#E6EFF9',
+    'fog-ground-blend': 0.76,
+  },
 };
 
-const DARK_PALETTE: TerrainPalette = {
-  snowBackground: '#0F1318',
-  subalpineFill: '#101B22',
-  forestZoneFill: '#122325',
-  forestZoneOutline: 'rgba(94, 152, 126, 0.16)',
-  bandFills: ['#111A28', '#152133', '#19293F', '#1E314C', '#243B5A'],
-  ridgeShadow: 'rgba(4, 8, 16, 0.46)',
-  ridgeHighlight: 'rgba(154, 192, 236, 0.14)',
-  contourMinor: 'rgba(126, 166, 216, 0.16)',
-  contourMajor: 'rgba(154, 198, 244, 0.32)',
-  glacierTint: 'rgba(68, 148, 248, 0.15)',
-  glacierCrevasse: 'rgba(130, 196, 255, 0.30)',
+const DARK_ALPINE: AlpinePalette = {
+  snowCanvas: '#0D141F',
+  forestFill: '#122828',
+  parkFill: '#102224',
+  glacierFill: '#15304B',
+  glacierLine: 'rgba(116, 182, 246, 0.26)',
+  rockFill: '#1A2433',
+  villageLanduse: '#151E2B',
+  waterFill: '#173A5E',
+  waterwayLine: '#235280',
+  buildingFill: '#1E2A3B',
+  buildingOutline: '#2B3B52',
+  roadCasing: 'rgba(15, 23, 42, 0.8)',
+  roadMinor: 'rgba(51, 65, 85, 0.72)',
+  roadMajor: 'rgba(71, 85, 105, 0.86)',
+  railwayLine: 'rgba(148, 163, 184, 0.42)',
+  borderLine: 'rgba(148, 163, 184, 0.44)',
+  osmAerialway: 'rgba(148, 163, 184, 0.22)',
+  contourMinor: 'rgba(136, 174, 218, 0.14)',
+  contourMajor: 'rgba(162, 200, 242, 0.28)',
+  contourText: 'rgba(176, 208, 244, 0.75)',
+  placeText: '#CBD5E1',
+  peakText: '#E2E8F0',
+  haloColor: 'rgba(10, 16, 26, 0.94)',
+  hillshadeShadow: '#030710',
+  hillshadeHighlight: '#3D5675',
+  hillshadeAccent: '#1E3048',
+  sky: {
+    'sky-color': '#070F1C',
+    'sky-horizon-blend': 0.48,
+    'horizon-color': '#18283E',
+    'horizon-fog-blend': 0.55,
+    'fog-color': '#101A29',
+    'fog-ground-blend': 0.78,
+  },
 };
 
-interface ElevationAnchor {
-  lng: number;
-  lat: number;
-  elevationM: number;
-  weight: number;
-  radiusLng: number;
-  radiusLat: number;
-}
-
-function buildElevationAnchors(graph: ResortGraph): ElevationAnchor[] {
+/**
+ * Gentle, zero-wireframe offline snowpack elevation backdrop used ONLY when
+ * offlineMode is enabled (no angular spiderweb polygons or pie-wedge lines).
+ */
+function buildSmoothOfflineBackdrop(graph?: ResortGraph): GeoJSON.FeatureCollection {
+  if (!graph) {
+    return { type: 'FeatureCollection', features: [] };
+  }
   const [minLng, minLat, maxLng, maxLat] = graph.summary.bounds;
   const spanLng = Math.max(0.02, maxLng - minLng);
   const spanLat = Math.max(0.02, maxLat - minLat);
-
-  const anchors: ElevationAnchor[] = [];
-
-  for (const peak of graph.peaks) {
-    anchors.push({
-      lng: peak.lng,
-      lat: peak.lat,
-      elevationM: peak.elevationM,
-      weight: 1.0,
-      radiusLng: spanLng * 0.44,
-      radiusLat: spanLat * 0.44,
-    });
-  }
-
-  const highNodes = graph.nodes
-    .filter((n) => n.kind === 'summit' || n.kind === 'lift_top')
-    .sort((a, b) => b.elevationM - a.elevationM)
-    .slice(0, 6);
-
-  for (const node of highNodes) {
-    anchors.push({
-      lng: node.lng,
-      lat: node.lat,
-      elevationM: node.elevationM,
-      weight: 0.74,
-      radiusLng: spanLng * 0.31,
-      radiusLat: spanLat * 0.31,
-    });
-  }
-
-  if (anchors.length === 0) {
-    anchors.push({
-      lng: graph.summary.center[0],
-      lat: graph.summary.center[1],
-      elevationM: graph.summary.summitElevationM,
-      weight: 1.0,
-      radiusLng: spanLng * 0.45,
-      radiusLat: spanLat * 0.45,
-    });
-  }
-
-  return anchors;
-}
-
-function buildSubalpineForestZones(
-  graph: ResortGraph,
-  spanLng: number,
-  spanLat: number,
-): GeoJSON.Feature[] {
-  const baseElev = graph.summary.baseElevationM;
-  const summitElev = Math.max(baseElev + 400, graph.summary.summitElevationM);
-  const treelineElev = baseElev + (summitElev - baseElev) * 0.46;
-
-  const lowNodes = graph.nodes
-    .filter(
-      (n) =>
-        n.elevationM <= treelineElev ||
-        n.kind === 'village' ||
-        n.kind === 'lift_base',
-    )
-    .sort((a, b) => a.elevationM - b.elevationM)
-    .slice(0, 7);
-
   const features: GeoJSON.Feature[] = [];
-  const vertices = 24;
 
-  lowNodes.forEach((node, idx) => {
-    // Offset two organic wooded valley flank stands around each lower sub-alpine node
-    for (let lobe = 0; lobe < 2; lobe++) {
-      const phase = idx * 1.7 + lobe * 2.35;
-      const centerLng = node.lng + Math.cos(phase) * spanLng * 0.08;
-      const centerLat = node.lat + Math.sin(phase) * spanLat * 0.07;
-      const baseRx = spanLng * (lobe === 0 ? 0.19 : 0.14);
-      const baseRy = spanLat * (lobe === 0 ? 0.16 : 0.12);
+  const anchors = [
+    ...graph.peaks.map((p) => ({ lng: p.lng, lat: p.lat, rx: spanLng * 0.36, ry: spanLat * 0.36 })),
+    ...graph.nodes
+      .filter((n) => n.kind === 'summit')
+      .slice(0, 4)
+      .map((n) => ({ lng: n.lng, lat: n.lat, rx: spanLng * 0.26, ry: spanLat * 0.26 })),
+  ];
 
+  const scales = [0.95, 0.68, 0.42];
+  const steps = 48;
+  anchors.slice(0, 5).forEach((a, idx) => {
+    scales.forEach((s, band) => {
       const ring: [number, number][] = [];
-      for (let i = 0; i <= vertices; i++) {
-        const theta = (i / vertices) * Math.PI * 2;
-        const canopyHarmonic =
-          1 +
-          0.18 * Math.sin(theta * 3 + phase) +
-          0.11 * Math.cos(theta * 5 - idx * 0.9) +
-          0.06 * Math.sin(theta * 8 + lobe * 1.4);
+      for (let i = 0; i <= steps; i++) {
+        const theta = (i / steps) * Math.PI * 2;
+        const smooth = 1 + 0.08 * Math.sin(theta * 2 + idx) + 0.04 * Math.cos(theta * 3 - band);
         ring.push([
-          Number((centerLng + Math.cos(theta) * baseRx * canopyHarmonic).toFixed(6)),
-          Number((centerLat + Math.sin(theta) * baseRy * canopyHarmonic).toFixed(6)),
+          Number((a.lng + Math.cos(theta) * a.rx * s * smooth).toFixed(6)),
+          Number((a.lat + Math.sin(theta) * a.ry * s * smooth).toFixed(6)),
         ]);
       }
-
       features.push({
         type: 'Feature',
-        properties: {
-          kind: 'forest',
-          lobe,
-        },
-        geometry: {
-          type: 'Polygon',
-          coordinates: [ring],
-        },
+        properties: { band },
+        geometry: { type: 'Polygon', coordinates: [ring] },
       });
-    }
+    });
   });
 
-  return features;
+  return { type: 'FeatureCollection', features };
 }
 
 /**
- * Generates deterministic, self-contained procedural alpine topography:
- * sub-alpine forest stands, elevation contour rings, shaded ridge aspects,
- * snowpack bands, and summit glacier crevasse contour lines derived directly
- * from the resort's peaks, bounds, and nodes.
- */
-export function buildProceduralTerrainGeoJson(graph?: ResortGraph): {
-  bands: GeoJSON.FeatureCollection;
-  contours: GeoJSON.FeatureCollection;
-  ridges: GeoJSON.FeatureCollection;
-  forests: GeoJSON.FeatureCollection;
-  crevasses: GeoJSON.FeatureCollection;
-} {
-  if (!graph) {
-    return {
-      bands: { type: 'FeatureCollection', features: [] },
-      contours: { type: 'FeatureCollection', features: [] },
-      ridges: { type: 'FeatureCollection', features: [] },
-      forests: { type: 'FeatureCollection', features: [] },
-      crevasses: { type: 'FeatureCollection', features: [] },
-    };
-  }
-
-  const anchors = buildElevationAnchors(graph);
-  const [minLng, minLat, maxLng, maxLat] = graph.summary.bounds;
-  const spanLng = Math.max(0.02, maxLng - minLng);
-  const spanLat = Math.max(0.02, maxLat - minLat);
-
-  const bandFeatures: GeoJSON.Feature[] = [];
-  const contourFeatures: GeoJSON.Feature[] = [];
-  const ridgeFeatures: GeoJSON.Feature[] = [];
-  const crevasseFeatures: GeoJSON.Feature[] = [];
-  const forestFeatures = buildSubalpineForestZones(graph, spanLng, spanLat);
-
-  // Outer sub-alpine snowfield polygon
-  const padLng = spanLng * 0.9;
-  const padLat = spanLat * 0.9;
-  bandFeatures.push({
-    type: 'Feature',
-    properties: { band: -1, kind: 'subalpine' },
-    geometry: {
-      type: 'Polygon',
-      coordinates: [[
-        [minLng - padLng, minLat - padLat],
-        [maxLng + padLng, minLat - padLat],
-        [maxLng + padLng, maxLat + padLat],
-        [minLng - padLng, maxLat + padLat],
-        [minLng - padLng, minLat - padLat],
-      ]],
-    },
-  });
-
-  // Procedural elevation bands (5 tonal steps) & 9 crisp contour rings per mountain anchor
-  const bandScales = [0.96, 0.78, 0.62, 0.46, 0.3];
-  const contourScales = [1.04, 0.92, 0.8, 0.68, 0.57, 0.46, 0.36, 0.27, 0.18];
-  const segments = 36;
-
-  const buildModulatedRing = (
-    anchor: ElevationAnchor,
-    anchorIdx: number,
-    scale: number,
-    harmonicSeed: number,
-  ) => {
-    const ring: [number, number][] = [];
-    const shadowHalf: [number, number][] = [];
-    const sunHalf: [number, number][] = [];
-
-    for (let i = 0; i <= segments; i++) {
-      const theta = (i / segments) * Math.PI * 2;
-      const ridgeHarmonic =
-        1 +
-        0.14 * Math.sin(theta * 3 + anchorIdx * 1.3) +
-        0.08 * Math.cos(theta * 5 - harmonicSeed * 0.7) +
-        0.05 * Math.sin(theta * 7 + anchorIdx);
-
-      const rx = anchor.radiusLng * scale * ridgeHarmonic;
-      const ry = anchor.radiusLat * scale * ridgeHarmonic;
-      const pt: [number, number] = [
-        Number((anchor.lng + Math.cos(theta) * rx).toFixed(6)),
-        Number((anchor.lat + Math.sin(theta) * ry).toFixed(6)),
-      ];
-      ring.push(pt);
-
-      if (theta >= Math.PI * 0.25 && theta <= Math.PI * 1.25) {
-        sunHalf.push(pt);
-      }
-      if (theta >= Math.PI * 1.25 || theta <= Math.PI * 0.25) {
-        shadowHalf.push(pt);
-      }
-    }
-
-    return { ring, shadowHalf, sunHalf };
-  };
-
-  anchors.slice(0, 6).forEach((anchor, anchorIdx) => {
-    // Sub-alpine lower forest skirt ring around outer flank of each mountain anchor
-    const outerSkirt = buildModulatedRing(anchor, anchorIdx, 1.08, 0);
-    forestFeatures.push({
-      type: 'Feature',
-      properties: { kind: 'forest-skirt', anchorIdx },
-      geometry: {
-        type: 'Polygon',
-        coordinates: [outerSkirt.ring],
-      },
-    });
-
-    // Elevation bands & directional sun/shadow ridge aspects
-    bandScales.forEach((scale, levelIdx) => {
-      const { ring, shadowHalf, sunHalf } = buildModulatedRing(anchor, anchorIdx, scale, levelIdx);
-
-      bandFeatures.push({
-        type: 'Feature',
-        properties: {
-          band: levelIdx,
-          kind: levelIdx >= 3 ? 'glacier' : 'elevation',
-        },
-        geometry: {
-          type: 'Polygon',
-          coordinates: [ring],
-        },
-      });
-
-      if (levelIdx % 2 === 1 && shadowHalf.length >= 3) {
-        const centerPt: [number, number] = [anchor.lng, anchor.lat];
-        ridgeFeatures.push({
-          type: 'Feature',
-          properties: { aspect: 'shadow' },
-          geometry: {
-            type: 'Polygon',
-            coordinates: [[centerPt, ...shadowHalf, centerPt]],
-          },
-        });
-      }
-
-      if (levelIdx % 2 === 0 && sunHalf.length >= 3) {
-        const centerPt: [number, number] = [anchor.lng, anchor.lat];
-        ridgeFeatures.push({
-          type: 'Feature',
-          properties: { aspect: 'sun' },
-          geometry: {
-            type: 'Polygon',
-            coordinates: [[centerPt, ...sunHalf, centerPt]],
-          },
-        });
-      }
-    });
-
-    // Crisp major (every 3rd interval) & minor topographic contour rings
-    contourScales.forEach((scale, contourIdx) => {
-      const { ring } = buildModulatedRing(anchor, anchorIdx, scale, contourIdx * 0.6);
-      contourFeatures.push({
-        type: 'Feature',
-        properties: {
-          major: contourIdx % 3 === 0,
-          level: contourIdx,
-        },
-        geometry: {
-          type: 'LineString',
-          coordinates: ring,
-        },
-      });
-    });
-
-    // Glacier ice crevasse contour arcs & serac fracture lines on highest summit bands
-    if (anchorIdx < 4) {
-      const crevasseBands = [0.14, 0.21, 0.28, 0.35];
-      crevasseBands.forEach((cScale, cIdx) => {
-        const startAngle = (anchorIdx * 0.85 + cIdx * 0.42) % (Math.PI * 2);
-        const arcSpan = Math.PI * (0.58 + (cIdx % 2) * 0.18);
-        const arcSteps = 12;
-        const crevasseArc: [number, number][] = [];
-
-        for (let s = 0; s <= arcSteps; s++) {
-          const theta = startAngle + (s / arcSteps) * arcSpan;
-          const fractureJitter =
-            1 +
-            0.09 * Math.sin(theta * 6 + anchorIdx * 1.5) +
-            0.04 * Math.cos(s * 2.1 + cIdx);
-          const rx = anchor.radiusLng * cScale * fractureJitter;
-          const ry = anchor.radiusLat * cScale * fractureJitter;
-          crevasseArc.push([
-            Number((anchor.lng + Math.cos(theta) * rx).toFixed(6)),
-            Number((anchor.lat + Math.sin(theta) * ry).toFixed(6)),
-          ]);
-        }
-
-        crevasseFeatures.push({
-          type: 'Feature',
-          properties: {
-            band: cIdx,
-            tier: cIdx % 2 === 0 ? 'primary' : 'secondary',
-          },
-          geometry: {
-            type: 'LineString',
-            coordinates: crevasseArc,
-          },
-        });
-      });
-    }
-  });
-
-  return {
-    bands: { type: 'FeatureCollection', features: bandFeatures },
-    contours: { type: 'FeatureCollection', features: contourFeatures },
-    ridges: { type: 'FeatureCollection', features: ridgeFeatures },
-    forests: { type: 'FeatureCollection', features: forestFeatures },
-    crevasses: { type: 'FeatureCollection', features: crevasseFeatures },
-  };
-}
-
-/**
- * 100% self-contained offline-capable MapLibre GL JS v5 StyleSpecification.
- * Zero mandatory external tile, sprite, or glyph PBF URLs.
+ * Builds a high-detail 3D winter alpine MapLibre GL JS v5 style combining:
+ * - Real 512px Terrarium 3D DEM terrain mesh (`tiles.mapterhorn.com`) + atmospheric sky
+ * - Multi-directional sculpted snowpack hillshading
+ * - Real DEM topographic contour lines & elevation labels (`maplibre-contour`)
+ * - OpenFreeMap winter-styled vector geography (glaciers, conifer forests, lakes, rivers,
+ *   alpine villages, chalet buildings, cogwheel railways, borders, and surrounding peaks)
+ * - Clean zero-network offline fallback when `offlineMode` is true.
  */
 export function buildWinterStyle({
   theme,
+  is3D = true,
+  unitSystem = 'metric',
+  offlineMode = false,
+  showOnlineTerrain = true,
   graph,
-  showOnlineTerrain = false,
 }: WinterStyleOptions): StyleSpecification {
-  const palette = theme === 'dark' ? DARK_PALETTE : LIGHT_PALETTE;
-  const terrain = buildProceduralTerrainGeoJson(graph);
+  const palette = theme === 'dark' ? DARK_ALPINE : LIGHT_ALPINE;
+  const useOnlineCartography = !offlineMode && showOnlineTerrain !== false;
 
-  const sources: Record<string, SourceSpecification> = {
-    'procedural-bands': {
-      type: 'geojson',
-      data: terrain.bands,
-    },
-    'procedural-forests': {
-      type: 'geojson',
-      data: terrain.forests,
-    },
-    'procedural-ridges': {
-      type: 'geojson',
-      data: terrain.ridges,
-    },
-    'procedural-contours': {
-      type: 'geojson',
-      data: terrain.contours,
-    },
-    'procedural-crevasses': {
-      type: 'geojson',
-      data: terrain.crevasses,
-    },
-  };
-
+  const sources: Record<string, SourceSpecification> = {};
   const layers: LayerSpecification[] = [
     {
       id: 'snowpack-background',
       type: 'background',
       paint: {
-        'background-color': palette.snowBackground,
-      },
-    },
-    {
-      id: 'terrain-subalpine',
-      type: 'fill',
-      source: 'procedural-bands',
-      filter: ['==', ['get', 'kind'], 'subalpine'],
-      paint: {
-        'fill-color': palette.subalpineFill,
-        'fill-opacity': 0.52,
-      },
-    },
-    {
-      id: 'terrain-forest-skirt',
-      type: 'fill',
-      source: 'procedural-forests',
-      filter: ['==', ['get', 'kind'], 'forest-skirt'],
-      paint: {
-        'fill-color': palette.forestZoneFill,
-        'fill-opacity': 0.44,
-      },
-    },
-    {
-      id: 'terrain-band-0',
-      type: 'fill',
-      source: 'procedural-bands',
-      filter: ['==', ['get', 'band'], 0],
-      paint: { 'fill-color': palette.bandFills[0], 'fill-opacity': 0.86 },
-    },
-    {
-      id: 'terrain-forest-zones',
-      type: 'fill',
-      source: 'procedural-forests',
-      filter: ['==', ['get', 'kind'], 'forest'],
-      paint: {
-        'fill-color': palette.forestZoneFill,
-        'fill-opacity': 0.52,
-      },
-    },
-    {
-      id: 'terrain-forest-outline',
-      type: 'line',
-      source: 'procedural-forests',
-      filter: ['==', ['get', 'kind'], 'forest'],
-      paint: {
-        'line-color': palette.forestZoneOutline,
-        'line-width': 1,
-        'line-dasharray': [3, 2],
-      },
-    },
-    {
-      id: 'terrain-band-1',
-      type: 'fill',
-      source: 'procedural-bands',
-      filter: ['==', ['get', 'band'], 1],
-      paint: { 'fill-color': palette.bandFills[1], 'fill-opacity': 0.86 },
-    },
-    {
-      id: 'terrain-band-2',
-      type: 'fill',
-      source: 'procedural-bands',
-      filter: ['==', ['get', 'band'], 2],
-      paint: { 'fill-color': palette.bandFills[2], 'fill-opacity': 0.88 },
-    },
-    {
-      id: 'terrain-band-3',
-      type: 'fill',
-      source: 'procedural-bands',
-      filter: ['==', ['get', 'band'], 3],
-      paint: { 'fill-color': palette.bandFills[3], 'fill-opacity': 0.92 },
-    },
-    {
-      id: 'terrain-band-4',
-      type: 'fill',
-      source: 'procedural-bands',
-      filter: ['==', ['get', 'band'], 4],
-      paint: { 'fill-color': palette.bandFills[4], 'fill-opacity': 0.96 },
-    },
-    {
-      id: 'terrain-glacier-tint',
-      type: 'fill',
-      source: 'procedural-bands',
-      filter: ['==', ['get', 'kind'], 'glacier'],
-      paint: {
-        'fill-color': palette.glacierTint,
-        'fill-opacity': 0.58,
-      },
-    },
-    {
-      id: 'terrain-ridge-shadow',
-      type: 'fill',
-      source: 'procedural-ridges',
-      filter: ['==', ['get', 'aspect'], 'shadow'],
-      paint: {
-        'fill-color': palette.ridgeShadow,
-        'fill-opacity': 0.65,
-      },
-    },
-    {
-      id: 'terrain-ridge-sun',
-      type: 'fill',
-      source: 'procedural-ridges',
-      filter: ['==', ['get', 'aspect'], 'sun'],
-      paint: {
-        'fill-color': palette.ridgeHighlight,
-        'fill-opacity': 0.56,
+        'background-color': palette.snowCanvas,
       },
     },
   ];
 
-  // Optional online open terrain hillshade (silent error handling in AlpineMapStage)
-  if (showOnlineTerrain) {
-    sources['online-terrain-dem'] = {
-      type: 'raster-dem',
-      tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
-      encoding: 'terrarium',
-      tileSize: 256,
+  if (!useOnlineCartography) {
+    sources['offline-snow-bands'] = {
+      type: 'geojson',
+      data: buildSmoothOfflineBackdrop(graph),
+    };
+    const offlineFills =
+      theme === 'dark'
+        ? ['rgba(24, 38, 58, 0.45)', 'rgba(30, 48, 72, 0.45)', 'rgba(38, 60, 88, 0.5)']
+        : ['rgba(224, 235, 246, 0.65)', 'rgba(235, 243, 251, 0.72)', 'rgba(246, 250, 255, 0.82)'];
+    offlineFills.forEach((fill, band) => {
+      layers.push({
+        id: `offline-band-${band}`,
+        type: 'fill',
+        source: 'offline-snow-bands',
+        filter: ['==', ['get', 'band'], band],
+        paint: { 'fill-color': fill },
+      });
+    });
+
+    return {
+      version: 8,
+      name: theme === 'dark' ? 'AlpineSync Offline Night' : 'AlpineSync Offline Daylight',
+      sources,
+      layers,
+    };
+  }
+
+  // 1. OpenFreeMap global vector geography + separate terrain & hillshade 512px DEM sources
+  sources['openmaptiles'] = {
+    type: 'vector',
+    url: OPENFREEMAP_PLANET_URL,
+  };
+
+  sources['terrain-dem'] = {
+    type: 'raster-dem',
+    tiles: [MAPTERHORN_DEM_TILES],
+    encoding: 'terrarium',
+    tileSize: 512,
+    maxzoom: 14,
+  };
+
+  sources['hillshade-dem'] = {
+    type: 'raster-dem',
+    tiles: [MAPTERHORN_DEM_TILES],
+    encoding: 'terrarium',
+    tileSize: 512,
+    maxzoom: 14,
+  };
+
+  const contourDem = getContourDemSource();
+  const isImperial = unitSystem === 'imperial';
+  if (contourDem) {
+    sources['contours-dem'] = {
+      type: 'vector',
+      tiles: [
+        contourDem.contourProtocolUrl({
+          multiplier: isImperial ? 3.28084 : 1,
+          overzoom: 1,
+          thresholds: isImperial
+            ? {
+                11: [250, 1000],
+                12: [100, 500],
+                13: [100, 500],
+                14: [50, 250],
+              }
+            : {
+                11: [100, 500],
+                12: [50, 250],
+                13: [25, 100],
+                14: [20, 100],
+              },
+          elevationKey: 'ele',
+          levelKey: 'level',
+          contourLayer: 'contours',
+        }),
+      ],
       maxzoom: 15,
     };
+  }
 
-    layers.push({
-      id: 'online-terrain-hillshade',
-      type: 'hillshade',
-      source: 'online-terrain-dem',
+  // 2. Real-world winter landcover (parks, conifer woods, glaciers, rock ridges, alpine villages)
+  layers.push(
+    {
+      id: 'base-park',
+      type: 'fill',
+      source: 'openmaptiles',
+      'source-layer': 'park',
       paint: {
-        'hillshade-exaggeration': theme === 'dark' ? 0.35 : 0.48,
-        'hillshade-shadow-color': theme === 'dark' ? '#040914' : '#64748B',
-        'hillshade-highlight-color': theme === 'dark' ? '#334155' : '#FFFFFF',
-        'hillshade-accent-color': theme === 'dark' ? '#1E293B' : '#94A3B8',
+        'fill-color': palette.parkFill,
+        'fill-opacity': 0.36,
+      },
+    },
+    {
+      id: 'base-landcover-wood',
+      type: 'fill',
+      source: 'openmaptiles',
+      'source-layer': 'landcover',
+      filter: ['==', ['get', 'class'], 'wood'],
+      paint: {
+        'fill-color': palette.forestFill,
+        'fill-opacity': 0.56,
+      },
+    },
+    {
+      id: 'base-landcover-rock',
+      type: 'fill',
+      source: 'openmaptiles',
+      'source-layer': 'landcover',
+      filter: ['in', ['get', 'class'], ['literal', ['rock', 'sand']]],
+      paint: {
+        'fill-color': palette.rockFill,
+        'fill-opacity': 0.55,
+      },
+    },
+    {
+      id: 'base-landcover-glacier',
+      type: 'fill',
+      source: 'openmaptiles',
+      'source-layer': 'landcover',
+      filter: ['in', ['get', 'class'], ['literal', ['ice', 'glacier']]],
+      paint: {
+        'fill-color': palette.glacierFill,
+        'fill-opacity': 0.72,
+      },
+    },
+    {
+      id: 'base-landcover-glacier-outline',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'landcover',
+      filter: ['in', ['get', 'class'], ['literal', ['ice', 'glacier']]],
+      paint: {
+        'line-color': palette.glacierLine,
+        'line-width': 1,
+      },
+    },
+    {
+      id: 'base-landuse-village',
+      type: 'fill',
+      source: 'openmaptiles',
+      'source-layer': 'landuse',
+      filter: ['in', ['get', 'class'], ['literal', ['residential', 'suburb', 'commercial', 'railway']]],
+      paint: {
+        'fill-color': palette.villageLanduse,
+        'fill-opacity': 0.65,
+      },
+    },
+  );
+
+  // 3. Sculpted 3D Alpine Snowpack Hillshade
+  layers.push({
+    id: 'alpine-terrain-hillshade',
+    type: 'hillshade',
+    source: 'hillshade-dem',
+    paint: {
+      'hillshade-illumination-direction': 315,
+      'hillshade-illumination-anchor': 'map',
+      'hillshade-exaggeration': theme === 'dark' ? 0.48 : 0.58,
+      'hillshade-shadow-color': palette.hillshadeShadow,
+      'hillshade-highlight-color': palette.hillshadeHighlight,
+      'hillshade-accent-color': palette.hillshadeAccent,
+    },
+  });
+
+  // 4. Real Topographic Contour Lines & Elevation Numerals
+  if (contourDem) {
+    layers.push(
+      {
+        id: 'topo-contours-minor',
+        type: 'line',
+        source: 'contours-dem',
+        'source-layer': 'contours',
+        minzoom: 11.5,
+        filter: ['==', ['get', 'level'], 0],
+        paint: {
+          'line-color': palette.contourMinor,
+          'line-width': 0.65,
+        },
+      },
+      {
+        id: 'topo-contours-major',
+        type: 'line',
+        source: 'contours-dem',
+        'source-layer': 'contours',
+        minzoom: 11,
+        filter: ['>', ['get', 'level'], 0],
+        paint: {
+          'line-color': palette.contourMajor,
+          'line-width': 1.15,
+        },
+      },
+    );
+  }
+
+  // 5. Lakes, Alpine Rivers, Village Chalet Footprints, Roads, Cogwheel Railways & International Borders
+  layers.push(
+    {
+      id: 'base-waterway-stream',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'waterway',
+      filter: ['!=', ['get', 'class'], 'river'],
+      minzoom: 12,
+      paint: {
+        'line-color': palette.waterwayLine,
+        'line-width': 1.1,
+        'line-opacity': 0.75,
+      },
+    },
+    {
+      id: 'base-waterway-river',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'waterway',
+      filter: ['==', ['get', 'class'], 'river'],
+      paint: {
+        'line-color': palette.waterwayLine,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.2, 15, 2.8],
+        'line-opacity': 0.85,
+      },
+    },
+    {
+      id: 'base-water',
+      type: 'fill',
+      source: 'openmaptiles',
+      'source-layer': 'water',
+      paint: {
+        'fill-color': palette.waterFill,
+        'fill-opacity': 0.88,
+      },
+    },
+    {
+      id: 'base-buildings',
+      type: 'fill',
+      source: 'openmaptiles',
+      'source-layer': 'building',
+      minzoom: 13,
+      paint: {
+        'fill-color': palette.buildingFill,
+        'fill-outline-color': palette.buildingOutline,
+        'fill-opacity': ['interpolate', ['linear'], ['zoom'], 13, 0.35, 15, 0.82],
+      },
+    },
+    {
+      id: 'base-roads-casing',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 12,
+      filter: [
+        'in',
+        ['get', 'class'],
+        ['literal', ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service']],
+      ],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': palette.roadCasing,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.6, 15, 4.6],
+      },
+    },
+    {
+      id: 'base-roads-core',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 12,
+      filter: [
+        'in',
+        ['get', 'class'],
+        ['literal', ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor', 'service']],
+      ],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': [
+          'match',
+          ['get', 'class'],
+          ['motorway', 'trunk', 'primary', 'secondary'],
+          palette.roadMajor,
+          palette.roadMinor,
+        ],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.9, 15, 3.1],
+      },
+    },
+    {
+      id: 'base-railway',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 11.5,
+      filter: ['==', ['get', 'class'], 'rail'],
+      paint: {
+        'line-color': palette.railwayLine,
+        'line-width': 1.4,
+        'line-dasharray': [3, 2],
+      },
+    },
+    {
+      id: 'base-osm-aerialway',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 12.2,
+      filter: ['==', ['get', 'class'], 'aerialway'],
+      paint: {
+        'line-color': palette.osmAerialway,
+        'line-width': 1,
+        'line-dasharray': [2, 2],
+      },
+    },
+    {
+      id: 'base-country-border',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'boundary',
+      filter: ['==', ['get', 'admin_level'], 2],
+      paint: {
+        'line-color': palette.borderLine,
+        'line-width': 1.5,
+        'line-dasharray': [4, 2.5],
+      },
+    },
+  );
+
+  // 6. Subtle background contour numerals, valley village names & surrounding OSM alpine peaks
+  if (contourDem) {
+    layers.push({
+      id: 'topo-contours-label',
+      type: 'symbol',
+      source: 'contours-dem',
+      'source-layer': 'contours',
+      minzoom: 12.6,
+      filter: ['>', ['get', 'level'], 0],
+      layout: {
+        'symbol-placement': 'line',
+        'symbol-spacing': 420,
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 9.5,
+        'text-field': [
+          'concat',
+          ['number-format', ['get', 'ele'], {}],
+          isImperial ? ' ft' : ' m',
+        ],
+        'text-padding': 12,
+      },
+      paint: {
+        'text-color': palette.contourText,
+        'text-halo-color': palette.haloColor,
+        'text-halo-width': 1.6,
       },
     });
   }
 
   layers.push(
     {
-      id: 'terrain-contour-minor',
-      type: 'line',
-      source: 'procedural-contours',
-      filter: ['==', ['get', 'major'], false],
-      paint: {
-        'line-color': palette.contourMinor,
-        'line-width': 0.95,
-      },
-    },
-    {
-      id: 'terrain-contour-major',
-      type: 'line',
-      source: 'procedural-contours',
-      filter: ['==', ['get', 'major'], true],
-      paint: {
-        'line-color': palette.contourMajor,
-        'line-width': 1.45,
-      },
-    },
-    {
-      id: 'terrain-glacier-crevasses',
-      type: 'line',
-      source: 'procedural-crevasses',
+      id: 'base-place-labels',
+      type: 'symbol',
+      source: 'openmaptiles',
+      'source-layer': 'place',
+      minzoom: 10,
+      filter: ['in', ['get', 'class'], ['literal', ['town', 'village', 'hamlet']]],
       layout: {
-        'line-cap': 'round',
-        'line-join': 'round',
+        'symbol-sort-key': 30,
+        'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']],
+        'text-font': ['Noto Sans Bold'],
+        'text-size': ['match', ['get', 'class'], 'town', 13, 'village', 12, 10.5],
+        'text-padding': 10,
+        'text-max-width': 8,
       },
       paint: {
-        'line-color': palette.glacierCrevasse,
-        'line-width': ['case', ['==', ['get', 'tier'], 'primary'], 1.3, 0.95],
-        'line-dasharray': [2.4, 1.8],
+        'text-color': palette.placeText,
+        'text-halo-color': palette.haloColor,
+        'text-halo-width': 2,
+      },
+    },
+    {
+      id: 'base-osm-peaks',
+      type: 'symbol',
+      source: 'openmaptiles',
+      'source-layer': 'mountain_peak',
+      minzoom: 11.2,
+      filter: ['has', 'name'],
+      layout: {
+        'symbol-sort-key': 35,
+        'text-field': [
+          'case',
+          ['has', 'ele'],
+          [
+            'concat',
+            '▲ ',
+            ['coalesce', ['get', 'name:en'], ['get', 'name']],
+            '\n',
+            isImperial
+              ? ['concat', ['to-string', ['round', ['*', ['get', 'ele'], 3.28084]]], ' ft']
+              : ['concat', ['to-string', ['round', ['get', 'ele']]], ' m'],
+          ],
+          ['concat', '▲ ', ['coalesce', ['get', 'name:en'], ['get', 'name']]],
+        ],
+        'text-font': ['Noto Sans Italic'],
+        'text-size': 10.5,
+        'text-line-height': 1.15,
+        'text-padding': 14,
+      },
+      paint: {
+        'text-color': palette.peakText,
+        'text-halo-color': palette.haloColor,
+        'text-halo-width': 1.8,
       },
     },
   );
 
   return {
     version: 8,
-    name: theme === 'dark' ? 'AlpineSync Storm Night' : 'AlpineSync Daylight Snow-Glare',
+    name: theme === 'dark' ? 'AlpineSync 3D Storm Night' : 'AlpineSync 3D Daylight Relief',
+    glyphs: OPENFREEMAP_GLYPHS_URL,
     sources,
     layers,
+    sky: palette.sky,
+    ...(is3D
+      ? {
+          terrain: {
+            source: 'terrain-dem',
+            exaggeration: 1.32,
+          },
+        }
+      : {}),
   };
 }

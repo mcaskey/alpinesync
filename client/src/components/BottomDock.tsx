@@ -18,24 +18,24 @@ export function BottomDock({ activeTab, onSelectTab }: BottomDockProps) {
   return (
     <nav
       aria-label="Primary navigation"
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-3"
     >
-      <div className="pointer-events-auto mx-auto grid w-full max-w-md grid-cols-4 gap-1.5 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 p-1.5 shadow-md backdrop-blur-md">
+      <div className="pointer-events-auto mx-auto grid w-full max-w-md grid-cols-4 gap-1 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 p-1 shadow-md backdrop-blur-md">
         {TABS.map(({ id, label, Icon }) => {
           const selected = activeTab === id;
           return (
             <button
               key={id}
               type="button"
-              onClick={() => onSelectTab(id)}
+              onClick={() => onSelectTab(selected && id !== 'map' ? 'map' : id)}
               aria-current={selected ? 'page' : undefined}
-              className={`touch-target flex flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-xs font-semibold transition-colors duration-150 ${
+              className={`touch-target flex flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1 text-[11px] font-semibold transition-colors duration-150 sm:flex-row sm:gap-1.5 sm:px-2.5 sm:text-xs ${
                 selected
                   ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                   : 'text-[var(--color-ink-muted)] hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-ink-primary)]'
               }`}
             >
-              <Icon className="h-5 w-5" />
+              <Icon className="h-4 w-4 shrink-0" />
               <span>{label}</span>
             </button>
           );

@@ -10,9 +10,12 @@ import {
   buildLiftsGeoJson,
   buildLiftTicksGeoJson,
   buildNodesGeoJson,
+  buildPeaksGeoJson,
   buildPistesGeoJson,
+  buildPoisGeoJson,
   buildReplayGeoJson,
   buildSelectedEdgeGeoJson,
+  computeUpMountainBearing,
   getPolylineMidpoint,
 } from './geojsonBuilders';
 import {
@@ -22,7 +25,6 @@ import {
   createPoiMarkerElement,
   createReplayCursorElement,
   createUserPuckElement,
-  createWaitBadgeElement,
   createMemberMarkerElement,
 } from './markerElements';
 import { SvgAlpineFallback } from './SvgAlpineFallback';
@@ -72,17 +74,32 @@ const SOURCE_IDS = {
   liftTicks: 'alpinesync-lift-ticks',
   selectedEdge: 'alpinesync-selected-edge',
   nodes: 'alpinesync-nodes',
+  peaks: 'alpinesync-peaks',
+  pois: 'alpinesync-pois',
   activeRoute: 'alpinesync-active-route',
   intercept: 'alpinesync-intercept',
   replay: 'alpinesync-replay',
 } as const;
+
+const DEFAULT_3D_PITCH = 60;
+const DEFAULT_TERRAIN_EXAGGERATION = 1.32;
+
+function getInitialResortZoom(bounds: [number, number, number, number]): number {
+  const span = Math.max(Math.abs(bounds[2] - bounds[0]), Math.abs(bounds[3] - bounds[1]));
+  if (span > 0.13) return 12.35;
+  if (span > 0.09) return 12.65;
+  if (span > 0.06) return 13.0;
+  return 13.3;
+}
 
 export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
   const {
     graph,
     theme,
     is3D,
-    showOnlineTerrain = false,
+    showOnlineTerrain = true,
+    offlineMode = false,
+    mapPadding,
     members,
     meetupPins,
     waitEstimates,
@@ -96,14 +113,18 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     focusTarget,
     selectedPoiId,
     selectedEdgeId,
+    selectedNodeId,
     topHudOffsetPx,
     unitSystem = 'metric',
     onSelectNode,
+    onInspectNode,
     onSelectEdge,
     onSelectMember,
     onSelectPoi,
     onMapReady,
   } = props;
+
+  const useOnlineCartography = !offlineMode && showOnlineTerrain !== false;
 
   const [webglFailed, setWebglFailed] = useState<boolean>(() => !isWebGLSupported());
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -112,28 +133,51 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
   const declutterRafRef = useRef<number | null>(null);
   const styleReadyRef = useRef(false);
   const lastResortIdRef = useRef<string>(graph.summary.id);
+  const lastStyleSigRef = useRef<string>('');
   const focusOverrideAtRef = useRef<number>(0);
   const lastFramedStepKeyRef = useRef<string | null>(null);
 
   const onSelectNodeRef = useRef(onSelectNode);
+  const onInspectNodeRef = useRef(onInspectNode);
   const onSelectEdgeRef = useRef(onSelectEdge);
+  const onSelectPoiRef = useRef(onSelectPoi);
   const onMapReadyRef = useRef(onMapReady);
   const topHudOffsetPxRef = useRef(topHudOffsetPx);
+  const mapPaddingRef = useRef(mapPadding);
   const is3DRef = useRef(is3D);
+  const graphRef = useRef(graph);
+  const useOnlineCartographyRef = useRef(useOnlineCartography);
 
   onSelectNodeRef.current = onSelectNode;
+  onInspectNodeRef.current = onInspectNode;
   onSelectEdgeRef.current = onSelectEdge;
+  onSelectPoiRef.current = onSelectPoi;
   onMapReadyRef.current = onMapReady;
   topHudOffsetPxRef.current = topHudOffsetPx;
+  mapPaddingRef.current = mapPadding;
   is3DRef.current = is3D;
+  graphRef.current = graph;
+  useOnlineCartographyRef.current = useOnlineCartography;
+
+  const resortBearing3D = useMemo(() => computeUpMountainBearing(graph), [graph]);
+  const resortBearing3DRef = useRef(resortBearing3D);
+  resortBearing3DRef.current = resortBearing3D;
+  const resortZoom = useMemo(
+    () => getInitialResortZoom(graph.summary.bounds),
+    [graph.summary.bounds],
+  );
+  const resortZoomRef = useRef(resortZoom);
+  resortZoomRef.current = resortZoom;
 
   const geojsonData = useMemo(
     () => ({
       pistes: buildPistesGeoJson(graph, opsOverrides),
-      lifts: buildLiftsGeoJson(graph, opsOverrides),
+      lifts: buildLiftsGeoJson(graph, opsOverrides, waitEstimates),
       liftTicks: buildLiftTicksGeoJson(graph, opsOverrides),
       selectedEdge: buildSelectedEdgeGeoJson(graph, selectedEdgeId),
-      nodes: buildNodesGeoJson(graph),
+      nodes: buildNodesGeoJson(graph, unitSystem, selectedNodeId),
+      peaks: buildPeaksGeoJson(graph, unitSystem),
+      pois: buildPoisGeoJson(graph, selectedPoiId),
       activeRoute: buildActiveRouteGeoJson(activeRoute, activeStepIndex),
       intercept: buildInterceptGeoJson(interceptResult),
       replay: buildReplayGeoJson(replayTrack, replayIndex),
@@ -141,7 +185,11 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     [
       graph,
       opsOverrides,
+      waitEstimates,
       selectedEdgeId,
+      selectedNodeId,
+      selectedPoiId,
+      unitSystem,
       activeRoute,
       activeStepIndex,
       interceptResult,
@@ -159,6 +207,8 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
   const attachOverlayLayers = (map: MapLibreMap) => {
     const data = geojsonRef.current;
     const isDark = themeRef.current === 'dark';
+    const hasGlyphs = useOnlineCartographyRef.current;
+    const haloColor = isDark ? 'rgba(11, 18, 30, 0.96)' : 'rgba(255, 255, 255, 0.97)';
 
     const ensureSource = (id: string, fc: GeoJSON.FeatureCollection) => {
       const existing = map.getSource(id) as GeoJSONSource | undefined;
@@ -174,9 +224,20 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     ensureSource(SOURCE_IDS.liftTicks, data.liftTicks);
     ensureSource(SOURCE_IDS.selectedEdge, data.selectedEdge);
     ensureSource(SOURCE_IDS.nodes, data.nodes);
+    ensureSource(SOURCE_IDS.peaks, data.peaks);
+    ensureSource(SOURCE_IDS.pois, data.pois);
     ensureSource(SOURCE_IDS.activeRoute, data.activeRoute);
     ensureSource(SOURCE_IDS.intercept, data.intercept);
     ensureSource(SOURCE_IDS.replay, data.replay);
+
+    // Ensure 3D terrain state matches is3D toggle whenever style reloads
+    if (map.getSource('terrain-dem')) {
+      map.setTerrain(
+        is3DRef.current
+          ? { source: 'terrain-dem', exaggeration: DEFAULT_TERRAIN_EXAGGERATION }
+          : null,
+      );
+    }
 
     if (!map.getLayer('selected-edge-halo')) {
       map.addLayer({
@@ -185,10 +246,10 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         source: SOURCE_IDS.selectedEdge,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': isDark ? '#F4F6F9' : '#1D5FA8',
-          'line-width': 13,
-          'line-blur': 2,
-          'line-opacity': isDark ? 0.5 : 0.42,
+          'line-color': isDark ? '#F4F6F9' : '#1862B8',
+          'line-width': 14,
+          'line-blur': 2.5,
+          'line-opacity': isDark ? 0.55 : 0.45,
         },
       });
     }
@@ -200,9 +261,17 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         source: SOURCE_IDS.pistes,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': isDark ? 'rgba(11, 18, 32, 0.9)' : 'rgba(255, 255, 255, 0.94)',
-          'line-width': ['case', ['==', ['get', 'difficulty'], 'double_black'], 6.8, 5.6],
-          'line-opacity': ['case', ['get', 'isClosed'], 0.35, 0.92],
+          'line-color': isDark ? 'rgba(9, 15, 26, 0.92)' : 'rgba(255, 255, 255, 0.96)',
+          'line-width': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            11.5,
+            4.5,
+            14.5,
+            ['case', ['==', ['get', 'difficulty'], 'double_black'], 7.6, 6.6],
+          ],
+          'line-opacity': ['case', ['get', 'isClosed'], 0.36, 0.95],
         },
       });
     }
@@ -219,19 +288,27 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
             'match',
             ['get', 'difficulty'],
             'green',
-            '#1F7A4C',
+            '#18794E',
             'blue',
-            '#1D5FA8',
+            '#1862B8',
             'red',
-            '#C8352B',
+            '#CE2D24',
             'black',
-            isDark ? '#2B313B' : '#141618',
+            isDark ? '#E2E8F0' : '#141618',
             'double_black',
-            isDark ? '#3B4252' : '#0B0C0E',
-            '#1D5FA8',
+            isDark ? '#F8FAFC' : '#090B0E',
+            '#1862B8',
           ],
-          'line-width': ['case', ['==', ['get', 'difficulty'], 'double_black'], 3.8, 3.1],
-          'line-opacity': 0.96,
+          'line-width': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            11.5,
+            2.4,
+            14.5,
+            ['case', ['==', ['get', 'difficulty'], 'double_black'], 4.3, 3.6],
+          ],
+          'line-opacity': 0.98,
         },
       });
     }
@@ -244,10 +321,10 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         filter: ['all', ['==', ['get', 'isClosed'], false], ['==', ['get', 'isYellow'], true]],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#B8860B',
-          'line-width': 3.1,
-          'line-dasharray': [2.6, 1.8],
-          'line-opacity': 0.95,
+          'line-color': '#C2850A',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 11.5, 2.3, 14.5, 3.5],
+          'line-dasharray': [2.4, 1.7],
+          'line-opacity': 0.96,
         },
       });
     }
@@ -261,9 +338,9 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': ['case', ['==', ['get', 'status'], 'wind_hold'], '#B4690E', '#94A3B8'],
-          'line-width': 2.4,
+          'line-width': 2.6,
           'line-dasharray': [2, 2],
-          'line-opacity': 0.48,
+          'line-opacity': 0.52,
         },
       });
     }
@@ -275,9 +352,9 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         source: SOURCE_IDS.lifts,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': isDark ? 'rgba(15, 19, 24, 0.85)' : 'rgba(255, 255, 255, 0.9)',
-          'line-width': 4.4,
-          'line-opacity': ['case', ['==', ['get', 'status'], 'closed'], 0.3, 0.85],
+          'line-color': isDark ? 'rgba(12, 18, 28, 0.88)' : 'rgba(255, 255, 255, 0.94)',
+          'line-width': 4.8,
+          'line-opacity': ['case', ['==', ['get', 'status'], 'closed'], 0.34, 0.9],
         },
       });
     }
@@ -291,8 +368,8 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         layout: { 'line-cap': 'butt', 'line-join': 'round' },
         paint: {
           'line-color': isDark ? '#CBD5E1' : '#1E293B',
-          'line-width': 2.3,
-          'line-opacity': 0.94,
+          'line-width': 2.5,
+          'line-opacity': 0.96,
         },
       });
     }
@@ -305,10 +382,10 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         filter: ['!=', ['get', 'status'], 'open'],
         layout: { 'line-cap': 'butt', 'line-join': 'round' },
         paint: {
-          'line-color': ['case', ['==', ['get', 'status'], 'wind_hold'], '#B4690E', '#94A3B8'],
-          'line-width': 2.2,
+          'line-color': ['case', ['==', ['get', 'status'], 'wind_hold'], '#D97706', '#94A3B8'],
+          'line-width': 2.5,
           'line-dasharray': [2.4, 2],
-          'line-opacity': ['case', ['==', ['get', 'status'], 'wind_hold'], 0.84, 0.42],
+          'line-opacity': ['case', ['==', ['get', 'status'], 'wind_hold'], 0.92, 0.45],
         },
       });
     }
@@ -323,25 +400,25 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
           'line-color': [
             'case',
             ['==', ['get', 'status'], 'wind_hold'],
-            '#B4690E',
+            '#D97706',
             ['!=', ['get', 'status'], 'open'],
             '#94A3B8',
             isDark ? '#E2E8F0' : '#1E293B',
           ],
-          'line-width': ['case', ['==', ['get', 'tickKind'], 'terminal'], 2.7, 1.85],
+          'line-width': ['case', ['==', ['get', 'tickKind'], 'terminal'], 2.8, 1.9],
           'line-opacity': [
             'case',
             ['==', ['get', 'status'], 'open'],
             0.94,
             ['==', ['get', 'status'], 'wind_hold'],
-            0.84,
-            0.42,
+            0.9,
+            0.44,
           ],
         },
       });
     }
 
-    // Wide 16px glove-friendly transparent touch hit corridors for pistes & lifts
+    // Wide 18px glove-friendly transparent touch hit corridors for pistes & lifts
     if (!map.getLayer('pistes-hit-area')) {
       map.addLayer({
         id: 'pistes-hit-area',
@@ -350,7 +427,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': '#000000',
-          'line-width': 16,
+          'line-width': 18,
           'line-opacity': 0.005,
         },
       });
@@ -364,7 +441,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': '#000000',
-          'line-width': 16,
+          'line-width': 18,
           'line-opacity': 0.005,
         },
       });
@@ -377,10 +454,10 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         source: SOURCE_IDS.intercept,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#1F7A4C',
-          'line-width': 9,
+          'line-color': '#18794E',
+          'line-width': 10,
           'line-blur': 3,
-          'line-opacity': 0.25,
+          'line-opacity': 0.3,
         },
       });
     }
@@ -392,10 +469,10 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         source: SOURCE_IDS.intercept,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#1F7A4C',
-          'line-width': 4,
+          'line-color': '#18794E',
+          'line-width': 4.4,
           'line-dasharray': [2.2, 1.5],
-          'line-opacity': 0.95,
+          'line-opacity': 0.98,
         },
       });
     }
@@ -407,10 +484,10 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         source: SOURCE_IDS.activeRoute,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': isDark ? '#4A8FE7' : '#1D5FA8',
-          'line-width': ['case', ['get', 'isActiveStep'], 14, 10],
+          'line-color': isDark ? '#60A5FA' : '#1D5FA8',
+          'line-width': ['case', ['get', 'isActiveStep'], 16, 11],
           'line-blur': 4,
-          'line-opacity': ['case', ['get', 'isActiveStep'], 0.42, 0.24],
+          'line-opacity': ['case', ['get', 'isActiveStep'], 0.48, 0.28],
         },
       });
     }
@@ -422,8 +499,8 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         source: SOURCE_IDS.activeRoute,
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': isDark ? '#4A8FE7' : '#1D5FA8',
-          'line-width': ['case', ['get', 'isActiveStep'], 5.4, 3.8],
+          'line-color': isDark ? '#60A5FA' : '#1D5FA8',
+          'line-width': ['case', ['get', 'isActiveStep'], 6, 4.2],
           'line-opacity': 0.98,
         },
       });
@@ -437,8 +514,8 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         filter: ['==', ['get', 'segment'], 'full'],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': isDark ? 'rgba(74, 143, 231, 0.34)' : 'rgba(29, 95, 168, 0.28)',
-          'line-width': 3,
+          'line-color': isDark ? 'rgba(96, 165, 250, 0.36)' : 'rgba(29, 95, 168, 0.3)',
+          'line-width': 3.2,
         },
       });
     }
@@ -451,12 +528,39 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         filter: ['==', ['get', 'segment'], 'travelled'],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': isDark ? '#4A8FE7' : '#1D5FA8',
-          'line-width': 4.5,
+          'line-color': isDark ? '#60A5FA' : '#1D5FA8',
+          'line-width': 4.8,
         },
       });
     }
 
+    // POI dots (restaurants, viewpoints, patrol, restrooms)
+    if (!map.getLayer('pois-circles')) {
+      map.addLayer({
+        id: 'pois-circles',
+        type: 'circle',
+        source: SOURCE_IDS.pois,
+        minzoom: 12.1,
+        paint: {
+          'circle-radius': ['case', ['get', 'isSelected'], 7.2, 5.2],
+          'circle-color': [
+            'match',
+            ['get', 'kind'],
+            'restaurant',
+            '#18794E',
+            'patrol',
+            '#B91C1C',
+            'viewpoint',
+            '#1862B8',
+            '#475569',
+          ],
+          'circle-stroke-color': isDark ? '#0D141F' : '#FFFFFF',
+          'circle-stroke-width': 1.8,
+        },
+      });
+    }
+
+    // Station, junction, village & summit circles
     if (!map.getLayer('nodes-circles')) {
       map.addLayer({
         id: 'nodes-circles',
@@ -464,21 +568,221 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         source: SOURCE_IDS.nodes,
         paint: {
           'circle-radius': [
-            'match',
-            ['get', 'kind'],
-            'summit',
-            5.8,
-            'village',
-            5.8,
-            'hut',
-            5,
-            4,
+            'case',
+            ['get', 'isSelected'],
+            7.8,
+            ['match', ['get', 'kind'], 'summit', 6.2, 'village', 6.2, 'hut', 5.2, 4.3],
           ],
-          'circle-color': isDark ? '#1E252F' : '#FFFFFF',
-          'circle-stroke-color': isDark ? '#F4F6F9' : '#101418',
-          'circle-stroke-width': 1.9,
+          'circle-color': [
+            'case',
+            ['get', 'isSelected'],
+            isDark ? '#60A5FA' : '#1862B8',
+            isDark ? '#1E293B' : '#FFFFFF',
+          ],
+          'circle-stroke-color': isDark ? '#F8FAFC' : '#0F172A',
+          'circle-stroke-width': ['case', ['get', 'isSelected'], 2.4, 2.0],
         },
       });
+    }
+
+    // GPU Collision-Managed Symbol Layers (when online vector glyphs are active)
+    if (hasGlyphs) {
+      // 1. Downhill directional flow chevrons along pistes
+      if (!map.getLayer('pistes-arrows')) {
+        map.addLayer({
+          id: 'pistes-arrows',
+          type: 'symbol',
+          source: SOURCE_IDS.pistes,
+          minzoom: 12.2,
+          filter: ['==', ['get', 'isClosed'], false],
+          layout: {
+            'symbol-placement': 'line',
+            'symbol-spacing': 140,
+            'symbol-sort-key': 22,
+            'text-field': '▸',
+            'text-font': ['Noto Sans Bold'],
+            'text-size': 13,
+            'text-keep-upright': false,
+            'text-rotation-alignment': 'map',
+            'text-padding': 4,
+          },
+          paint: {
+            'text-color': [
+              'match',
+              ['get', 'difficulty'],
+              'green',
+              '#14693D',
+              'blue',
+              '#14539E',
+              'red',
+              '#B91C1C',
+              'yellow',
+              '#A16207',
+              isDark ? '#F1F5F9' : '#0F172A',
+            ],
+            'text-halo-color': haloColor,
+            'text-halo-width': 1.6,
+          },
+        });
+      }
+
+      // 2. Piste number & trail name labels along slopes
+      if (!map.getLayer('pistes-labels')) {
+        map.addLayer({
+          id: 'pistes-labels',
+          type: 'symbol',
+          source: SOURCE_IDS.pistes,
+          minzoom: 11.8,
+          layout: {
+            'symbol-placement': 'line',
+            'symbol-spacing': 240,
+            'symbol-sort-key': 14,
+            'text-field': ['get', 'displayLabel'],
+            'text-font': ['Noto Sans Bold'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 11.8, 10.5, 15, 12.5],
+            'text-max-angle': 35,
+            'text-padding': 8,
+          },
+          paint: {
+            'text-color': [
+              'match',
+              ['get', 'difficulty'],
+              'green',
+              isDark ? '#4ADE80' : '#14693D',
+              'blue',
+              isDark ? '#60A5FA' : '#14539E',
+              'red',
+              isDark ? '#F87171' : '#B91C1C',
+              'yellow',
+              isDark ? '#FBBF24' : '#9A6B04',
+              isDark ? '#F8FAFC' : '#0F172A',
+            ],
+            'text-halo-color': haloColor,
+            'text-halo-width': 2.2,
+          },
+        });
+      }
+
+      // 3. Lift names & live queue badges along lift cables
+      if (!map.getLayer('lifts-labels')) {
+        map.addLayer({
+          id: 'lifts-labels',
+          type: 'symbol',
+          source: SOURCE_IDS.lifts,
+          minzoom: 11.8,
+          layout: {
+            'symbol-placement': 'line',
+            'symbol-spacing': 280,
+            'symbol-sort-key': 12,
+            'text-field': ['get', 'displayLabel'],
+            'text-font': ['Noto Sans Bold'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 11.8, 10.5, 15, 12],
+            'text-max-angle': 30,
+            'text-padding': 10,
+          },
+          paint: {
+            'text-color': [
+              'case',
+              ['==', ['get', 'status'], 'wind_hold'],
+              isDark ? '#FBBF24' : '#B45309',
+              isDark ? '#E2E8F0' : '#1E293B',
+            ],
+            'text-halo-color': haloColor,
+            'text-halo-width': 2.2,
+          },
+        });
+      }
+
+      // 4. Mountain Places (restaurants, viewpoints, patrol, restrooms)
+      if (!map.getLayer('pois-labels')) {
+        map.addLayer({
+          id: 'pois-labels',
+          type: 'symbol',
+          source: SOURCE_IDS.pois,
+          minzoom: 12.5,
+          layout: {
+            'symbol-sort-key': ['get', 'sortKey'],
+            'text-field': ['get', 'label'],
+            'text-font': ['Noto Sans Bold'],
+            'text-size': 10.5,
+            'text-variable-anchor': ['left', 'right', 'top', 'bottom'],
+            'text-radial-offset': 0.72,
+            'text-padding': 6,
+            'text-max-width': 11,
+          },
+          paint: {
+            'text-color': [
+              'match',
+              ['get', 'kind'],
+              'restaurant',
+              isDark ? '#86EFAC' : '#14532D',
+              'patrol',
+              isDark ? '#FCA5A5' : '#991B1B',
+              'viewpoint',
+              isDark ? '#93C5FD' : '#1E3A8A',
+              isDark ? '#CBD5E1' : '#334155',
+            ],
+            'text-halo-color': haloColor,
+            'text-halo-width': 2.0,
+          },
+        });
+      }
+
+      // 5. Named Mountain Hubs, Villages, Lift Tops & Summits
+      if (!map.getLayer('nodes-labels')) {
+        map.addLayer({
+          id: 'nodes-labels',
+          type: 'symbol',
+          source: SOURCE_IDS.nodes,
+          minzoom: 10.8,
+          layout: {
+            'symbol-sort-key': ['get', 'sortKey'],
+            'text-field': ['get', 'label'],
+            'text-font': ['Noto Sans Bold'],
+            'text-size': [
+              'case',
+              ['get', 'isMajor'],
+              ['interpolate', ['linear'], ['zoom'], 11, 11.5, 14.5, 13],
+              ['interpolate', ['linear'], ['zoom'], 12, 10.5, 14.5, 11.8],
+            ],
+            'text-line-height': 1.15,
+            'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+            'text-radial-offset': 0.78,
+            'text-padding': 8,
+            'text-max-width': 11,
+          },
+          paint: {
+            'text-color': isDark ? '#F8FAFC' : '#0F172A',
+            'text-halo-color': haloColor,
+            'text-halo-width': 2.3,
+          },
+        });
+      }
+
+      // 6. Primary Resort Peaks (highest collision priority on 3D summits)
+      if (!map.getLayer('peaks-labels')) {
+        map.addLayer({
+          id: 'peaks-labels',
+          type: 'symbol',
+          source: SOURCE_IDS.peaks,
+          minzoom: 10.2,
+          layout: {
+            'symbol-sort-key': 1,
+            'text-field': ['get', 'label'],
+            'text-font': ['Noto Sans Bold'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 10.5, 11.5, 14.5, 13.5],
+            'text-line-height': 1.15,
+            'text-anchor': 'bottom',
+            'text-offset': [0, -0.3],
+            'text-padding': 12,
+          },
+          paint: {
+            'text-color': isDark ? '#F8FAFC' : '#0F172A',
+            'text-halo-color': haloColor,
+            'text-halo-width': 2.5,
+          },
+        });
+      }
     }
   };
 
@@ -490,16 +794,19 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     const containerRect = container.getBoundingClientRect();
     if (containerRect.width === 0 || containerRect.height === 0) return;
 
+    const pad = mapPaddingRef.current;
     const safeTop =
-      containerRect.height > 280 ? Math.max(68, topHudOffsetPxRef.current ?? 68) : 8;
-    const safeBottom = containerRect.height > 280 ? 88 : 8;
-    const safeLeft = 18;
-    const safeRight = 18;
+      containerRect.height > 280
+        ? Math.max(60, topHudOffsetPxRef.current ?? 60, pad?.top ?? 0)
+        : 8;
+    const safeBottom =
+      containerRect.height > 280 ? Math.max(76, pad?.bottom ? Math.min(pad.bottom, 160) : 76) : 8;
+    const safeLeft = Math.max(14, pad?.left ? Math.min(pad.left, 400) : 14);
+    const safeRight = 14;
 
     const sorted = [...markersRef.current].sort((a, b) => a.priority - b.priority);
     const placed: BoxRect[] = [];
 
-    // First pass: quick projection cull + reset display for in-bounds candidates
     for (const entry of sorted) {
       const pt = map.project(entry.lngLat);
       if (
@@ -514,14 +821,12 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
       }
     }
 
-    // Second pass: exact bounding-box edge clip & collision decluttering
     for (const entry of sorted) {
       if (entry.element.style.display === 'none') continue;
 
       const rect = entry.element.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
 
-      // Cull any marker whose label/box clips outside the safe HUD-cleared viewport bounds
       if (
         rect.left < containerRect.left + safeLeft ||
         rect.right > containerRect.right - safeRight ||
@@ -558,7 +863,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     });
   };
 
-  // Initialize MapLibre GL JS v5 instance
+  // Initialize MapLibre GL JS v5 instance with 3D DEM Terrain & Up-Mountain Framing
   useEffect(() => {
     if (webglFailed || !containerRef.current) return;
 
@@ -566,12 +871,19 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     try {
       map = new maplibregl.Map({
         container: containerRef.current,
-        style: buildWinterStyle({ theme, graph, showOnlineTerrain }),
+        style: buildWinterStyle({
+          theme,
+          is3D,
+          unitSystem,
+          offlineMode,
+          showOnlineTerrain,
+          graph,
+        }),
         center: graph.summary.center,
-        zoom: 13.4,
-        pitch: is3D ? 56 : 0,
-        bearing: is3D ? -18 : 0,
-        maxPitch: 60,
+        zoom: resortZoom,
+        pitch: is3D ? DEFAULT_3D_PITCH : 0,
+        bearing: is3D ? resortBearing3D : 0,
+        maxPitch: 78,
         attributionControl: false,
       });
     } catch {
@@ -580,17 +892,28 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     }
 
     mapRef.current = map;
+    lastStyleSigRef.current = `${theme}|${unitSystem}|${useOnlineCartography ? 'online' : graph.summary.id}`;
 
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
 
-    // Silent error handler so optional online terrain tiles never crash or spam offline
+    // Silent error handler so optional online tiles never crash when offline
     map.on('error', () => {
-      // Intentionally swallowed to maintain zero-error offline mode
+      // Intentionally swallowed for resilient offline transitions
     });
 
     map.on('style.load', () => {
       styleReadyRef.current = true;
       attachOverlayLayers(map);
+      if (pendingResortJumpRef.current) {
+        pendingResortJumpRef.current = false;
+        map.jumpTo({
+          center: graphRef.current.summary.center,
+          zoom: resortZoomRef.current,
+          pitch: is3DRef.current ? DEFAULT_3D_PITCH : 0,
+          bearing: is3DRef.current ? resortBearing3DRef.current : 0,
+          padding: mapPaddingRef.current ?? { top: 64, right: 24, bottom: 68, left: 24 },
+        });
+      }
       scheduleDeclutter();
     });
 
@@ -605,22 +928,45 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     map.on('zoom', scheduleDeclutter);
     map.on('resize', scheduleDeclutter);
 
-    // Unified glove-friendly hit resolution: station nodes first, then 16px lift/piste corridors
+    // Unified glove-friendly hit resolution: POIs -> stations -> 18px lift/piste corridors
     map.on('click', (e) => {
       if (!styleReadyRef.current) return;
 
-      if (onSelectNodeRef.current && map.getLayer('nodes-circles')) {
-        const nodeFeatures = map.queryRenderedFeatures(e.point, { layers: ['nodes-circles'] });
+      const poiLayers = ['pois-circles', 'pois-labels'].filter((id) => Boolean(map.getLayer(id)));
+      if (poiLayers.length > 0 && onSelectPoiRef.current) {
+        const poiFeatures = map.queryRenderedFeatures(e.point, { layers: poiLayers });
+        const poiId = poiFeatures[0]?.properties?.id as string | undefined;
+        if (poiId) {
+          const foundPoi = graphRef.current.pois.find((p) => p.id === poiId);
+          if (foundPoi) {
+            onSelectPoiRef.current(foundPoi);
+            return;
+          }
+        }
+      }
+
+      const nodeLayers = ['nodes-circles', 'nodes-labels'].filter((id) =>
+        Boolean(map.getLayer(id)),
+      );
+      if (nodeLayers.length > 0 && (onInspectNodeRef.current || onSelectNodeRef.current)) {
+        const nodeFeatures = map.queryRenderedFeatures(e.point, { layers: nodeLayers });
         const nodeId = nodeFeatures[0]?.properties?.id as string | undefined;
         if (nodeId) {
-          onSelectNodeRef.current(nodeId);
+          if (onInspectNodeRef.current) {
+            onInspectNodeRef.current(nodeId);
+          } else {
+            onSelectNodeRef.current?.(nodeId);
+          }
           return;
         }
       }
 
-      const edgeHitLayers = ['lifts-hit-area', 'pistes-hit-area'].filter((layerId) =>
-        Boolean(map.getLayer(layerId)),
-      );
+      const edgeHitLayers = [
+        'lifts-labels',
+        'pistes-labels',
+        'lifts-hit-area',
+        'pistes-hit-area',
+      ].filter((layerId) => Boolean(map.getLayer(layerId)));
       if (edgeHitLayers.length > 0 && onSelectEdgeRef.current) {
         const edgeFeatures = map.queryRenderedFeatures(e.point, { layers: edgeHitLayers });
         const edgeId = edgeFeatures[0]?.properties?.id as string | undefined;
@@ -632,9 +978,16 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
 
     map.on('mousemove', (e) => {
       if (!styleReadyRef.current) return;
-      const interactiveLayers = ['nodes-circles', 'lifts-hit-area', 'pistes-hit-area'].filter(
-        (layerId) => Boolean(map.getLayer(layerId)),
-      );
+      const interactiveLayers = [
+        'pois-circles',
+        'pois-labels',
+        'nodes-circles',
+        'nodes-labels',
+        'lifts-labels',
+        'pistes-labels',
+        'lifts-hit-area',
+        'pistes-hit-area',
+      ].filter((layerId) => Boolean(map.getLayer(layerId)));
       if (interactiveLayers.length === 0) return;
       const hovered = map.queryRenderedFeatures(e.point, { layers: interactiveLayers });
       map.getCanvas().style.cursor = hovered.length > 0 ? 'pointer' : '';
@@ -654,27 +1007,62 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webglFailed]);
 
-  // Rebuild style when theme, showOnlineTerrain, or resort changes
+  // Rebuild style ONLY when theme, unitSystem, or online/offline cartography mode changes
+  const styleSignature = `${theme}|${unitSystem}|${useOnlineCartography ? 'online' : graph.summary.id}`;
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    if (lastStyleSigRef.current === styleSignature) return;
+    lastStyleSigRef.current = styleSignature;
 
     styleReadyRef.current = false;
-    map.setStyle(buildWinterStyle({ theme, graph, showOnlineTerrain }));
+    map.setStyle(
+      buildWinterStyle({
+        theme,
+        is3D: is3DRef.current,
+        unitSystem,
+        offlineMode,
+        showOnlineTerrain,
+        graph,
+      }),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [styleSignature]);
 
-    if (lastResortIdRef.current !== graph.summary.id) {
-      lastResortIdRef.current = graph.summary.id;
-      lastFramedStepKeyRef.current = null;
-      map.flyTo({
-        center: graph.summary.center,
-        zoom: 13.4,
-        pitch: is3DRef.current ? 56 : 0,
-        bearing: is3DRef.current ? -18 : 0,
-        duration: 900,
-        essential: true,
-      });
+  const pendingResortJumpRef = useRef(false);
+
+  // Move camera immediately when switching resorts so global 3D DEM & vector tiles frame the new massif
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (lastResortIdRef.current === graph.summary.id) return;
+
+    lastResortIdRef.current = graph.summary.id;
+    lastFramedStepKeyRef.current = null;
+    if (!styleReadyRef.current) {
+      pendingResortJumpRef.current = true;
     }
-  }, [theme, showOnlineTerrain, graph]);
+    map.jumpTo({
+      center: graph.summary.center,
+      zoom: resortZoom,
+      pitch: is3DRef.current ? DEFAULT_3D_PITCH : 0,
+      bearing: is3DRef.current ? resortBearing3D : 0,
+      padding: mapPaddingRef.current ?? { top: 64, right: 24, bottom: 68, left: 24 },
+    });
+    scheduleDeclutter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [graph.summary.id, resortZoom, resortBearing3D]);
+
+  // Apply non-overlapping camera padding whenever peripheral drawers or sheets open/close
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapPadding) return;
+    if (!map.isMoving()) {
+      map.setPadding(mapPadding);
+    }
+    scheduleDeclutter();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapPadding?.top, mapPadding?.right, mapPadding?.bottom, mapPadding?.left]);
 
   // 60fps GeoJSON source updates without style reload
   useEffect(() => {
@@ -691,6 +1079,8 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     update(SOURCE_IDS.liftTicks, geojsonData.liftTicks);
     update(SOURCE_IDS.selectedEdge, geojsonData.selectedEdge);
     update(SOURCE_IDS.nodes, geojsonData.nodes);
+    update(SOURCE_IDS.peaks, geojsonData.peaks);
+    update(SOURCE_IDS.pois, geojsonData.pois);
     update(SOURCE_IDS.activeRoute, geojsonData.activeRoute);
     update(SOURCE_IDS.intercept, geojsonData.intercept);
     update(SOURCE_IDS.replay, geojsonData.replay);
@@ -703,14 +1093,24 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [topHudOffsetPx]);
 
-  // Smooth 2D / 3D pitch transition
+  // Instant 2D / 3D terrain mesh + pitch transition without reloading tiles
+  const prevIs3DRef = useRef(is3D);
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    if (prevIs3DRef.current === is3D) return;
+    prevIs3DRef.current = is3D;
+
+    if (styleReadyRef.current && map.getSource('terrain-dem')) {
+      map.setTerrain(
+        is3D ? { source: 'terrain-dem', exaggeration: DEFAULT_TERRAIN_EXAGGERATION } : null,
+      );
+    }
     map.easeTo({
-      pitch: is3D ? 56 : 0,
-      bearing: is3D ? -18 : 0,
-      duration: 550,
+      pitch: is3D ? DEFAULT_3D_PITCH : 0,
+      bearing: is3D ? resortBearing3DRef.current : 0,
+      duration: 600,
+      essential: true,
     });
   }, [is3D]);
 
@@ -721,13 +1121,14 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     focusOverrideAtRef.current = Date.now();
     map.flyTo({
       center: [focusTarget.lng, focusTarget.lat],
-      zoom: focusTarget.zoom ?? 15.2,
+      zoom: focusTarget.zoom ?? 14.8,
+      padding: mapPaddingRef.current ?? { top: 56, right: 20, bottom: 68, left: 20 },
       duration: 700,
       essential: true,
     });
   }, [focusTarget]);
 
-  // Smooth 3D route camera framing when active route step changes (unless focusTarget just overrode it)
+  // Smooth 3D route camera framing when active route step changes
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !activeRoute?.found || activeRoute.steps.length === 0) {
@@ -750,14 +1151,16 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
 
     map.easeTo({
       center: midpoint,
-      zoom: Math.max(map.getZoom(), 14.1),
-      pitch: is3DRef.current ? 56 : 0,
+      zoom: Math.max(map.getZoom(), 13.9),
+      pitch: is3DRef.current ? DEFAULT_3D_PITCH : 0,
+      padding: mapPaddingRef.current ?? { top: 64, right: 24, bottom: 80, left: 24 },
       duration: 650,
       essential: true,
     });
   }, [activeRoute, activeStepIndex]);
 
-  // Sync crisp HTML MapLibre Markers (zero external glyph PBF dependency)
+  // Sync compact live tactical HTML markers (Riders, GPS Puck, Meetup Pins, Intercept, Replay)
+  // Static geography (pistes, lifts, stations, peaks, POIs) uses GPU symbol collision above!
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -803,7 +1206,11 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
       const rNode = nodeById.get(interceptResult.rendezvousNodeId);
       if (rNode) {
         addManaged(
-          createInterceptRendezvousElement(interceptResult, onSelectNode, theme),
+          createInterceptRendezvousElement(
+            interceptResult,
+            onInspectNode ?? onSelectNode,
+            theme,
+          ),
           [rNode.lng, rNode.lat],
           3,
           { anchor: 'bottom', offset: [0, -10] },
@@ -814,7 +1221,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     // Smart Meetup pins (priority 4)
     for (const pin of meetupPins) {
       addManaged(
-        createMeetupMarkerElement(pin, theme, onSelectNode),
+        createMeetupMarkerElement(pin, theme, onInspectNode ?? onSelectNode),
         [pin.lng, pin.lat],
         4,
         { anchor: 'bottom' },
@@ -831,34 +1238,21 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
       );
     }
 
-    // Mountain huts / restrooms / viewpoints / patrol POIs (priority 6)
-    for (const poi of graph.pois) {
-      addManaged(
-        createPoiMarkerElement(poi, selectedPoiId === poi.id, theme, onSelectPoi),
-        [poi.lng, poi.lat],
-        6,
-        { anchor: 'bottom', offset: [0, -6] },
-      );
-    }
-
-    // Lift wait badges at lift bases (priority 7)
-    for (const est of Object.values(waitEstimates)) {
-      const lift = graph.edges.find((e) => e.id === est.liftId);
-      const baseNode = lift ? nodeById.get(lift.fromNodeId) : undefined;
-      if (!baseNode) continue;
-      addManaged(
-        createWaitBadgeElement(est, theme, onSelectNode, baseNode.id),
-        [baseNode.lng, baseNode.lat],
-        7,
-        { anchor: 'left', offset: [10, -8] },
-      );
-    }
-
-    // Peak labels (priority 8)
-    for (const peak of graph.peaks) {
-      addManaged(createPeakLabelElement(peak, theme, unitSystem), [peak.lng, peak.lat], 8, {
-        anchor: 'bottom',
-      });
+    // Offline-only fallback labels when remote font glyphs are disabled
+    if (!useOnlineCartography) {
+      for (const poi of graph.pois.filter((p) => p.kind === 'restaurant' || p.kind === 'patrol')) {
+        addManaged(
+          createPoiMarkerElement(poi, selectedPoiId === poi.id, theme, onSelectPoi),
+          [poi.lng, poi.lat],
+          6,
+          { anchor: 'bottom', offset: [0, -6] },
+        );
+      }
+      for (const peak of graph.peaks) {
+        addManaged(createPeakLabelElement(peak, theme, unitSystem), [peak.lng, peak.lat], 7, {
+          anchor: 'bottom',
+        });
+      }
     }
 
     markersRef.current = nextMarkers;
@@ -869,10 +1263,9 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     graph.nodes,
     graph.peaks,
     graph.pois,
-    graph.edges,
     theme,
     unitSystem,
-    waitEstimates,
+    useOnlineCartography,
     selectedPoiId,
     meetupPins,
     interceptResult,
@@ -881,6 +1274,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     replayTrack,
     replayIndex,
     onSelectNode,
+    onInspectNode,
     onSelectPoi,
     onSelectMember,
   ]);
@@ -892,10 +1286,10 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
   return (
     <div
       ref={containerRef}
-      className="relative w-full h-full overflow-hidden"
+      className="relative h-full w-full overflow-hidden"
       data-testid="alpine-map-stage"
       data-stage="true"
-      aria-label={`${graph.summary.name} Alpine Map`}
+      aria-label={`${graph.summary.name} 3D Alpine Trail Map`}
     />
   );
 };

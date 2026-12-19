@@ -171,7 +171,7 @@ export function MountainDrawer({
   return (
     <aside
       aria-label="Mountain operations, weather, places, and offline packs"
-      className="pointer-events-auto fixed inset-x-0 bottom-20 z-30 mx-auto max-h-[72vh] w-[min(96vw,580px)] overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-4 shadow-xl"
+      className="pointer-events-auto fixed inset-x-2 bottom-[4.55rem] z-30 mx-auto max-h-[46vh] max-w-lg overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-xl backdrop-blur-md lg:inset-x-auto lg:bottom-[4.75rem] lg:left-4 lg:top-[4.5rem] lg:mx-0 lg:max-h-none lg:w-[372px]"
     >
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">

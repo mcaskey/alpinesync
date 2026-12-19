@@ -66,9 +66,13 @@ function MainExperience() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [is3D, setIs3D] = useState(true);
   const [unitSystem, setUnitSystem] = useState<UnitSystem>(() => loadUnitSystem());
-  const [showOnlineTerrain, setShowOnlineTerrain] = useState(false);
+  const [showOnlineTerrain, setShowOnlineTerrain] = useState(true);
   const [offlineMode, setOfflineMode] = useState(false);
   const [clockTestActive, setClockTestActive] = useState(false);
+  const [dismissedAlertId, setDismissedAlertId] = useState<string | null>(null);
+  const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
   const [tweaksVisible, setTweaksVisible] = useState(() => {
     if (typeof window === 'undefined') return false;
     return new URLSearchParams(window.location.search).get('tweaks') === '1';
@@ -98,6 +102,7 @@ function MainExperience() {
   const [selectedPoiId, setSelectedPoiId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
   // Route, Tour & Intercept State
   const [originNodeId, setOriginNodeId] = useState<string>(() => graph.nodes[0]?.id ?? '');
@@ -149,10 +154,16 @@ function MainExperience() {
     });
   }, []);
 
-  // Sync theme to document root
+  // Sync theme to document root & track responsive breakpoint for camera padding
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    const onResize = () => setIsDesktopViewport(window.innerWidth >= 1024);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Keyboard shortcut Shift+T for TweaksBar
   useEffect(() => {
@@ -220,29 +231,33 @@ function MainExperience() {
     });
   }, [offlineMode]);
 
-  // Load active resort graph
+  const handleSelectResort = useCallback((nextId: string) => {
+    const immediateGraph = getResortGraph(nextId);
+    setActiveResortId(nextId);
+    setGraph(immediateGraph);
+    const firstNode = immediateGraph.nodes[0]?.id ?? '';
+    const targetNode =
+      immediateGraph.nodes[Math.min(3, immediateGraph.nodes.length - 1)]?.id ?? firstNode;
+    setOriginNodeId(firstNode);
+    setDestinationNodeId(targetNode);
+    setActiveRoute(null);
+    setInterceptResult(null);
+    setActiveStepIndex(0);
+    setIsTourPlaying(false);
+    setSelectedEdgeId(null);
+    setSelectedPoiId(null);
+    setSelectedMemberId(null);
+    setSelectedNodeId(null);
+    setDismissedAlertId(null);
+    setFocusTarget(null);
+  }, []);
+
+  // Refresh active resort pack in background when online or offline pack exists
   useEffect(() => {
     let cancelled = false;
     fetchResortPack(activeResortId, offlineMode).then((pack) => {
       if (cancelled) return;
       setGraph(pack.graph);
-      const firstNode = pack.graph.nodes[0]?.id ?? '';
-      const targetNode =
-        pack.graph.nodes[Math.min(3, pack.graph.nodes.length - 1)]?.id ?? firstNode;
-      setOriginNodeId(firstNode);
-      setDestinationNodeId(targetNode);
-      setActiveRoute(null);
-      setInterceptResult(null);
-      setActiveStepIndex(0);
-      setIsTourPlaying(false);
-      setSelectedEdgeId(null);
-      setSelectedPoiId(null);
-      setSelectedMemberId(null);
-      setFocusTarget({
-        lng: pack.graph.summary.center[0],
-        lat: pack.graph.summary.center[1],
-        zoom: 13.2,
-      });
     });
     return () => {
       cancelled = true;
@@ -465,6 +480,7 @@ function MainExperience() {
     setSelectedEdgeId(null);
     setSelectedPoiId(null);
     setSelectedMemberId(null);
+    setSelectedNodeId(null);
   }, []);
 
   const handleRouteToNode = useCallback(
@@ -673,29 +689,48 @@ function MainExperience() {
     setSelectedPoiId(poi.id);
     setSelectedEdgeId(null);
     setSelectedMemberId(null);
-    setFocusTarget({ lng: poi.lng, lat: poi.lat, zoom: 15 });
+    setSelectedNodeId(null);
+    setActiveTab('map');
+    setFocusTarget({ lng: poi.lng, lat: poi.lat, zoom: 14.8 });
   }, []);
 
   const handleSelectEdge = useCallback((edgeId: string) => {
     setSelectedEdgeId(edgeId);
     setSelectedPoiId(null);
     setSelectedMemberId(null);
+    setSelectedNodeId(null);
     setActiveTab('map');
   }, []);
+
+  const handleInspectNode = useCallback(
+    (nodeId: string) => {
+      setSelectedNodeId(nodeId);
+      setSelectedEdgeId(null);
+      setSelectedPoiId(null);
+      setSelectedMemberId(null);
+      const n = graph.nodes.find((item) => item.id === nodeId);
+      if (n) setFocusTarget({ lng: n.lng, lat: n.lat, zoom: 14.6 });
+      setActiveTab('map');
+    },
+    [graph.nodes],
+  );
 
   const handleSelectMember = useCallback(
     (memberId: string) => {
       setSelectedMemberId(memberId);
       setSelectedEdgeId(null);
       setSelectedPoiId(null);
+      setSelectedNodeId(null);
       const m = members.find((item) => item.id === memberId);
-      if (m) setFocusTarget({ lng: m.lng, lat: m.lat, zoom: 15 });
+      if (m) setFocusTarget({ lng: m.lng, lat: m.lat, zoom: 14.8 });
       setActiveTab('map');
     },
     [members],
   );
 
-  const primaryAlert = lastLiftAlerts[0] ?? null;
+  const rawAlert = lastLiftAlerts[0] ?? null;
+  const primaryAlert =
+    rawAlert && (clockTestActive || rawAlert.id !== dismissedAlertId) ? rawAlert : null;
 
   // Measure floating top HUD stack height dynamically for MapLibre marker collision clearance
   useEffect(() => {
@@ -734,16 +769,46 @@ function MainExperience() {
     () => (selectedMemberId ? members.find((m) => m.id === selectedMemberId) ?? null : null),
     [selectedMemberId, members],
   );
+  const selectedNode = useMemo(
+    () => (selectedNodeId ? graph.nodes.find((n) => n.id === selectedNodeId) ?? null : null),
+    [selectedNodeId, graph.nodes],
+  );
+  const hasInspectSelection = Boolean(
+    selectedEdge || selectedPoi || selectedMember || selectedNode,
+  );
+
+  const mapPadding = useMemo(() => {
+    const drawerOpen = activeTab !== 'map';
+    if (isDesktopViewport) {
+      return {
+        top: 64,
+        right: 24,
+        bottom: 68,
+        left: drawerOpen ? 404 : 24,
+      };
+    }
+    return {
+      top: Math.min(200, topHudOffsetPx),
+      right: 16,
+      bottom: drawerOpen ? 340 : hasInspectSelection ? 210 : 72,
+      left: 16,
+    };
+  }, [activeTab, isDesktopViewport, topHudOffsetPx, hasInspectSelection]);
+
+  // On mobile, hide floating top banners while a bottom drawer is open so top & bottom never squeeze the map
+  const showFloatingTopCards = isDesktopViewport || activeTab === 'map';
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[var(--color-bg-canvas)]">
-      {/* Full-bleed >= 80% Living Winter Map Stage */}
+      {/* Full-bleed >= 88% Living 3D Winter Map Stage */}
       <main className="absolute inset-0">
         <AlpineMapStage
           graph={graph}
           theme={theme}
           is3D={is3D}
           unitSystem={unitSystem}
+          offlineMode={offlineMode}
+          mapPadding={mapPadding}
           topHudOffsetPx={topHudOffsetPx}
           showOnlineTerrain={showOnlineTerrain}
           members={members}
@@ -759,7 +824,9 @@ function MainExperience() {
           focusTarget={focusTarget}
           selectedPoiId={selectedPoiId}
           selectedEdgeId={selectedEdgeId}
+          selectedNodeId={selectedNodeId}
           onSelectNode={(nodeId) => handleRouteToNode(nodeId)}
+          onInspectNode={handleInspectNode}
           onSelectEdge={handleSelectEdge}
           onSelectMember={handleSelectMember}
           onSelectPoi={handleSelectPoi}
@@ -775,7 +842,7 @@ function MainExperience() {
         theme={theme}
         is3D={is3D}
         unitSystem={unitSystem}
-        onSelectResort={(id) => setActiveResortId(id)}
+        onSelectResort={handleSelectResort}
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
         onToggle3D={() => setIs3D((v) => !v)}
         onOpenSos={handleOpenSos}
@@ -787,16 +854,26 @@ function MainExperience() {
         onSelectMember={handleSelectMember}
       />
 
-      {/* Floating Alert, Meetup Notification & Active Turn-by-Turn Stack */}
+      {/* Peripheral Floating Alert, Meetup Notification & Turn-by-Turn Stack (Left-Docked on Desktop) */}
       <div
         ref={topStackRef}
-        className="pointer-events-none fixed inset-x-0 top-20 z-20 flex flex-col gap-2 px-3"
+        className="pointer-events-none fixed inset-x-0 top-[4.15rem] z-20 flex flex-col gap-1.5 px-3 md:top-[4.45rem] md:px-4 lg:items-start"
       >
-        {primaryAlert && (
-          <LastLiftPill alert={primaryAlert} onRouteBack={handleRouteToNode} />
+        {showFloatingTopCards && activeTab === 'map' && primaryAlert && (
+          <LastLiftPill
+            alert={primaryAlert}
+            onRouteBack={handleRouteToNode}
+            onDismiss={() => {
+              if (clockTestActive) {
+                setClockTestActive(false);
+              } else {
+                setDismissedAlertId(primaryAlert.id);
+              }
+            }}
+          />
         )}
 
-        {toastMeetupPin && (
+        {showFloatingTopCards && activeTab === 'map' && toastMeetupPin && (
           <MeetupToast
             pin={toastMeetupPin}
             unitSystem={unitSystem}
@@ -808,13 +885,14 @@ function MainExperience() {
           />
         )}
 
-        {activeRoute && activeRoute.found && (
+        {showFloatingTopCards && activeTab === 'map' && activeRoute && activeRoute.found && (
           <TurnByTurnBanner
             route={activeRoute}
             stepIndex={activeStepIndex}
             unitSystem={unitSystem}
             voiceEnabled={voice.enabled}
             isTourPlaying={isTourPlaying}
+            compact={!isDesktopViewport && hasInspectSelection}
             onPrevStep={() => {
               setIsTourPlaying(false);
               setFocusTarget(null);
@@ -838,6 +916,41 @@ function MainExperience() {
         )}
       </div>
 
+      {/* Quiet Desktop Trail & 3D Terrain Key (Bottom-Left when no left panel/inspect card is active) */}
+      {activeTab === 'map' && !hasInspectSelection && (
+        <div
+          aria-label="Trail difficulty legend"
+          className="pointer-events-auto fixed bottom-3.5 left-4 z-20 hidden items-center gap-2.5 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 px-3 py-1.5 text-[11px] font-semibold text-[var(--color-ink-primary)] shadow-sm backdrop-blur-md xl:inline-flex"
+        >
+          <span className="inline-flex items-center gap-1">
+            <svg className="h-2 w-2 shrink-0" viewBox="0 0 8 8" aria-hidden="true">
+              <circle cx="4" cy="4" r="4" fill="#18794E" />
+            </svg>
+            Green
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <svg className="h-2 w-2 shrink-0" viewBox="0 0 8 8" aria-hidden="true">
+              <circle cx="4" cy="4" r="4" fill="#1862B8" />
+            </svg>
+            Blue
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <svg className="h-2 w-2 shrink-0" viewBox="0 0 8 8" aria-hidden="true">
+              <circle cx="4" cy="4" r="4" fill="#CE2D24" />
+            </svg>
+            Red
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <svg className="h-2 w-2 shrink-0" viewBox="0 0 8 8" aria-hidden="true">
+              <circle cx="4" cy="4" r="4" fill="currentColor" />
+            </svg>
+            Black
+          </span>
+          <span className="text-[var(--color-ink-muted)]">·</span>
+          <span className="text-[var(--color-ink-muted)]">{is3D ? '3D Relief' : '2D Topo'}</span>
+        </div>
+      )}
+
       {/* Contextual Map Inspection Glance Card (Map Tab Only) */}
       {activeTab === 'map' && (
         <MapInspectCard
@@ -847,6 +960,7 @@ function MainExperience() {
           selectedEdge={selectedEdge}
           selectedPoi={selectedPoi}
           selectedMember={selectedMember}
+          selectedNode={selectedNode}
           waitEstimates={waitEstimates}
           opsOverrides={opsOverrides}
           onClose={clearInspection}
@@ -958,7 +1072,10 @@ function MainExperience() {
         activeAlertsCount={lastLiftAlerts.length}
         onClose={() => setActiveTab('map')}
         onToggleUnits={handleToggleUnits}
-        onToggleClockTest={() => setClockTestActive((v) => !v)}
+        onToggleClockTest={() => {
+          setDismissedAlertId(null);
+          setClockTestActive((v) => !v);
+        }}
         onSimulateWindHold={handleSimulateWindHold}
         onSubmitWaitSample={handleSubmitWaitSample}
         onRouteToNode={handleRouteToNode}

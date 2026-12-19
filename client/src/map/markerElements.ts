@@ -136,8 +136,15 @@ export function createMemberMarkerElement(
   ].join(';');
 
   const label = document.createElement('span');
-  const etaSuffix = member.heading.etaMin > 0 ? ` · ${member.heading.etaMin}m` : '';
-  label.textContent = `${member.name.split(' ')[0]} · ${member.runOrLiftLabel}${etaSuffix}`;
+  const firstName = member.name.split(' ')[0];
+  const stateShort =
+    member.heading.state === 'riding_lift'
+      ? 'Lift'
+      : member.heading.state === 'descending'
+        ? 'Skiing'
+        : 'Stop';
+  const etaSuffix = member.heading.etaMin > 0 ? ` · ${member.heading.etaMin}m` : ` · ${stateShort}`;
+  label.textContent = `${firstName}${etaSuffix}`;
 
   chip.appendChild(dot);
   chip.appendChild(label);

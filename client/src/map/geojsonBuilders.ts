@@ -1,6 +1,7 @@
 import type {
   InterceptResult,
   LiftType,
+  LiftWaitEstimate,
   OpsStatus,
   PisteDifficulty,
   ResortGraph,
@@ -9,9 +10,9 @@ import type {
 } from '@alpinesync/core';
 
 export const PISTE_COLORS: Record<PisteDifficulty, string> = {
-  green: '#1F7A4C',
-  blue: '#1D5FA8',
-  red: '#C8352B',
+  green: '#18794E',
+  blue: '#1862B8',
+  red: '#CE2D24',
   black: '#141618',
   double_black: '#0B0C0E',
   yellow: '#B8860B',
@@ -106,6 +107,55 @@ export function getPolylineMidpoint(coordinates: [number, number][]): [number, n
   return coordinates[Math.floor(coordinates.length / 2)];
 }
 
+/**
+ * Computes an intelligent 3D camera bearing looking UP-MOUNTAIN from the lowest
+ * valley base/village toward the highest summit peak so slopes face the viewer
+ * and peaks rise dramatically against the horizon sky.
+ */
+export function computeUpMountainBearing(graph: ResortGraph): number {
+  const lowestNode = [...graph.nodes].sort((a, b) => a.elevationM - b.elevationM)[0];
+  const highestPeak = [...graph.peaks].sort((a, b) => b.elevationM - a.elevationM)[0];
+  const highestNode = [...graph.nodes].sort((a, b) => b.elevationM - a.elevationM)[0];
+
+  const from = lowestNode
+    ? { lng: lowestNode.lng, lat: lowestNode.lat }
+    : { lng: graph.summary.center[0], lat: graph.summary.center[1] - 0.02 };
+
+  const to =
+    highestPeak && (!highestNode || highestPeak.elevationM >= highestNode.elevationM)
+      ? { lng: highestPeak.lng, lat: highestPeak.lat }
+      : highestNode
+        ? { lng: highestNode.lng, lat: highestNode.lat }
+        : { lng: graph.summary.center[0], lat: graph.summary.center[1] + 0.02 };
+
+  const dLng = ((to.lng - from.lng) * Math.PI) / 180;
+  const lat1 = (from.lat * Math.PI) / 180;
+  const lat2 = (to.lat * Math.PI) / 180;
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  if (Math.abs(x) < 1e-6 && Math.abs(y) < 1e-6) return -18;
+
+  const deg = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+  return deg > 180 ? deg - 360 : deg;
+}
+
+export function formatCleanEdgeTitle(name: string, number?: string): string {
+  const trimmed = name
+    .replace(/^(?:Green|Blue|Red|Black|Double Black|Yellow)\s+#?\d*\s*[-·:]?\s*/i, '')
+    .trim();
+  const base = trimmed.length > 0 ? trimmed : name.trim();
+  if (!number) return base;
+  if (base.includes(`#${number}`)) return base;
+  return `#${number} ${base}`;
+}
+
+function formatElevLabel(elevationM: number, unitSystem: 'metric' | 'imperial'): string {
+  if (unitSystem === 'imperial') {
+    return `${Math.round(elevationM * 3.28084).toLocaleString('en-US')} ft`;
+  }
+  return `${Math.round(elevationM).toLocaleString('en-US')} m`;
+}
+
 export function buildPistesGeoJson(
   graph: ResortGraph,
   opsOverrides: Record<string, OpsStatus>,
@@ -117,15 +167,19 @@ export function buildPistesGeoJson(
       .map((edge) => {
         const status = opsOverrides[edge.id] ?? edge.status;
         const difficulty: PisteDifficulty = edge.difficulty ?? 'blue';
+        const isClosed = status === 'closed' || status === 'wind_hold';
+        const cleanTitle = formatCleanEdgeTitle(edge.name, edge.number);
+        const displayLabel = isClosed ? `${cleanTitle} (Closed)` : cleanTitle;
         return {
           type: 'Feature',
           properties: {
             id: edge.id,
             name: edge.name,
             number: edge.number ?? '',
+            displayLabel,
             difficulty,
             status,
-            isClosed: status === 'closed' || status === 'wind_hold',
+            isClosed,
             isGrooming: status === 'grooming',
             isYellow: difficulty === 'yellow',
             color: PISTE_COLORS[difficulty],
@@ -144,6 +198,7 @@ export function buildPistesGeoJson(
 export function buildLiftsGeoJson(
   graph: ResortGraph,
   opsOverrides: Record<string, OpsStatus>,
+  waitEstimates: Record<string, LiftWaitEstimate> = {},
 ): GeoJSON.FeatureCollection {
   return {
     type: 'FeatureCollection',
@@ -151,11 +206,21 @@ export function buildLiftsGeoJson(
       .filter((e) => e.kind === 'lift')
       .map((edge) => {
         const status = opsOverrides[edge.id] ?? edge.status;
+        const waitBadge = waitEstimates[edge.id]?.badge;
+        const statusSuffix =
+          status === 'wind_hold'
+            ? ' · Wind Hold'
+            : status === 'closed'
+              ? ' · Closed'
+              : waitBadge
+                ? ` · ${waitBadge}`
+                : '';
         return {
           type: 'Feature',
           properties: {
             id: edge.id,
             name: edge.name,
+            displayLabel: `▲ ${edge.name}${statusSuffix}`,
             liftType: edge.liftType ?? 'chairlift',
             status,
             fromNodeId: edge.fromNodeId,
@@ -185,10 +250,6 @@ function getPylonTickHalfMeters(liftType: LiftType): number {
   }
 }
 
-/**
- * Generates perpendicular mechanical lift cable cross-ticks & station terminal
- * crossbars so ski lifts/gondolas read unmistakably distinct from ski pistes.
- */
 export function buildLiftTicksGeoJson(
   graph: ResortGraph,
   opsOverrides: Record<string, OpsStatus>,
@@ -226,11 +287,9 @@ export function buildLiftTicksGeoJson(
       });
     };
 
-    // Base & top bullwheel terminal crossbars
     emitTick(0.03, 30, 'terminal');
     emitTick(0.97, 30, 'terminal');
 
-    // Interior mechanical cable cross-ticks spaced ~165m apart
     const interiorCount = Math.max(3, Math.min(14, Math.round(measured.totalM / 165)));
     const pylonHalfM = getPylonTickHalfMeters(liftType);
     for (let i = 1; i <= interiorCount; i++) {
@@ -277,23 +336,102 @@ export function buildSelectedEdgeGeoJson(
   };
 }
 
-export function buildNodesGeoJson(graph: ResortGraph): GeoJSON.FeatureCollection {
+export function buildNodesGeoJson(
+  graph: ResortGraph,
+  unitSystem: 'metric' | 'imperial' = 'metric',
+  selectedNodeId?: string | null,
+): GeoJSON.FeatureCollection {
   return {
     type: 'FeatureCollection',
-    features: graph.nodes.map((node) => ({
+    features: graph.nodes.map((node) => {
+      const isMajor = node.kind === 'summit' || node.kind === 'village';
+      const isMid = node.kind === 'hut' || node.kind === 'lift_top';
+      const sortKey = isMajor ? 2 : isMid ? 5 : 8;
+      const elevStr = formatElevLabel(node.elevationM, unitSystem);
+      const label = isMajor ? `${node.name}\n${elevStr}` : node.name;
+
+      return {
+        type: 'Feature',
+        properties: {
+          id: node.id,
+          name: node.name,
+          label,
+          kind: node.kind,
+          sector: node.sector,
+          elevationM: node.elevationM,
+          isMajor,
+          sortKey,
+          isSelected: node.id === selectedNodeId,
+        },
+        geometry: {
+          type: 'Point',
+          coordinates: [node.lng, node.lat],
+        },
+      };
+    }),
+  };
+}
+
+export function buildPeaksGeoJson(
+  graph: ResortGraph,
+  unitSystem: 'metric' | 'imperial' = 'metric',
+): GeoJSON.FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: graph.peaks.map((peak, idx) => ({
       type: 'Feature',
       properties: {
-        id: node.id,
-        name: node.name,
-        kind: node.kind,
-        sector: node.sector,
-        elevationM: node.elevationM,
+        id: `peak-${idx}`,
+        name: peak.name,
+        elevationM: peak.elevationM,
+        label: `▲ ${peak.name}\n${formatElevLabel(peak.elevationM, unitSystem)}`,
       },
       geometry: {
         type: 'Point',
-        coordinates: [node.lng, node.lat],
+        coordinates: [peak.lng, peak.lat],
       },
     })),
+  };
+}
+
+export function buildPoisGeoJson(
+  graph: ResortGraph,
+  selectedPoiId?: string | null,
+): GeoJSON.FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: graph.pois.map((poi) => {
+      const prefix =
+        poi.kind === 'restroom'
+          ? 'WC · '
+          : poi.kind === 'patrol'
+            ? 'Patrol · '
+            : '';
+      const sortKey =
+        poi.id === selectedPoiId
+          ? 1
+          : poi.kind === 'restaurant' || poi.kind === 'viewpoint'
+            ? 10
+            : poi.kind === 'patrol'
+              ? 12
+              : 16;
+      return {
+        type: 'Feature',
+        properties: {
+          id: poi.id,
+          name: poi.name,
+          label: `${prefix}${poi.name}`,
+          kind: poi.kind,
+          isOpenNow: poi.isOpenNow,
+          isSelected: poi.id === selectedPoiId,
+          sortKey,
+        },
+        geometry: {
+          type: 'Point',
+          coordinates: [poi.lng, poi.lat],
+        },
+      };
+    }),
   };
 }
 

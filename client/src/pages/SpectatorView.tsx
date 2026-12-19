@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Clock, MapPin, Moon, Sun, Users, Utensils, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Clock, MapPin, Moon, Sun, Users, Utensils, X } from 'lucide-react';
 import type { LiftWaitEstimate } from '@alpinesync/core';
 import { AlpineMapStage } from '../map/AlpineMapStage';
 import { createSpectatorMeetup, fetchShareSnapshot, type ShareSnapshot } from '../lib/api';
@@ -24,6 +24,7 @@ export function SpectatorView({ token }: SpectatorViewProps) {
   const [focusTarget, setFocusTarget] = useState<{ lng: number; lat: number; zoom?: number } | null>(null);
 
   const [suggestOpen, setSuggestOpen] = useState(false);
+  const [sheetExpanded, setSheetExpanded] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState('');
   const [companionName, setCompanionName] = useState('Family Companion');
   const [meetupLabel, setMeetupLabel] = useState('Lunch Meetup');
@@ -186,15 +187,20 @@ export function SpectatorView({ token }: SpectatorViewProps) {
   };
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[var(--color-bg-canvas)]">
-      {/* Full-bleed live companion map */}
+    <div
+      data-spectator="true"
+      className="relative h-full w-full overflow-hidden bg-[var(--color-bg-canvas)]"
+    >
+      {/* Full-bleed live 3D companion map */}
       <div className="absolute inset-0">
         <AlpineMapStage
           graph={graph}
           theme={theme}
           is3D={is3D}
+          showOnlineTerrain={true}
           unitSystem={unitSystem}
-          topHudOffsetPx={72}
+          topHudOffsetPx={64}
+          mapPadding={{ top: 64, right: 20, bottom: sheetExpanded || suggestOpen ? 280 : 148, left: 20 }}
           members={members}
           meetupPins={meetupPins}
           waitEstimates={waitMap}
@@ -209,18 +215,19 @@ export function SpectatorView({ token }: SpectatorViewProps) {
         />
       </div>
 
-      {/* Top Spectator Header */}
-      <header className="pointer-events-none fixed inset-x-0 top-0 z-20 px-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <div className="pointer-events-auto mx-auto flex max-w-xl items-center justify-between gap-2 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 px-3 py-2 shadow-md backdrop-blur-md">
-          <div className="min-w-0 flex-1 overflow-hidden">
-            <h1 className="truncate font-[var(--font-display)] text-xl font-bold text-[var(--color-ink-primary)]">
+      {/* Compact Top Spectator Header */}
+      <header className="pointer-events-none fixed inset-x-0 top-0 z-20 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3">
+        <div className="pointer-events-auto mx-auto flex max-w-xl items-center justify-between gap-2 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 px-3 py-1.5 shadow-md backdrop-blur-md xl:mx-0 xl:w-[400px]">
+          <div className="min-w-0 flex-1">
+            <h1 className="font-[var(--font-display)] text-base font-bold leading-tight text-[var(--color-ink-primary)] sm:text-lg">
               {graph.summary.name}
             </h1>
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-[var(--color-ink-muted)]">
-              <span>Group {session.groupCode}</span>
-              <span className="tabular-nums inline-flex items-center gap-1 rounded-md bg-[var(--color-bg-surface)] px-1.5 py-0.5 font-medium text-[var(--color-ink-primary)]">
+            <div className="tabular-nums flex items-center gap-1.5 text-[11px] text-[var(--color-ink-muted)]">
+              <span>{session.groupCode}</span>
+              <span>·</span>
+              <span className="inline-flex items-center gap-1 font-medium text-[var(--color-ink-primary)]">
                 <Clock className="h-3 w-3 shrink-0" />
-                Expires {expiresInMin}m
+                {expiresInMin}m
               </span>
             </div>
           </div>
@@ -254,18 +261,28 @@ export function SpectatorView({ token }: SpectatorViewProps) {
         </div>
       </header>
 
-      {/* Bottom Companion Sheet */}
+      {/* Compact Collapsible Bottom Companion Sheet (Left-Docked on XL Desktop) */}
       <section
         aria-label="Live group and meetup summary"
-        className="pointer-events-auto fixed inset-x-0 bottom-0 z-20 mx-auto max-h-[54vh] w-full max-w-xl overflow-y-auto rounded-t-2xl border-t border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-md backdrop-blur-md"
+        className="pointer-events-auto fixed inset-x-2 bottom-2 z-20 mx-auto max-h-[46vh] max-w-xl overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 p-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] shadow-md backdrop-blur-md xl:inset-x-auto xl:bottom-4 xl:left-4 xl:mx-0 xl:w-[400px]"
       >
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+        <div className="mb-2 flex items-center justify-between gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSheetExpanded((v) => !v)}
+            aria-expanded={sheetExpanded}
+            className="flex min-h-[44px] items-center gap-1.5 rounded-xl px-2 text-left transition-colors duration-150 hover:bg-[var(--color-bg-surface)]"
+          >
             <Users className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
-            <h2 className="font-[var(--font-display)] text-lg font-bold text-[var(--color-ink-primary)]">
-              Live Riders
+            <h2 className="font-[var(--font-display)] text-base font-bold text-[var(--color-ink-primary)] sm:text-lg">
+              Live Riders ({members.length})
             </h2>
-          </div>
+            {sheetExpanded ? (
+              <ChevronDown className="h-4 w-4 text-[var(--color-ink-muted)]" />
+            ) : (
+              <ChevronUp className="h-4 w-4 text-[var(--color-ink-muted)]" />
+            )}
+          </button>
 
           <button
             type="button"
@@ -362,83 +379,109 @@ export function SpectatorView({ token }: SpectatorViewProps) {
           </form>
         )}
 
-        <div className="space-y-1">
-          {members.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => setFocusTarget({ lng: m.lng, lat: m.lat, zoom: 15 })}
-              className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl bg-[var(--color-bg-surface)] px-2.5 py-1.5 text-left"
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-                <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] text-xs font-bold text-[var(--color-ink-primary)]">
+        {!sheetExpanded ? (
+          <div className="flex flex-wrap gap-1.5">
+            {members.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setFocusTarget({ lng: m.lng, lat: m.lat, zoom: 14.8 })}
+                className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[var(--color-bg-surface)] px-2.5 py-1 text-left transition-colors duration-150 hover:opacity-90"
+              >
+                <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] text-[11px] font-bold text-[var(--color-ink-primary)]">
                   {m.initials}
                   <span className="absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--color-ops-open)]" />
                 </span>
-                <div className="min-w-0 flex-1 overflow-hidden">
-                  <div className="break-words text-xs font-semibold leading-snug text-[var(--color-ink-primary)] sm:text-sm">
-                    {m.name}
+                <span className="text-xs font-semibold text-[var(--color-ink-primary)]">
+                  {m.name.split(' ')[0]}
+                </span>
+                <span className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                  {formatElevation(m.elevationM, unitSystem)}
+                </span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <>
+            <div className="space-y-1">
+              {members.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setFocusTarget({ lng: m.lng, lat: m.lat, zoom: 14.8 })}
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl bg-[var(--color-bg-surface)] px-2.5 py-1.5 text-left"
+                >
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] text-xs font-bold text-[var(--color-ink-primary)]">
+                      {m.initials}
+                      <span className="absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[var(--color-ops-open)]" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="break-words text-xs font-semibold leading-snug text-[var(--color-ink-primary)] sm:text-sm">
+                        {m.name}
+                      </div>
+                      <div className="break-words text-[11px] leading-snug text-[var(--color-ink-muted)] sm:text-xs">
+                        {m.heading.summary}
+                      </div>
+                    </div>
                   </div>
-                  <div className="break-words text-[11px] leading-snug text-[var(--color-ink-muted)] sm:text-xs">
-                    {m.heading.summary}
+                  <span className="tabular-nums shrink-0 text-xs font-medium text-[var(--color-ink-muted)]">
+                    {formatElevation(m.elevationM, unitSystem)}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {primaryPin && (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-muted)]" />
+                    <span className="break-words text-xs font-semibold leading-snug text-[var(--color-ink-primary)] sm:text-sm">
+                      {primaryPin.label}
+                    </span>
+                  </div>
+                  <div className="tabular-nums mt-0.5 break-words text-xs leading-snug text-[var(--color-ink-muted)]">
+                    {primaryPin.createdBy}
+                    {primaryPin.note ? ` · ${primaryPin.note}` : ''} ·{' '}
+                    {formatElevation(primaryPin.elevationM, unitSystem)}
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setFocusTarget({ lng: primaryPin.lng, lat: primaryPin.lat, zoom: 15 })}
+                  className="min-h-[44px] shrink-0 rounded-xl bg-[var(--color-bg-elevated)] px-3 text-xs font-semibold text-[var(--color-ink-primary)]"
+                >
+                  Center
+                </button>
               </div>
-              <span className="tabular-nums shrink-0 text-xs font-medium text-[var(--color-ink-muted)]">
-                {formatElevation(m.elevationM, unitSystem)}
-              </span>
-            </button>
-          ))}
-        </div>
+            )}
 
-        {primaryPin && (
-          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
-            <div className="min-w-0 flex-1 overflow-hidden">
-              <div className="flex items-center gap-1.5">
-                <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-muted)]" />
-                <span className="break-words text-xs font-semibold leading-snug text-[var(--color-ink-primary)] sm:text-sm">
-                  {primaryPin.label}
+            {meetupPoi && (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-[var(--color-bg-surface)] px-2.5 py-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[var(--color-ink-primary)]">
+                    <Utensils className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-muted)]" />
+                    <span className="break-words">{meetupPoi.name}</span>
+                    {meetupPoi.pedestrianAccessible && (
+                      <span className="rounded-md bg-[var(--color-bg-elevated)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--color-ink-primary)]">
+                        Sightseeing Access
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 break-words text-[11px] leading-snug text-[var(--color-ink-muted)] sm:text-xs">
+                    {meetupPoi.hours}
+                    {meetupPoi.dietaryTags.length > 0
+                      ? ` · ${meetupPoi.dietaryTags.map((t) => t.replace('_', ' ')).join(', ')}`
+                      : ''}
+                  </div>
+                </div>
+                <span className="tabular-nums shrink-0 text-xs text-[var(--color-ink-muted)]">
+                  {formatElevation(meetupPoi.elevationM, unitSystem)}
                 </span>
               </div>
-              <div className="tabular-nums mt-0.5 break-words text-xs leading-snug text-[var(--color-ink-muted)]">
-                {primaryPin.createdBy}
-                {primaryPin.note ? ` · ${primaryPin.note}` : ''} ·{' '}
-                {formatElevation(primaryPin.elevationM, unitSystem)}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setFocusTarget({ lng: primaryPin.lng, lat: primaryPin.lat, zoom: 15 })}
-              className="min-h-[44px] shrink-0 rounded-xl bg-[var(--color-bg-elevated)] px-3 text-xs font-semibold text-[var(--color-ink-primary)]"
-            >
-              Center
-            </button>
-          </div>
-        )}
-
-        {meetupPoi && (
-          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-[var(--color-bg-surface)] px-2.5 py-2">
-            <div className="min-w-0 flex-1 overflow-hidden">
-              <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-[var(--color-ink-primary)]">
-                <Utensils className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-muted)]" />
-                <span className="break-words">{meetupPoi.name}</span>
-                {meetupPoi.pedestrianAccessible && (
-                  <span className="rounded-md bg-[var(--color-bg-elevated)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--color-ink-primary)]">
-                    Sightseeing Access
-                  </span>
-                )}
-              </div>
-              <div className="mt-0.5 break-words text-[11px] leading-snug text-[var(--color-ink-muted)] sm:text-xs">
-                {meetupPoi.hours}
-                {meetupPoi.dietaryTags.length > 0
-                  ? ` · ${meetupPoi.dietaryTags.map((t) => t.replace('_', ' ')).join(', ')}`
-                  : ''}
-              </div>
-            </div>
-            <span className="tabular-nums shrink-0 text-xs text-[var(--color-ink-muted)]">
-              {formatElevation(meetupPoi.elevationM, unitSystem)}
-            </span>
-          </div>
+            )}
+          </>
         )}
       </section>
     </div>

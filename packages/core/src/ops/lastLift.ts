@@ -53,8 +53,8 @@ export function evaluateLastLiftGuardrails(
     const isCrossBorderLift = Boolean(edge.isCrossBorderReturn);
     const windowMin = isCrossBorderLift ? 120 : 90;
 
-    // Ignore lifts that closed more than 30 minutes ago or are still far from closing
-    if (minutesRemaining < -30 || minutesRemaining > windowMin) {
+    // Ignore lifts whose scheduled close has already passed or are still far from closing
+    if (minutesRemaining <= 0 || minutesRemaining > windowMin) {
       if (!(isCrossBorderLift && (status === 'wind_hold' || status === 'closed'))) {
         continue;
       }
