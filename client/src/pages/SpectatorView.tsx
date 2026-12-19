@@ -187,10 +187,10 @@ export function SpectatorView({ token }: SpectatorViewProps) {
                   />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-semibold text-[var(--color-ink-primary)]">
+                  <div className="break-words text-sm font-semibold leading-snug text-[var(--color-ink-primary)]">
                     {m.name}
                   </div>
-                  <div className="truncate text-xs text-[var(--color-ink-muted)]">
+                  <div className="break-words text-xs leading-snug text-[var(--color-ink-muted)]">
                     {m.heading.summary}
                   </div>
                 </div>

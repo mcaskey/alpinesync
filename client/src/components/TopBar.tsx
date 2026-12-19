@@ -84,16 +84,16 @@ export function TopBar({
             }}
             aria-label="Select ski resort"
             aria-expanded={resortMenuOpen}
-            className="touch-target flex w-full min-w-0 items-center gap-1.5 rounded-xl px-1.5 text-left transition-colors duration-150 hover:bg-[var(--color-bg-surface)] sm:gap-2 sm:px-3"
+            className="touch-target flex w-full min-w-0 items-center gap-1 rounded-xl px-1.5 text-left transition-colors duration-150 hover:bg-[var(--color-bg-surface)] sm:gap-2 sm:px-3"
           >
             <MapPin className="hidden h-4 w-4 shrink-0 text-[var(--color-action-primary-bg)] sm:block" />
             <span
               title={activeResort.name}
-              className="min-w-0 flex-1 truncate font-[var(--font-display)] text-sm font-bold tracking-wide text-[var(--color-ink-primary)] sm:text-lg"
+              className="min-w-0 flex-1 break-words font-[var(--font-display)] text-xs font-bold leading-tight tracking-wide text-[var(--color-ink-primary)] min-[380px]:text-sm sm:text-lg"
             >
               {activeResort.name}
             </span>
-            <ChevronDown className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-muted)] sm:h-4 sm:w-4" />
           </button>
 
           {resortMenuOpen && (
@@ -145,7 +145,7 @@ export function TopBar({
         </div>
 
         {/* Actions */}
-        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+        <div className="flex shrink-0 items-center gap-0.5 min-[380px]:gap-1 sm:gap-1.5">
           <button
             type="button"
             onClick={() => {
@@ -154,20 +154,20 @@ export function TopBar({
             }}
             aria-label="Search lifts, pistes, friends, or huts"
             aria-expanded={searchOpen}
-            className={`touch-target flex items-center justify-center rounded-xl px-3 transition-colors duration-150 ${
+            className={`flex min-h-[44px] min-w-[40px] items-center justify-center rounded-xl px-2 transition-colors duration-150 sm:min-h-[48px] sm:min-w-[48px] sm:px-3 ${
               searchOpen
                 ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                 : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
             }`}
           >
-            <Search className="h-5 w-5" />
+            <Search className="h-4 w-4 sm:h-5 sm:w-5" />
           </button>
 
           <button
             type="button"
             onClick={onToggle3D}
             aria-label={is3D ? 'Switch to 2D map' : 'Switch to 3D terrain'}
-            className={`touch-target flex items-center justify-center rounded-xl px-3 font-[var(--font-mono)] text-xs font-bold transition-colors duration-150 ${
+            className={`flex min-h-[44px] min-w-[40px] items-center justify-center rounded-xl px-2 font-[var(--font-mono)] text-xs font-bold transition-colors duration-150 sm:min-h-[48px] sm:min-w-[48px] sm:px-3 ${
               is3D
                 ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                 : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
@@ -180,16 +180,16 @@ export function TopBar({
             type="button"
             onClick={onToggleTheme}
             aria-label={theme === 'light' ? 'Enable Storm Night mode' : 'Enable Daylight Glare mode'}
-            className="touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90"
+            className="flex min-h-[44px] min-w-[40px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90 sm:min-h-[48px] sm:min-w-[48px]"
           >
-            {theme === 'light' ? <Moon className="h-5 w-5" /> : <Sun className="h-5 w-5" />}
+            {theme === 'light' ? <Moon className="h-4 w-4 sm:h-5 sm:w-5" /> : <Sun className="h-4 w-4 sm:h-5 sm:w-5" />}
           </button>
 
           <button
             type="button"
             onClick={onOpenSos}
             aria-label="Emergency SOS"
-            className="touch-target flex items-center justify-center gap-1 rounded-xl bg-[#B91C1C] px-2.5 font-[var(--font-display)] text-sm font-bold tracking-wider text-white transition-opacity duration-150 hover:opacity-90 sm:gap-1.5 sm:px-3"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-xl bg-[#B91C1C] px-2 font-[var(--font-display)] text-xs font-bold tracking-wider text-white transition-opacity duration-150 hover:opacity-90 sm:min-h-[48px] sm:min-w-[48px] sm:gap-1.5 sm:px-3 sm:text-sm"
           >
             <ShieldAlert className="h-4 w-4" />
             <span>SOS</span>
