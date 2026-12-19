@@ -170,6 +170,20 @@ export class MountainSimulator {
     return updated;
   }
 
+  syncToWallClock(nowMs = Date.now()): GroupMember[] {
+    this.db.ensureGroup(
+      DEFAULT_GROUP_CODE,
+      DEFAULT_RESORT_ID,
+      'Zermatt-Cervinia Crew',
+    );
+    const graph = this.safeGetGraph(DEFAULT_RESORT_ID);
+    const updated = this.buildMembersAtWallClock(nowMs, graph);
+    for (const member of updated) {
+      this.db.upsertGroupMember(DEFAULT_GROUP_CODE, member);
+    }
+    return updated;
+  }
+
   triggerOpsIncident(
     resortId: string,
     edgeId: string,
@@ -206,11 +220,70 @@ export class MountainSimulator {
     }
   }
 
-  private buildMembersAtStep(
-    step: number,
+  private buildMembersAtWallClock(
+    nowMs: number,
     graph: ResortGraph | null,
   ): GroupMember[] {
-    const now = Date.now();
+    const coreDemoById = this.getCoreDemoMap(graph);
+    const stepMs = 2500;
+
+    return DEFAULT_SIM_TRACKS.map((track) => {
+      const cycleLen = track.points.length * 2 - 2;
+      const stepFloat = ((nowMs / stepMs) % cycleLen + cycleLen) % cycleLen;
+      const rawIdx0 = Math.floor(stepFloat);
+      const rawIdx1 = (rawIdx0 + 1) % cycleLen;
+      const frac = stepFloat - rawIdx0;
+
+      const ptIdx0 =
+        rawIdx0 < track.points.length ? rawIdx0 : cycleLen - rawIdx0;
+      const ptIdx1 =
+        rawIdx1 < track.points.length ? rawIdx1 : cycleLen - rawIdx1;
+
+      const p0 = track.points[ptIdx0];
+      const p1 = track.points[ptIdx1];
+      const lng = p0[0] + (p1[0] - p0[0]) * frac;
+      const lat = p0[1] + (p1[1] - p0[1]) * frac;
+      const elevationM = Math.round(p0[2] + (p1[2] - p0[2]) * frac);
+
+      const nearest = graph
+        ? this.safeNearestNode(graph, lng, lat)
+        : `${track.memberId}-node`;
+
+      const heading = graph
+        ? this.safePredictHeading(graph, lng, lat, track)
+        : {
+            state: track.state,
+            edgeName: track.label,
+            targetName: track.targetName,
+            etaMin: Math.max(1, 5 - ptIdx0),
+            bearingDeg: track.bearingDeg,
+            speedKmh: track.speedKmh,
+            summary: `${track.label} -> ${track.targetName}`,
+          };
+
+      const coreBase = coreDemoById.get(track.memberId);
+      const minuteDrain = Math.floor((nowMs / 60_000) % 12);
+
+      return {
+        id: track.memberId,
+        name: coreBase?.name ?? track.name,
+        initials: coreBase?.initials ?? track.initials,
+        color: coreBase?.color ?? track.color,
+        resortId: DEFAULT_RESORT_ID,
+        lng,
+        lat,
+        elevationM,
+        nearestNodeId: nearest,
+        runOrLiftLabel: track.label,
+        batteryPct: Math.max(15, track.batteryPct - minuteDrain),
+        sharingActive: true,
+        updatedAtMs: nowMs,
+        heading,
+      };
+    });
+  }
+
+  private getCoreDemoMap(graph: ResortGraph | null): Map<string, GroupMember> {
     let coreDemoById = new Map<string, GroupMember>();
     if (graph) {
       try {
@@ -221,6 +294,15 @@ export class MountainSimulator {
         coreDemoById = new Map();
       }
     }
+    return coreDemoById;
+  }
+
+  private buildMembersAtStep(
+    step: number,
+    graph: ResortGraph | null,
+  ): GroupMember[] {
+    const now = Date.now();
+    const coreDemoById = this.getCoreDemoMap(graph);
 
     return DEFAULT_SIM_TRACKS.map((track) => {
       const cycleLen = track.points.length * 2 - 2;

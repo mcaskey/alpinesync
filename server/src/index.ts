@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express, { type Express } from 'express';
 import { createDatabase, type AlpineDb } from './db.js';
+import { createDownloadsRouter } from './routes/downloads.js';
 import { createGroupsRouter } from './routes/groups.js';
 import { createOpsRouter } from './routes/ops.js';
 import { createResortsRouter } from './routes/resorts.js';
@@ -73,6 +74,7 @@ export function createAppServer(
     res.json({
       ok: true,
       service: 'alpinesync-server',
+      realtimeMode: 'ws',
       simulatorEnabled: simulator.isEnabled(),
       timestampMs: Date.now(),
     });
@@ -84,6 +86,7 @@ export function createAppServer(
   app.use('/api', createShareRouter(db));
   app.use('/api', createOpsRouter(db, wsHub, simulator));
   app.use('/api', createRunsRouter(db));
+  app.use('/api', createDownloadsRouter());
 
   const clientDistPath = options.clientDistPath ?? resolveDefaultClientDist();
   if (fs.existsSync(clientDistPath)) {

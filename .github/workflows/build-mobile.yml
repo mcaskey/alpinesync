@@ -1,0 +1,192 @@
+name: Build Mobile Apps (Android APK & iOS IPA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_base_url:
+        description: "Production API Base URL for native mobile builds"
+        required: false
+        default: "https://alpinesync.vercel.app"
+        type: string
+  push:
+    tags:
+      - "v*"
+
+env:
+  API_BASE_URL: ${{ inputs.api_base_url || 'https://alpinesync.vercel.app' }}
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install root dependencies & build web client
+        run: |
+          npm ci
+          npm --workspace=packages/core run build
+          VITE_API_BASE_URL="${{ env.API_BASE_URL }}" npm --workspace=client run build
+
+      - name: Install mobile dependencies & sync Android
+        run: |
+          cd mobile
+          npm ci
+          npx cap sync android
+
+      - name: Generate release keystore & build signed APK
+        run: |
+          cd mobile/android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+
+          BUILD_TOOLS_DIR="$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 | sort -V | tail -n 1)"
+          UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+          ALIGNED_APK="app/build/outputs/apk/release/app-release-aligned.apk"
+          SIGNED_APK="$GITHUB_WORKSPACE/AlpineSync-android.apk"
+          KEYSTORE="$RUNNER_TEMP/alpinesync-release.keystore"
+
+          keytool -genkeypair -v \
+            -keystore "$KEYSTORE" \
+            -alias alpinesync \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass alpinesync123 \
+            -keypass alpinesync123 \
+            -dname "CN=AlpineSync, OU=Mobile, O=AlpineSync, L=Denver, ST=CO, C=US"
+
+          "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$KEYSTORE" \
+            --ks-key-alias alpinesync \
+            --ks-pass pass:alpinesync123 \
+            --key-pass pass:alpinesync123 \
+            --out "$SIGNED_APK" \
+            "$ALIGNED_APK"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose "$SIGNED_APK"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlpineSync-android
+          path: AlpineSync-android.apk
+          if-no-files-found: error
+
+  build-ios:
+    name: Build Unsigned iOS IPA (arm64)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install root dependencies & build web client
+        run: |
+          npm ci
+          npm --workspace=packages/core run build
+          VITE_API_BASE_URL="${{ env.API_BASE_URL }}" npm --workspace=client run build
+
+      - name: Install mobile dependencies, CocoaPods & sync iOS
+        run: |
+          cd mobile
+          npm ci
+          npx cap sync ios
+          cd ios/App
+          pod install
+
+      - name: Build iOS App (arm64, unsigned) & package IPA
+        run: |
+          xcodebuild \
+            -workspace mobile/ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build-ios" \
+            build
+
+          file build-ios/App.app/App
+          file build-ios/App.app/App | grep -q "arm64"
+
+          mkdir -p Payload
+          cp -R build-ios/App.app Payload/App.app
+          zip -qry AlpineSync-ios.ipa Payload
+          ls -lh AlpineSync-ios.ipa
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AlpineSync-ios
+          path: AlpineSync-ios.ipa
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [build-android, build-ios]
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        run: |
+          cd release-artifacts
+          sha256sum AlpineSync-android.apk AlpineSync-ios.ipa > checksums.txt
+          cat checksums.txt
+
+      - name: Publish or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RELEASE_TAG="v1.0.0"
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            RELEASE_TAG="${{ github.ref_name }}"
+          fi
+
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
+              release-artifacts/AlpineSync-android.apk \
+              release-artifacts/AlpineSync-ios.ipa \
+              release-artifacts/checksums.txt \
+              --clobber
+          else
+            gh release create "$RELEASE_TAG" \
+              release-artifacts/AlpineSync-android.apk \
+              release-artifacts/AlpineSync-ios.ipa \
+              release-artifacts/checksums.txt \
+              --title "AlpineSync $RELEASE_TAG" \
+              --notes "Native Android APK (signed) and iOS IPA (unsigned, Sideloadly/AltStore compatible) built from ${GITHUB_SHA}."
+          fi

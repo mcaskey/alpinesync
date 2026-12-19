@@ -22,6 +22,64 @@ import {
 } from '@alpinesync/core';
 import { packStore } from '../offline/packStore';
 
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
+
+export function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
+export interface HealthResponse {
+  ok: boolean;
+  service?: string;
+  realtimeMode?: 'ws' | 'poll';
+  simulatorEnabled?: boolean;
+  timestampMs?: number;
+}
+
+export interface DownloadAssetInfo {
+  version: string;
+  url: string;
+  filename: string;
+  sizeBytes: number | null;
+  sha256: string | null;
+  available?: boolean;
+}
+
+export interface DownloadManifest {
+  version: string;
+  android: DownloadAssetInfo;
+  ios: DownloadAssetInfo & {
+    mobileconfigUrl: string;
+  };
+}
+
+const FALLBACK_ANDROID_URL =
+  'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-android.apk';
+const FALLBACK_IOS_IPA_URL =
+  'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-ios.ipa';
+const FALLBACK_IOS_PROFILE_PATH = '/downloads/AlpineSync-iOS.mobileconfig';
+
+export function getFallbackDownloadManifest(): DownloadManifest {
+  return {
+    version: '1.0.0',
+    android: {
+      version: '1.0.0',
+      url: FALLBACK_ANDROID_URL,
+      filename: 'AlpineSync-android.apk',
+      sizeBytes: null,
+      sha256: null,
+    },
+    ios: {
+      version: '1.0.0',
+      url: FALLBACK_IOS_IPA_URL,
+      filename: 'AlpineSync-ios.ipa',
+      sizeBytes: null,
+      sha256: null,
+      mobileconfigUrl: `${API_BASE}${FALLBACK_IOS_PROFILE_PATH}`,
+    },
+  };
+}
+
 export interface GroupPollSnapshot {
   groupCode: string;
   members: GroupMember[];
@@ -51,7 +109,7 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
 export async function fetchResorts(offlineMode: boolean): Promise<ResortSummary[]> {
   if (!offlineMode && navigator.onLine) {
     try {
-      const data = await fetchJson<{ resorts: ResortSummary[] } | ResortSummary[]>('/api/resorts');
+      const data = await fetchJson<{ resorts: ResortSummary[] } | ResortSummary[]>(apiUrl('/api/resorts'));
       return Array.isArray(data) ? data : data.resorts;
     } catch {
       // Fallback to local core catalog
@@ -76,7 +134,9 @@ export async function fetchResortPack(resortId: string, offlineMode: boolean): P
   }
 
   try {
-    const pack = await fetchJson<OfflinePackManifest>(`/api/resorts/${encodeURIComponent(resortId)}/pack`);
+    const pack = await fetchJson<OfflinePackManifest>(
+      apiUrl(`/api/resorts/${encodeURIComponent(resortId)}/pack`),
+    );
     return pack;
   } catch {
     if (cached) return cached;
@@ -99,7 +159,7 @@ export async function computeRoute(
 ): Promise<RouteResult> {
   if (!offlineMode && navigator.onLine) {
     try {
-      return await fetchJson<RouteResult>('/api/route', {
+      return await fetchJson<RouteResult>(apiUrl('/api/route'), {
         method: 'POST',
         body: JSON.stringify(req),
       });
@@ -117,7 +177,7 @@ export async function computeIntercept(
 ): Promise<InterceptResult> {
   if (!offlineMode && navigator.onLine) {
     try {
-      return await fetchJson<InterceptResult>('/api/route/intercept', {
+      return await fetchJson<InterceptResult>(apiUrl('/api/route/intercept'), {
         method: 'POST',
         body: JSON.stringify(req),
       });
@@ -131,11 +191,11 @@ export async function computeIntercept(
 export async function pollGroupSnapshot(groupCode: string, resortId: string): Promise<GroupPollSnapshot> {
   try {
     return await fetchJson<GroupPollSnapshot>(
-      `/api/groups/${encodeURIComponent(groupCode)}/poll?resortId=${encodeURIComponent(resortId)}`,
+      apiUrl(`/api/groups/${encodeURIComponent(groupCode)}/poll?resortId=${encodeURIComponent(resortId)}`),
     );
   } catch {
     return await fetchJson<GroupPollSnapshot>(
-      `/api/groups/${encodeURIComponent(groupCode)}?resortId=${encodeURIComponent(resortId)}`,
+      apiUrl(`/api/groups/${encodeURIComponent(groupCode)}?resortId=${encodeURIComponent(resortId)}`),
     );
   }
 }
@@ -151,7 +211,7 @@ export async function createMeetupPin(
   },
 ): Promise<MeetupPin> {
   const res = await fetchJson<{ pin: MeetupPin } | MeetupPin>(
-    `/api/groups/${encodeURIComponent(groupCode)}/meetup`,
+    apiUrl(`/api/groups/${encodeURIComponent(groupCode)}/meetup`),
     {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -165,7 +225,7 @@ export async function createShareSession(payload: {
   resortId: string;
   createdBy: string;
 }): Promise<ShareSession> {
-  const res = await fetchJson<{ session: ShareSession } | ShareSession>('/api/share', {
+  const res = await fetchJson<{ session: ShareSession } | ShareSession>(apiUrl('/api/share'), {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -185,7 +245,7 @@ interface RawShareResponse {
 }
 
 export async function fetchShareSnapshot(token: string): Promise<ShareSnapshot> {
-  const raw = await fetchJson<RawShareResponse>(`/api/share/${encodeURIComponent(token)}`);
+  const raw = await fetchJson<RawShareResponse>(apiUrl(`/api/share/${encodeURIComponent(token)}`));
   const snap = raw.snapshot ?? raw;
   const graph =
     raw.graph ??
@@ -210,7 +270,7 @@ export async function updateOpsStatus(payload: {
   edgeId: string;
   status: OpsStatus;
 }): Promise<void> {
-  await fetchJson('/api/ops/status', {
+  await fetchJson(apiUrl('/api/ops/status'), {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -221,7 +281,7 @@ export async function submitWaitSample(payload: {
   liftId: string;
   dwellSec: number;
 }): Promise<void> {
-  await fetchJson('/api/ops/wait-sample', {
+  await fetchJson(apiUrl('/api/ops/wait-sample'), {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -229,7 +289,7 @@ export async function submitWaitSample(payload: {
 
 export async function fetchRuns(): Promise<RunLog[]> {
   try {
-    const res = await fetchJson<{ runs: RunLog[] } | RunLog[]>('/api/runs');
+    const res = await fetchJson<{ runs: RunLog[] } | RunLog[]>(apiUrl('/api/runs'));
     return Array.isArray(res) ? res : res.runs;
   } catch {
     return [];
@@ -237,7 +297,7 @@ export async function fetchRuns(): Promise<RunLog[]> {
 }
 
 export async function saveRunLog(run: RunLog): Promise<RunLog> {
-  const res = await fetchJson<{ run: RunLog } | RunLog>('/api/runs', {
+  const res = await fetchJson<{ run: RunLog } | RunLog>(apiUrl('/api/runs'), {
     method: 'POST',
     body: JSON.stringify(run),
   });
@@ -245,7 +305,7 @@ export async function saveRunLog(run: RunLog): Promise<RunLog> {
 }
 
 export async function removeRunLog(id: string): Promise<void> {
-  await fetchJson(`/api/runs/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  await fetchJson(apiUrl(`/api/runs/${encodeURIComponent(id)}`), { method: 'DELETE' });
 }
 
 export async function fetchSosPayload(
@@ -257,7 +317,7 @@ export async function fetchSosPayload(
 ): Promise<SosPayload> {
   if (!offlineMode && navigator.onLine) {
     try {
-      return await fetchJson<SosPayload>('/api/sos', {
+      return await fetchJson<SosPayload>(apiUrl('/api/sos'), {
         method: 'POST',
         body: JSON.stringify({
           resortId: graph.summary.id,
@@ -271,4 +331,70 @@ export async function fetchSosPayload(
     }
   }
   return buildSosPayload(graph, lng, lat, elevationM);
+}
+
+export async function fetchHealth(): Promise<HealthResponse> {
+  return fetchJson<HealthResponse>(apiUrl('/api/health'));
+}
+
+interface RawDownloadAsset {
+  version?: string;
+  url?: string;
+  ipaUrl?: string;
+  filename?: string;
+  sizeBytes?: number | null;
+  sha256?: string | null;
+  available?: boolean;
+  mobileconfigUrl?: string;
+  profileUrl?: string;
+}
+
+interface RawDownloadManifest {
+  version?: string;
+  android?: RawDownloadAsset;
+  ios?: RawDownloadAsset;
+  androidUrl?: string;
+  iosIpaUrl?: string;
+  mobileconfigUrl?: string;
+}
+
+export async function fetchDownloadManifest(): Promise<DownloadManifest> {
+  const fallback = getFallbackDownloadManifest();
+  if (!navigator.onLine) return fallback;
+  try {
+    const raw = await fetchJson<RawDownloadManifest>(apiUrl('/api/downloads'));
+    const version = raw.version ?? fallback.version;
+    const rawProfile =
+      raw.ios?.mobileconfigUrl ??
+      raw.ios?.profileUrl ??
+      raw.mobileconfigUrl ??
+      FALLBACK_IOS_PROFILE_PATH;
+    const resolvedProfile =
+      rawProfile.startsWith('http://') || rawProfile.startsWith('https://')
+        ? rawProfile
+        : `${API_BASE}${rawProfile.startsWith('/') ? '' : '/'}${rawProfile}`;
+
+    return {
+      version,
+      android: {
+        version: raw.android?.version ?? version,
+        url: raw.android?.url ?? raw.androidUrl ?? fallback.android.url,
+        filename: raw.android?.filename ?? fallback.android.filename,
+        sizeBytes: typeof raw.android?.sizeBytes === 'number' ? raw.android.sizeBytes : null,
+        sha256: raw.android?.sha256 ?? null,
+        available: raw.android?.available,
+      },
+      ios: {
+        version: raw.ios?.version ?? version,
+        url: raw.ios?.ipaUrl ?? raw.ios?.url ?? raw.iosIpaUrl ?? fallback.ios.url,
+        filename: raw.ios?.filename ?? fallback.ios.filename,
+        sizeBytes: typeof raw.ios?.sizeBytes === 'number' ? raw.ios.sizeBytes : null,
+        sha256: raw.ios?.sha256 ?? null,
+        available: raw.ios?.available,
+        mobileconfigUrl: resolvedProfile,
+      },
+    };
+  } catch {
+    return fallback;
+  }
 }

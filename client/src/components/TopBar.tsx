@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, MapPin, Moon, Search, ShieldAlert, Sun, X } from 'lucide-react';
+import { ChevronDown, MapPin, Moon, Search, ShieldAlert, Smartphone, Sun, X } from 'lucide-react';
 import type { GroupMember, MountainEdge, MountainPoi, ResortGraph, ResortSummary } from '@alpinesync/core';
 
 interface TopBarProps {
@@ -13,6 +13,7 @@ interface TopBarProps {
   onToggleTheme: () => void;
   onToggle3D: () => void;
   onOpenSos: () => void;
+  onOpenDownloads: () => void;
   onFocusLocation: (lng: number, lat: number, zoom?: number) => void;
   onRouteToNode: (nodeId: string) => void;
   onSelectPoi: (poi: MountainPoi) => void;
@@ -29,6 +30,7 @@ export function TopBar({
   onToggleTheme,
   onToggle3D,
   onOpenSos,
+  onOpenDownloads,
   onFocusLocation,
   onRouteToNode,
   onSelectPoi,
@@ -183,6 +185,17 @@ export function TopBar({
             className="flex min-h-[44px] min-w-[40px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90 sm:min-h-[48px] sm:min-w-[48px]"
           >
             {theme === 'light' ? <Moon className="h-4 w-4 sm:h-5 sm:w-5" /> : <Sun className="h-4 w-4 sm:h-5 sm:w-5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenDownloads}
+            aria-label="Get Android and iOS apps"
+            title="Get Apps"
+            className="hidden min-[380px]:flex min-h-[44px] min-w-[40px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90 sm:min-h-[48px] sm:min-w-[48px] sm:px-3"
+          >
+            <Smartphone className="h-4 w-4 sm:h-5 sm:w-5" />
+            <span className="hidden md:inline">Get Apps</span>
           </button>
 
           <button

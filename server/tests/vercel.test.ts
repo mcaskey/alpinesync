@@ -1,0 +1,221 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import request from 'supertest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { resetDownloadsCache } from '../src/routes/downloads.js';
+import { signShareToken, verifySignedShareToken } from '../src/routes/share.js';
+import { MountainSimulator } from '../src/simulator.js';
+import { MemoryStore } from '../src/store.js';
+import { createVercelApp } from '../src/vercelHandler.js';
+
+describe('Vercel Serverless Handler, MemoryStore & Downloads', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    resetDownloadsCache();
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('persists and reloads MemoryStore state from snapshot file', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alpinesync-mem-'));
+    tempDirs.push(dir);
+    const snapshotPath = path.join(dir, 'state.json');
+
+    const storeA = new MemoryStore({ snapshotPath });
+    storeA.ensureGroup('ALPINE-2026', 'zermatt-cervinia', 'Zermatt Crew');
+    storeA.setOpsOverride('zermatt-cervinia', 'gant-blauherd-gondola', 'wind_hold');
+    storeA.insertMeetupPin({
+      id: 'pin_1',
+      groupCode: 'ALPINE-2026',
+      resortId: 'zermatt-cervinia',
+      nodeId: 'findlerhof',
+      label: 'Findlerhof',
+      createdBy: 'Maya Chen',
+      lng: 7.77,
+      lat: 46.003,
+      elevationM: 2050,
+      createdAtMs: 1_700_000_000_000,
+    });
+    storeA.insertRunLog({
+      id: 'run_1',
+      resortId: 'zermatt-cervinia',
+      startedAtMs: 1_700_000_000_000,
+      endedAtMs: 1_700_000_300_000,
+      verticalM: 450,
+      distanceM: 2800,
+      topSpeedKmh: 52,
+      runsCount: 1,
+      liftsCount: 1,
+      track: [
+        {
+          lng: 7.78,
+          lat: 46.01,
+          elevationM: 2500,
+          speedKmh: 45,
+          bearingDeg: 220,
+          state: 'descending',
+          timestampMs: 1_700_000_100_000,
+        },
+      ],
+    });
+    storeA.close();
+
+    const storeB = new MemoryStore({ snapshotPath });
+    expect(storeB.getGroup('ALPINE-2026')?.name).toBe('Zermatt Crew');
+    expect(storeB.getOpsOverrides('zermatt-cervinia')['gant-blauherd-gondola']).toBe(
+      'wind_hold',
+    );
+    expect(storeB.getMeetupPins('ALPINE-2026')).toHaveLength(1);
+    expect(storeB.getRunLog('run_1')?.verticalM).toBe(450);
+    expect(storeB.deleteRunLog('run_1')).toBe(true);
+    expect(storeB.getRunLog('run_1')).toBeNull();
+  });
+
+  it('returns realtimeMode: "poll" from GET /api/health on Vercel handler', async () => {
+    const app = createVercelApp({ snapshotPath: null });
+    const res = await request(app).get('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.service).toBe('alpinesync-server');
+    expect(res.body.realtimeMode).toBe('poll');
+  });
+
+  it('recovers signed share tokens across cold starts and rejects tampered/expired tokens', async () => {
+    const appA = createVercelApp({ snapshotPath: null });
+    const createRes = await request(appA).post('/api/share').send({
+      groupCode: 'ALPINE-2026',
+      resortId: 'zermatt-cervinia',
+      createdBy: 'Maya Chen',
+      ttlMinutes: 60,
+    });
+    expect(createRes.status).toBe(201);
+    const token = createRes.body.token as string;
+    expect(token.startsWith('v1.')).toBe(true);
+    expect(token.split('.')).toHaveLength(3);
+
+    // Cold-start instance with empty MemoryStore
+    const appB = createVercelApp({ snapshotPath: null });
+    const recoverRes = await request(appB).get(`/api/share/${token}`);
+    expect(recoverRes.status).toBe(200);
+    expect(recoverRes.body.session.token).toBe(token);
+    expect(recoverRes.body.session.groupCode).toBe('ALPINE-2026');
+    expect(recoverRes.body.snapshot.members).toHaveLength(3);
+
+    // Tampered signature -> 404
+    const parts = token.split('.');
+    const tampered = `${parts[0]}.${parts[1]}.aaaaaaaa`;
+    expect(verifySignedShareToken(tampered)).toBeNull();
+    const tamperedRes = await request(appB).get(`/api/share/${tampered}`);
+    expect(tamperedRes.status).toBe(404);
+
+    // Expired signed token -> 410 even on cold start
+    const expiredToken = signShareToken({
+      groupCode: 'ALPINE-2026',
+      resortId: 'zermatt-cervinia',
+      createdBy: 'Maya Chen',
+      expiresAtMs: Date.now() - 60_000,
+    });
+    const expiredRes = await request(appB).get(`/api/share/${expiredToken}`);
+    expect(expiredRes.status).toBe(410);
+  });
+
+  it('advances Maya, Liam, and Elena deterministically via syncToWallClock and /poll', async () => {
+    const store = new MemoryStore({ snapshotPath: null });
+    const sim = new MountainSimulator(store);
+
+    const t1 = sim.syncToWallClock(1_700_000_000_000);
+    const t2 = sim.syncToWallClock(1_700_000_002_500);
+    expect(t1).toHaveLength(3);
+    expect(t2).toHaveLength(3);
+    const maya1 = t1.find((m) => m.id === 'maya')!;
+    const maya2 = t2.find((m) => m.id === 'maya')!;
+    expect(maya1.lng).not.toBe(maya2.lng);
+
+    const app = createVercelApp({ snapshotPath: null });
+    const pollRes = await request(app).get('/api/groups/ALPINE-2026/poll');
+    expect(pollRes.status).toBe(200);
+    expect(pollRes.body.members).toHaveLength(3);
+  });
+
+  it('serves /api/downloads with GitHub release metadata and 302 redirects', async () => {
+    const mockFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          tag_name: 'v1.0.0',
+          published_at: '2026-01-15T12:00:00Z',
+          html_url: 'https://github.com/mcaskey/alpinesync/releases/tag/v1.0.0',
+          assets: [
+            {
+              name: 'AlpineSync-android.apk',
+              browser_download_url:
+                'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-android.apk',
+              size: 18_432_000,
+              digest: 'sha256:deadbeef1234',
+            },
+            {
+              name: 'AlpineSync-ios.ipa',
+              browser_download_url:
+                'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-ios.ipa',
+              size: 24_110_000,
+              digest: 'sha256:cafebabe5678',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )) as typeof fetch;
+
+    const app = createVercelApp({ snapshotPath: null, fetchImpl: mockFetch });
+
+    const manifestRes = await request(app).get('/api/downloads');
+    expect(manifestRes.status).toBe(200);
+    expect(manifestRes.body.version).toBe('1.0.0');
+    expect(manifestRes.body.android.published).toBe(true);
+    expect(manifestRes.body.android.sizeBytes).toBe(18_432_000);
+    expect(manifestRes.body.android.sha256).toBe('deadbeef1234');
+    expect(manifestRes.body.ios.published).toBe(true);
+    expect(manifestRes.body.ios.sizeBytes).toBe(24_110_000);
+    expect(manifestRes.body.ios.sha256).toBe('cafebabe5678');
+    expect(manifestRes.body.ios.mobileconfigPath).toBe(
+      '/downloads/AlpineSync-iOS.mobileconfig',
+    );
+
+    const androidRedirect = await request(app).get('/api/downloads/android');
+    expect(androidRedirect.status).toBe(302);
+    expect(androidRedirect.headers.location).toBe(
+      'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-android.apk',
+    );
+
+    const iosRedirect = await request(app).get('/api/downloads/ios');
+    expect(iosRedirect.status).toBe(302);
+    expect(iosRedirect.headers.location).toBe(
+      'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-ios.ipa',
+    );
+  });
+
+  it('falls back cleanly when GitHub release is not yet published', async () => {
+    const mockFetch404 = (async () =>
+      new Response('Not Found', { status: 404 })) as typeof fetch;
+
+    const app = createVercelApp({
+      snapshotPath: null,
+      fetchImpl: mockFetch404,
+    });
+    const res = await request(app).get('/api/downloads');
+    expect(res.status).toBe(200);
+    expect(res.body.version).toBe('1.0.0');
+    expect(res.body.android.published).toBe(false);
+    expect(res.body.android.url).toBe(
+      'https://github.com/mcaskey/alpinesync/releases/download/v1.0.0/AlpineSync-android.apk',
+    );
+    expect(res.body.ios.published).toBe(false);
+    expect(res.body.ios.mobileconfigPath).toBe(
+      '/downloads/AlpineSync-iOS.mobileconfig',
+    );
+  });
+});

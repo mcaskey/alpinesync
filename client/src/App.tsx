@@ -14,6 +14,7 @@ import {
 import { AlpineMapStage } from './map/AlpineMapStage';
 import { packStore, type InstalledPackMeta } from './offline/packStore';
 import { BottomDock, type NavTab } from './components/BottomDock';
+import { DownloadAppsDialog } from './components/DownloadAppsDialog';
 import { GroupDrawer } from './components/GroupDrawer';
 import { LastLiftPill } from './components/LastLiftPill';
 import { MountainDrawer } from './components/MountainDrawer';
@@ -91,9 +92,13 @@ function MainExperience() {
   const [installedPacks, setInstalledPacks] = useState<InstalledPackMeta[]>([]);
   const [storageBytes, setStorageBytes] = useState(0);
 
-  // SOS Dialog
+  // SOS & Mobile Downloads Dialogs
   const [sosOpen, setSosOpen] = useState(false);
   const [sosPayload, setSosPayload] = useState<SosPayload | null>(null);
+  const [downloadsOpen, setDownloadsOpen] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return /^\/download\/?$/.test(window.location.pathname);
+  });
 
   const voice = useVoiceGuidance();
 
@@ -411,6 +416,7 @@ function MainExperience() {
         onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
         onToggle3D={() => setIs3D((v) => !v)}
         onOpenSos={handleOpenSos}
+        onOpenDownloads={() => setDownloadsOpen(true)}
         onFocusLocation={(lng, lat, zoom) => setFocusTarget({ lng, lat, zoom })}
         onRouteToNode={handleRouteToNode}
         onSelectPoi={handleSelectPoi}
@@ -514,6 +520,7 @@ function MainExperience() {
         onDownloadPack={handleDownloadPack}
         onDeletePack={handleDeletePack}
         onToggleOfflineMode={() => setOfflineMode((v) => !v)}
+        onOpenDownloads={() => setDownloadsOpen(true)}
       />
 
       {/* Hidden Tweaks Bar (?tweaks=1 or Shift+T) */}
@@ -530,8 +537,9 @@ function MainExperience() {
         onClose={() => setTweaksVisible(false)}
       />
 
-      {/* Native <dialog> SOS */}
+      {/* Native <dialog> SOS & Mobile Apps */}
       <SosDialog open={sosOpen} payload={sosPayload} onClose={() => setSosOpen(false)} />
+      <DownloadAppsDialog open={downloadsOpen} onClose={() => setDownloadsOpen(false)} />
 
       {/* 4-Pillar Bottom Dock */}
       <BottomDock activeTab={activeTab} onSelectTab={setActiveTab} />

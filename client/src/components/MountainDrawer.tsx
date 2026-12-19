@@ -7,6 +7,7 @@ import {
   Mountain,
   Navigation,
   Phone,
+  Smartphone,
   Trash2,
   Utensils,
   Wind,
@@ -40,6 +41,7 @@ interface MountainDrawerProps {
   onDownloadPack: (resortId: string) => Promise<void>;
   onDeletePack: (resortId: string) => Promise<void>;
   onToggleOfflineMode: () => void;
+  onOpenDownloads: () => void;
 }
 
 export function MountainDrawer({
@@ -59,6 +61,7 @@ export function MountainDrawer({
   onDownloadPack,
   onDeletePack,
   onToggleOfflineMode,
+  onOpenDownloads,
 }: MountainDrawerProps) {
   const [subTab, setSubTab] = useState<'ops' | 'weather' | 'dining' | 'offline'>('ops');
   const [selectedLiftId, setSelectedLiftId] = useState(
@@ -136,6 +139,27 @@ export function MountainDrawer({
           <X className="h-5 w-5" />
         </button>
       </div>
+
+      <button
+        type="button"
+        onClick={onOpenDownloads}
+        className="mb-3 flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--color-bg-canvas)]"
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-action-primary-bg)] text-[var(--color-action-primary-fg)]">
+            <Smartphone className="h-4 w-4" />
+          </span>
+          <div className="min-w-0">
+            <div className="truncate text-xs font-semibold text-[var(--color-ink-primary)]">
+              Get Android &amp; iOS Apps
+            </div>
+            <div className="truncate text-[11px] text-[var(--color-ink-muted)]">
+              Native APK, ARM64 IPA, and Safari profile
+            </div>
+          </div>
+        </div>
+        <Download className="h-4 w-4 shrink-0 text-[var(--color-action-primary-bg)]" />
+      </button>
 
       {/* Sub-navigation */}
       <div className="mb-3 grid grid-cols-4 gap-1 rounded-xl bg-[var(--color-bg-surface)] p-1">

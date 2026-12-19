@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import type {
   ActivityState,
   GroupMember,
@@ -13,23 +14,19 @@ import type {
   ShareSession,
   TrackPoint,
 } from '@alpinesync/core';
+import {
+  MemoryStore,
+  type AlpineStore,
+  type GroupRecord,
+  type TelemetryPacketInput,
+} from './store.js';
 
-export interface GroupRecord {
-  code: string;
-  resortId: string;
-  name: string;
-  createdAtMs: number;
-}
+export type { AlpineStore, GroupRecord, TelemetryPacketInput };
 
-export interface TelemetryPacketInput {
-  groupCode: string;
-  memberId: string;
-  lng: number;
-  lat: number;
-  elevationM: number;
-  speedKmh: number;
-  bearingDeg: number;
-  recordedAtMs?: number;
+function loadDatabaseSync(): typeof DatabaseSync {
+  const req = createRequire(import.meta.url);
+  const mod = req('node:sqlite') as typeof import('node:sqlite');
+  return mod.DatabaseSync;
 }
 
 function resolveSchemaSql(): string {
@@ -46,23 +43,61 @@ function resolveSchemaSql(): string {
   throw new Error('Could not locate server/src/schema.sql');
 }
 
-export class AlpineDb {
-  readonly sqlite: DatabaseSync;
-  readonly dbPath: string;
+const sqliteHandles = new WeakMap<AlpineDb, DatabaseSync>();
 
+function getSqlite(db: AlpineDb): DatabaseSync {
+  const handle = sqliteHandles.get(db);
+  if (!handle) {
+    throw new Error('SQLite database is closed');
+  }
+  return handle;
+}
+
+function readTrackPoints(sqlite: DatabaseSync, runId: string): TrackPoint[] {
+  const rows = sqlite
+    .prepare(
+      `SELECT lng, lat, elevation_m, speed_kmh, bearing_deg, state, timestamp_ms
+       FROM run_track_points
+       WHERE run_id = ?
+       ORDER BY seq ASC`,
+    )
+    .all(runId) as Array<{
+    lng: number;
+    lat: number;
+    elevation_m: number;
+    speed_kmh: number;
+    bearing_deg: number;
+    state: ActivityState;
+    timestamp_ms: number;
+  }>;
+
+  return rows.map((row) => ({
+    lng: row.lng,
+    lat: row.lat,
+    elevationM: row.elevation_m,
+    speedKmh: row.speed_kmh,
+    bearingDeg: row.bearing_deg,
+    state: row.state,
+    timestampMs: row.timestamp_ms,
+  }));
+}
+
+export class AlpineDb implements AlpineStore {
   constructor(dbPath?: string) {
-    this.dbPath =
+    const resolvedPath =
       dbPath ??
       process.env.ALPINESYNC_DB_PATH ??
       path.resolve(process.cwd(), 'data', 'alpinesync.db');
 
-    if (this.dbPath !== ':memory:') {
-      fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
+    if (resolvedPath !== ':memory:') {
+      fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
     }
 
-    this.sqlite = new DatabaseSync(this.dbPath);
+    const DatabaseSyncCtor = loadDatabaseSync();
+    const sqlite = new DatabaseSyncCtor(resolvedPath);
     const schema = resolveSchemaSql();
-    this.sqlite.exec(schema);
+    sqlite.exec(schema);
+    sqliteHandles.set(this, sqlite);
   }
 
   ensureGroup(code: string, resortId: string, name?: string): GroupRecord {
@@ -72,7 +107,7 @@ export class AlpineDb {
     }
     const createdAtMs = Date.now();
     const groupName = name ?? `Group ${code}`;
-    this.sqlite
+    getSqlite(this)
       .prepare(
         `INSERT INTO groups (code, resort_id, name, created_at_ms) VALUES (?, ?, ?, ?)`,
       )
@@ -81,7 +116,7 @@ export class AlpineDb {
   }
 
   getGroup(code: string): GroupRecord | null {
-    const row = this.sqlite
+    const row = getSqlite(this)
       .prepare(
         `SELECT code, resort_id, name, created_at_ms FROM groups WHERE code = ?`,
       )
@@ -100,7 +135,7 @@ export class AlpineDb {
 
   upsertGroupMember(groupCode: string, member: GroupMember): void {
     this.ensureGroup(groupCode, member.resortId);
-    this.sqlite
+    getSqlite(this)
       .prepare(
         `INSERT INTO group_members (
           id, group_code, name, initials, color, resort_id,
@@ -143,7 +178,7 @@ export class AlpineDb {
   }
 
   getGroupMembers(groupCode: string): GroupMember[] {
-    const rows = this.sqlite
+    const rows = getSqlite(this)
       .prepare(
         `SELECT id, name, initials, color, resort_id, lng, lat, elevation_m,
                 nearest_node_id, run_or_lift_label, battery_pct, sharing_active,
@@ -193,7 +228,7 @@ export class AlpineDb {
   }
 
   insertTelemetryPacket(packet: TelemetryPacketInput): void {
-    this.sqlite
+    getSqlite(this)
       .prepare(
         `INSERT INTO telemetry_packets (
           group_code, member_id, lng, lat, elevation_m, speed_kmh, bearing_deg, recorded_at_ms
@@ -213,7 +248,7 @@ export class AlpineDb {
 
   insertMeetupPin(pin: MeetupPin): void {
     this.ensureGroup(pin.groupCode, pin.resortId);
-    this.sqlite
+    getSqlite(this)
       .prepare(
         `INSERT INTO meetup_pins (
           id, group_code, resort_id, node_id, label, note, created_by, lng, lat, elevation_m, created_at_ms
@@ -243,7 +278,7 @@ export class AlpineDb {
   }
 
   getMeetupPins(groupCode: string): MeetupPin[] {
-    const rows = this.sqlite
+    const rows = getSqlite(this)
       .prepare(
         `SELECT id, group_code, resort_id, node_id, label, note, created_by, lng, lat, elevation_m, created_at_ms
          FROM meetup_pins
@@ -281,7 +316,7 @@ export class AlpineDb {
 
   createShareSession(session: ShareSession): void {
     this.ensureGroup(session.groupCode, session.resortId);
-    this.sqlite
+    getSqlite(this)
       .prepare(
         `INSERT INTO share_sessions (
           token, group_code, resort_id, created_by, expires_at_ms, url_path, created_at_ms
@@ -299,7 +334,7 @@ export class AlpineDb {
   }
 
   getShareSession(token: string): ShareSession | null {
-    const row = this.sqlite
+    const row = getSqlite(this)
       .prepare(
         `SELECT token, group_code, resort_id, created_by, expires_at_ms, url_path
          FROM share_sessions
@@ -328,7 +363,7 @@ export class AlpineDb {
   }
 
   setOpsOverride(resortId: string, edgeId: string, status: OpsStatus): void {
-    this.sqlite
+    getSqlite(this)
       .prepare(
         `INSERT INTO lift_ops_overrides (resort_id, edge_id, status, updated_at_ms)
          VALUES (?, ?, ?, ?)
@@ -340,7 +375,7 @@ export class AlpineDb {
   }
 
   getOpsOverrides(resortId: string): Record<string, OpsStatus> {
-    const rows = this.sqlite
+    const rows = getSqlite(this)
       .prepare(
         `SELECT edge_id, status FROM lift_ops_overrides WHERE resort_id = ?`,
       )
@@ -354,7 +389,7 @@ export class AlpineDb {
   }
 
   insertWaitSample(resortId: string, sample: LiftWaitSample): void {
-    this.sqlite
+    getSqlite(this)
       .prepare(
         `INSERT INTO lift_wait_samples (resort_id, lift_id, dwell_sec, recorded_at_ms)
          VALUES (?, ?, ?, ?)`,
@@ -363,7 +398,7 @@ export class AlpineDb {
   }
 
   getWaitSamples(resortId: string, sinceMs = 0): LiftWaitSample[] {
-    const rows = this.sqlite
+    const rows = getSqlite(this)
       .prepare(
         `SELECT lift_id, dwell_sec, recorded_at_ms
          FROM lift_wait_samples
@@ -384,9 +419,10 @@ export class AlpineDb {
   }
 
   insertRunLog(run: RunLog): void {
-    this.sqlite.exec('BEGIN');
+    const sqlite = getSqlite(this);
+    sqlite.exec('BEGIN');
     try {
-      this.sqlite
+      sqlite
         .prepare(
           `INSERT INTO run_logs (
             id, resort_id, started_at_ms, ended_at_ms, vertical_m, distance_m,
@@ -414,11 +450,9 @@ export class AlpineDb {
           run.liftsCount,
         );
 
-      this.sqlite
-        .prepare(`DELETE FROM run_track_points WHERE run_id = ?`)
-        .run(run.id);
+      sqlite.prepare(`DELETE FROM run_track_points WHERE run_id = ?`).run(run.id);
 
-      const insertPt = this.sqlite.prepare(
+      const insertPt = sqlite.prepare(
         `INSERT INTO run_track_points (
           run_id, seq, lng, lat, elevation_m, speed_kmh, bearing_deg, state, timestamp_ms
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -436,17 +470,18 @@ export class AlpineDb {
           pt.timestampMs,
         );
       });
-      this.sqlite.exec('COMMIT');
+      sqlite.exec('COMMIT');
     } catch (err) {
-      this.sqlite.exec('ROLLBACK');
+      sqlite.exec('ROLLBACK');
       throw err;
     }
   }
 
   listRunLogs(resortId?: string): RunLog[] {
+    const sqlite = getSqlite(this);
     const rows = (
       resortId
-        ? this.sqlite
+        ? sqlite
             .prepare(
               `SELECT id, resort_id, started_at_ms, ended_at_ms, vertical_m, distance_m,
                       top_speed_kmh, runs_count, lifts_count
@@ -455,7 +490,7 @@ export class AlpineDb {
                ORDER BY started_at_ms DESC`,
             )
             .all(resortId)
-        : this.sqlite
+        : sqlite
             .prepare(
               `SELECT id, resort_id, started_at_ms, ended_at_ms, vertical_m, distance_m,
                       top_speed_kmh, runs_count, lifts_count
@@ -485,12 +520,13 @@ export class AlpineDb {
       topSpeedKmh: row.top_speed_kmh,
       runsCount: row.runs_count,
       liftsCount: row.lifts_count,
-      track: this.getTrackPoints(row.id),
+      track: readTrackPoints(sqlite, row.id),
     }));
   }
 
   getRunLog(id: string): RunLog | null {
-    const row = this.sqlite
+    const sqlite = getSqlite(this);
+    const row = sqlite
       .prepare(
         `SELECT id, resort_id, started_at_ms, ended_at_ms, vertical_m, distance_m,
                 top_speed_kmh, runs_count, lifts_count
@@ -522,51 +558,33 @@ export class AlpineDb {
       topSpeedKmh: row.top_speed_kmh,
       runsCount: row.runs_count,
       liftsCount: row.lifts_count,
-      track: this.getTrackPoints(row.id),
+      track: readTrackPoints(sqlite, row.id),
     };
   }
 
   deleteRunLog(id: string): boolean {
-    const result = this.sqlite
+    const result = getSqlite(this)
       .prepare(`DELETE FROM run_logs WHERE id = ?`)
       .run(id);
     return Number(result.changes) > 0;
   }
 
-  private getTrackPoints(runId: string): TrackPoint[] {
-    const rows = this.sqlite
-      .prepare(
-        `SELECT lng, lat, elevation_m, speed_kmh, bearing_deg, state, timestamp_ms
-         FROM run_track_points
-         WHERE run_id = ?
-         ORDER BY seq ASC`,
-      )
-      .all(runId) as Array<{
-      lng: number;
-      lat: number;
-      elevation_m: number;
-      speed_kmh: number;
-      bearing_deg: number;
-      state: ActivityState;
-      timestamp_ms: number;
-    }>;
-
-    return rows.map((row) => ({
-      lng: row.lng,
-      lat: row.lat,
-      elevationM: row.elevation_m,
-      speedKmh: row.speed_kmh,
-      bearingDeg: row.bearing_deg,
-      state: row.state,
-      timestampMs: row.timestamp_ms,
-    }));
-  }
-
   close(): void {
-    this.sqlite.close();
+    const sqlite = sqliteHandles.get(this);
+    if (sqlite) {
+      sqlite.close();
+      sqliteHandles.delete(this);
+    }
   }
 }
 
-export function createDatabase(dbPath?: string): AlpineDb {
-  return new AlpineDb(dbPath);
+export function createDatabase(dbPath?: string): AlpineStore {
+  if (process.env.VERCEL === '1') {
+    return new MemoryStore();
+  }
+  try {
+    return new AlpineDb(dbPath);
+  } catch {
+    return new MemoryStore();
+  }
 }

@@ -10,7 +10,7 @@ import {
   type ResortGraph,
   type WsServerEvent,
 } from '@alpinesync/core';
-import { pollGroupSnapshot } from '../lib/api';
+import { API_BASE, fetchHealth, pollGroupSnapshot } from '../lib/api';
 
 export function useGroupSync(
   groupCode: string,
@@ -50,13 +50,24 @@ export function useGroupSync(
     }
 
     let cancelled = false;
+    let reconnectTimer: number | null = null;
+    let pollInterval: number | null = null;
+
     applyPoll();
+
+    const startPolling = (intervalMs: number) => {
+      if (cancelled || pollInterval !== null) return;
+      pollInterval = window.setInterval(() => {
+        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+          applyPoll();
+        }
+      }, intervalMs);
+    };
 
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws`;
 
-    let reconnectTimer: number | null = null;
-    const connect = () => {
+    const connectWs = () => {
       if (cancelled) return;
       try {
         const ws = new WebSocket(wsUrl);
@@ -117,7 +128,7 @@ export function useGroupSync(
         ws.onclose = () => {
           setWsConnected(false);
           if (!cancelled) {
-            reconnectTimer = window.setTimeout(connect, 4000);
+            reconnectTimer = window.setTimeout(connectWs, 4000);
           }
         };
 
@@ -129,17 +140,32 @@ export function useGroupSync(
       }
     };
 
-    connect();
-
-    const pollInterval = window.setInterval(() => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-        applyPoll();
+    const initRealtime = async () => {
+      let useWs = false;
+      if (API_BASE === '') {
+        try {
+          const health = await fetchHealth();
+          useWs = health.realtimeMode === 'ws';
+        } catch {
+          useWs = false;
+        }
       }
-    }, 10000);
+      if (cancelled) return;
+
+      if (useWs && API_BASE === '') {
+        connectWs();
+        startPolling(10000);
+      } else {
+        setWsConnected(false);
+        startPolling(3500);
+      }
+    };
+
+    void initRealtime();
 
     return () => {
       cancelled = true;
-      window.clearInterval(pollInterval);
+      if (pollInterval !== null) window.clearInterval(pollInterval);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (wsRef.current) {
         wsRef.current.close();
