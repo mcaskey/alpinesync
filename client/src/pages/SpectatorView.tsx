@@ -158,9 +158,9 @@ export function SpectatorView({ token }: SpectatorViewProps) {
       {/* Bottom Read-Only Spectator Sheet */}
       <section
         aria-label="Live group and meetup summary"
-        className="pointer-events-auto fixed inset-x-0 bottom-0 z-20 mx-auto max-h-[42vh] w-full max-w-xl overflow-y-auto rounded-t-2xl border-t border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl backdrop-blur-md"
+        className="pointer-events-auto fixed inset-x-0 bottom-0 z-20 mx-auto max-h-[54vh] w-full max-w-xl overflow-y-auto rounded-t-2xl border-t border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl backdrop-blur-md"
       >
-        <div className="mb-2.5 flex items-center justify-between">
+        <div className="mb-2 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Users className="h-4 w-4 text-[var(--color-action-primary-bg)]" />
             <h2 className="font-[var(--font-display)] text-lg font-bold text-[var(--color-ink-primary)]">
@@ -170,27 +170,27 @@ export function SpectatorView({ token }: SpectatorViewProps) {
           <span className="text-xs text-[var(--color-ink-muted)]">Read-only view</span>
         </div>
 
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           {members.map((m) => (
             <button
               key={m.id}
               type="button"
               onClick={() => setFocusTarget({ lng: m.lng, lat: m.lat, zoom: 15 })}
-              className="flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl bg-[var(--color-bg-surface)] px-3 py-2 text-left"
+              className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl bg-[var(--color-bg-surface)] px-2.5 py-1.5 text-left"
             >
-              <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                <span className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] text-xs font-bold text-[var(--color-ink-primary)]">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <span className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] text-xs font-bold text-[var(--color-ink-primary)]">
                   {m.initials}
                   <span
-                    className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border border-[var(--color-bg-elevated)]"
+                    className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-[var(--color-bg-elevated)]"
                     style={{ backgroundColor: m.color || '#1D5FA8' }}
                   />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="break-words text-sm font-semibold leading-snug text-[var(--color-ink-primary)]">
+                  <div className="break-words text-xs font-semibold leading-tight text-[var(--color-ink-primary)] sm:text-sm">
                     {m.name}
                   </div>
-                  <div className="break-words text-xs leading-snug text-[var(--color-ink-muted)]">
+                  <div className="break-words text-[11px] leading-tight text-[var(--color-ink-muted)] sm:text-xs">
                     {m.heading.summary}
                   </div>
                 </div>
@@ -203,11 +203,11 @@ export function SpectatorView({ token }: SpectatorViewProps) {
         </div>
 
         {primaryPin && (
-          <div className="mt-3 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
+          <div className="mt-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <MapPin className="h-4 w-4 text-[var(--color-action-primary-bg)]" />
-                <span className="text-sm font-semibold text-[var(--color-ink-primary)]">
+                <span className="text-xs font-semibold text-[var(--color-ink-primary)] sm:text-sm">
                   {primaryPin.label}
                 </span>
               </div>
@@ -220,19 +220,19 @@ export function SpectatorView({ token }: SpectatorViewProps) {
               </button>
             </div>
             {primaryPin.note && (
-              <p className="mt-1 text-xs text-[var(--color-ink-muted)]">{primaryPin.note}</p>
+              <p className="mt-0.5 text-xs text-[var(--color-ink-muted)]">{primaryPin.note}</p>
             )}
           </div>
         )}
 
         {meetupPoi && (
-          <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-[var(--color-bg-surface)] px-3 py-2.5">
-            <div className="min-w-0">
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-[var(--color-bg-surface)] px-2.5 py-2">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--color-ink-primary)]">
-                <Utensils className="h-3.5 w-3.5 text-[var(--color-action-primary-bg)]" />
-                <span className="truncate">{meetupPoi.name}</span>
+                <Utensils className="h-3.5 w-3.5 shrink-0 text-[var(--color-action-primary-bg)]" />
+                <span className="break-words">{meetupPoi.name}</span>
               </div>
-              <div className="truncate text-xs text-[var(--color-ink-muted)]">
+              <div className="break-words text-[11px] leading-tight text-[var(--color-ink-muted)] sm:text-xs">
                 {meetupPoi.hours} · {meetupPoi.dietaryTags.map((t) => t.replace('_', ' ')).join(', ')}
               </div>
             </div>

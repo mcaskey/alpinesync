@@ -35,6 +35,7 @@ fs.writeFileSync(ddlFile, ddlOutput, 'utf8');
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const backupFile = path.join(backupsDir, `alpinesync-${stamp}.db`);
 const escapedBackupFile = backupFile.replace(/'/g, "''");
+db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
 db.exec(`VACUUM INTO '${escapedBackupFile}'`);
 
 const tables = [

@@ -1,9 +1,12 @@
 node_modules/
 dist/
 .env
+data/*.db
+data/*.db-wal
+data/*.db-shm
 server/data/*.db
 server/data/*.db-wal
 server/data/*.db-shm
+.backups/db/*.db
 *.log
 .DS_Store
-.backups/
