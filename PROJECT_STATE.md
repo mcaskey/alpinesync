@@ -35,3 +35,19 @@
 ## Live URLs
 - **Main App:** `http://127.0.0.1:3001`
 - **Spectator Share View:** `http://127.0.0.1:3001/share/<token>`
+
+---
+
+## Milestone v2: Vercel Production + Downloadable Android & iOS Apps (`checkpoint/milestone-alpinesync-v2-vercel-mobile`)
+- **Live Vercel Web App:** `https://alpinesync.vercel.app` (`realtimeMode: "poll"`, single-file esbuild serverless bundle `api/index.mjs`, dual-mode `AlpineStore` with `MemoryStore` + HMAC-SHA256 stateless share tokens)
+- **Mobile Download Hub:** `https://alpinesync.vercel.app/download` (accessible via TopBar `Get Apps` & `MountainDrawer`)
+- **GitHub Repository:** `https://github.com/mcaskey/alpinesync`
+- **GitHub Release `v1.0.0`:** `https://github.com/mcaskey/alpinesync/releases/tag/v1.0.0`
+  - **Android APK (`AlpineSync-android.apk`):** `4,214,011` bytes (`4.0 MB`), signed release APK, `sha256:84b6491e198ce7deae1080d88438d414cb671a0b04b63b17882785b97aa71c54`
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,185,570` bytes (`1.1 MB`), compiled `arm64` IPA (AltStore / SideStore / Sideloadly / Xcode), `sha256:10281e5e66b2ffd9f88d72c86abf5e16a810f3932b2991e162f5da68d2890b52`
+  - **1-Tap iOS Profile (`AlpineSync-iOS.mobileconfig`):** `https://alpinesync.vercel.app/downloads/AlpineSync-iOS.mobileconfig` (`plutil -lint OK`, bound to `https://alpinesync.vercel.app`)
+- **Live Vercel Verification:**
+  - `npm run test`: **28/28** Vitest tests passing (5 files including `server/tests/vercel.test.ts`)
+  - Playwright E2E on `https://alpinesync.vercel.app`: **0 console errors, 0 page errors, 0 failed network requests, 0 WebSocket errors** across `/`, `/download`, `/share/:token`, 50-resort switcher, A* route, Wind-Hold reroute, and Intercept Mode
+  - `audit_components.py`: **0 errors, 0 warnings** across 16 TSX files
+  - `ui_diff_fidelity.py` on `https://alpinesync.vercel.app`: Hero `1280/1440` **100 A**, Mobile `390` **100 A**, Reflow `320` **100 A**, Desktop `1440` **94 A** (0 fails), `/share/:token` Mobile `390` **100 A**
