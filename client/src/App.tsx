@@ -315,10 +315,11 @@ function MainExperience() {
       lastSeenMsgCountRef.current = count;
       return;
     }
-    if (count > lastSeenMsgCountRef.current) {
-      setUnreadGroupCount((prev) => prev + (count - lastSeenMsgCountRef.current));
-    }
+    const delta = count - lastSeenMsgCountRef.current;
     lastSeenMsgCountRef.current = count;
+    if (delta > 0) {
+      setUnreadGroupCount((prev) => prev + delta);
+    }
   }, [activeTab, squad.groupState?.messages.length]);
 
   useEffect(() => {
