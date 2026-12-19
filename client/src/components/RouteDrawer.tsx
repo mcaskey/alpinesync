@@ -1,0 +1,338 @@
+import { useState } from 'react';
+import { ArrowRight, Compass, GitMerge, Navigation, X } from 'lucide-react';
+import type {
+  GroupMember,
+  InterceptResult,
+  LiftWaitEstimate,
+  ResortGraph,
+  RoutePreferences,
+  RouteResult,
+} from '@alpinesync/core';
+import { formatDurationMin, getPisteColor, getWaitBadgeColor } from '../lib/pisteStyles';
+
+interface RouteDrawerProps {
+  open: boolean;
+  graph: ResortGraph;
+  members: GroupMember[];
+  waitEstimates: Record<string, LiftWaitEstimate>;
+  originNodeId: string;
+  destinationNodeId: string;
+  preferences: RoutePreferences;
+  interceptMode: boolean;
+  selectedFriendId: string;
+  activeRoute: RouteResult | null;
+  interceptResult: InterceptResult | null;
+  activeStepIndex: number;
+  loading: boolean;
+  onClose: () => void;
+  onChangeOrigin: (nodeId: string) => void;
+  onChangeDestination: (nodeId: string) => void;
+  onChangePreferences: (prefs: RoutePreferences) => void;
+  onToggleInterceptMode: (enabled: boolean) => void;
+  onSelectFriend: (friendId: string) => void;
+  onCalculate: () => void;
+  onSelectStep: (index: number) => void;
+}
+
+export function RouteDrawer({
+  open,
+  graph,
+  members,
+  waitEstimates,
+  originNodeId,
+  destinationNodeId,
+  preferences,
+  interceptMode,
+  selectedFriendId,
+  activeRoute,
+  interceptResult,
+  activeStepIndex,
+  loading,
+  onClose,
+  onChangeOrigin,
+  onChangeDestination,
+  onChangePreferences,
+  onToggleInterceptMode,
+  onSelectFriend,
+  onCalculate,
+  onSelectStep,
+}: RouteDrawerProps) {
+  const [showOriginPicker, setShowOriginPicker] = useState(false);
+
+  if (!open) return null;
+
+  const togglePref = (key: keyof RoutePreferences) => {
+    onChangePreferences({
+      ...preferences,
+      [key]: !preferences[key],
+    });
+  };
+
+  return (
+    <aside
+      aria-label="Route planner"
+      className="pointer-events-auto fixed inset-x-0 bottom-20 z-30 mx-auto max-h-[72vh] w-[min(96vw,560px)] overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-4 shadow-2xl"
+    >
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Compass className="h-5 w-5 text-[var(--color-action-primary-bg)]" />
+          <h2 className="font-[var(--font-display)] text-2xl font-bold text-[var(--color-ink-primary)]">
+            Alpine Wayfind
+          </h2>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close route drawer"
+          className="touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      </div>
+
+      {/* Mode Switch: Standard vs Intercept */}
+      <div className="mb-3 grid grid-cols-2 gap-1.5 rounded-xl bg-[var(--color-bg-surface)] p-1">
+        <button
+          type="button"
+          onClick={() => onToggleInterceptMode(false)}
+          className={`touch-target flex items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-colors duration-150 ${
+            !interceptMode
+              ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+              : 'text-[var(--color-ink-muted)]'
+          }`}
+        >
+          <Navigation className="h-4 w-4" />
+          <span>Point to Point</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onToggleInterceptMode(true)}
+          className={`touch-target flex items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-colors duration-150 ${
+            interceptMode
+              ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+              : 'text-[var(--color-ink-muted)]'
+          }`}
+        >
+          <GitMerge className="h-4 w-4" />
+          <span>Intercept Friend</span>
+        </button>
+      </div>
+
+      {/* Origin & Destination / Friend Picker */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-medium text-[var(--color-ink-muted)]">
+            Starting from:{' '}
+            <strong className="text-[var(--color-ink-primary)]">
+              {graph.nodes.find((n) => n.id === originNodeId)?.name ?? 'Current Position'}
+            </strong>
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowOriginPicker((v) => !v)}
+            className="text-xs font-semibold text-[var(--color-action-primary-bg)]"
+          >
+            {showOriginPicker ? 'Hide origin' : 'Change origin'}
+          </button>
+        </div>
+
+        {showOriginPicker && (
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-[var(--color-ink-muted)]">Origin</span>
+            <select
+              value={originNodeId}
+              onChange={(e) => onChangeOrigin(e.target.value)}
+              className="min-h-[48px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-ink-primary)]"
+            >
+              {graph.nodes.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.name} ({n.elevationM}m)
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {!interceptMode ? (
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-[var(--color-ink-muted)]">Destination</span>
+            <select
+              value={destinationNodeId}
+              onChange={(e) => onChangeDestination(e.target.value)}
+              aria-label="Route destination"
+              className="min-h-[48px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-ink-primary)]"
+            >
+              {graph.nodes.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {n.name} · {n.sector} ({n.elevationM}m)
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-[var(--color-ink-muted)]">
+              Friend to Intercept
+            </span>
+            <select
+              value={selectedFriendId}
+              onChange={(e) => onSelectFriend(e.target.value)}
+              aria-label="Friend to intercept"
+              className="min-h-[48px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-sm text-[var(--color-ink-primary)]"
+            >
+              {members.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} — {m.heading.summary}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+
+        {/* Skill Filters */}
+        <div className="flex flex-wrap gap-2 pt-1">
+          {[
+            { key: 'avoidBlack' as const, label: 'Avoid Black' },
+            { key: 'avoidDragLifts' as const, label: 'No T-Bars' },
+            { key: 'pisteOnly' as const, label: 'Piste Only' },
+          ].map(({ key, label }) => {
+            const active = Boolean(preferences[key]);
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => togglePref(key)}
+                aria-pressed={active}
+                className={`min-h-[48px] rounded-xl px-3.5 text-xs font-semibold transition-colors duration-150 ${
+                  active
+                    ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                    : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Primary Action CTA */}
+        <button
+          type="button"
+          onClick={onCalculate}
+          disabled={loading}
+          className="touch-target flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-action-primary-bg)] px-4 py-3 text-sm font-semibold text-[var(--color-action-primary-fg)] transition-opacity duration-150 hover:opacity-95 disabled:opacity-60"
+        >
+          <span>{loading ? 'Calculating...' : interceptMode ? 'Find Intercept Hub' : 'Calculate Route'}</span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Intercept Dual-Arrival Timeline */}
+      {interceptMode && interceptResult && interceptResult.found && (
+        <div className="mt-4 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+              Rendezvous Hub
+            </span>
+            <span className="tabular-nums text-xs font-semibold text-[var(--color-ops-open)]">
+              Wait buffer {interceptResult.waitBufferMin}m
+            </span>
+          </div>
+          <div className="mt-1 font-[var(--font-display)] text-xl font-bold text-[var(--color-ink-primary)]">
+            {interceptResult.rendezvousName}
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-2 text-xs">
+            <div className="rounded-lg bg-[var(--color-bg-elevated)] p-2">
+              <div className="text-[var(--color-ink-muted)]">Your ETA</div>
+              <div className="tabular-nums text-base font-bold text-[var(--color-ink-primary)]">
+                {interceptResult.selfEtaMin} min
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--color-bg-elevated)] p-2">
+              <div className="text-[var(--color-ink-muted)]">Friend ETA</div>
+              <div className="tabular-nums text-base font-bold text-[var(--color-ink-primary)]">
+                {interceptResult.friendEtaMin} min
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Active Route Result */}
+      {activeRoute && (
+        <div className="mt-4 space-y-2">
+          {!activeRoute.found ? (
+            <p className="rounded-xl bg-[var(--color-bg-surface)] p-3 text-sm text-[var(--color-ink-muted)]">
+              {activeRoute.reason || 'No open route matches the selected skill filters.'}
+            </p>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[var(--color-bg-surface)] px-3 py-2 text-xs">
+                <span className="tabular-nums font-semibold text-[var(--color-ink-primary)]">
+                  {formatDurationMin(activeRoute.totalDurationSec)} total
+                </span>
+                <span className="tabular-nums text-[var(--color-ink-muted)]">
+                  {Math.round(activeRoute.totalDistanceM / 100) / 10} km · {activeRoute.verticalDropM}m drop
+                </span>
+              </div>
+
+              {activeRoute.reroutedAroundClosed && activeRoute.reroutedAroundClosed.length > 0 && (
+                <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs text-[var(--color-ops-caution)]">
+                  Rerouted around closed or wind-hold segments: {activeRoute.reroutedAroundClosed.join(', ')}
+                </div>
+              )}
+
+              <ol className="space-y-1.5">
+                {activeRoute.steps.map((step, idx) => {
+                  const selected = idx === activeStepIndex;
+                  const waitEst = waitEstimates[step.edgeId];
+                  const dotColor = step.kind === 'piste' ? getPisteColor(step.difficulty) : '#1D5FA8';
+                  return (
+                    <li key={`${step.edgeId}-${idx}`}>
+                      <button
+                        type="button"
+                        onClick={() => onSelectStep(idx)}
+                        className={`flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-150 ${
+                          selected
+                            ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                            : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] hover:opacity-90'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            className="h-3 w-3 shrink-0 rounded-full"
+                            style={{ backgroundColor: dotColor }}
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold">{step.instruction}</div>
+                            <div className="truncate text-xs opacity-75">
+                              {step.fromName} to {step.toName}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          {step.kind === 'lift' && waitEst && (
+                            <span
+                              className="tabular-nums rounded-md px-1.5 py-0.5 text-[11px] font-bold text-white"
+                              style={{ backgroundColor: getWaitBadgeColor(waitEst.badge) }}
+                            >
+                              {waitEst.badge}
+                            </span>
+                          )}
+                          <span className="tabular-nums text-xs font-medium">
+                            {formatDurationMin(step.durationSec)}
+                          </span>
+                        </div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </>
+          )}
+        </div>
+      )}
+    </aside>
+  );
+}

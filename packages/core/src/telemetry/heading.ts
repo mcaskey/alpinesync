@@ -1,0 +1,267 @@
+import { getResortGraph } from '../data/resorts50.js';
+import { angularDiffDeg, computeBearingDeg, haversineMeters } from '../geo.js';
+import type { GroupMember, HeadingIntent, MountainEdge, MountainNode, ResortGraph } from '../types.js';
+
+function pointToSegmentDistanceM(
+  lng: number,
+  lat: number,
+  aLng: number,
+  aLat: number,
+  bLng: number,
+  bLat: number,
+): number {
+  // Project in local equirectangular space around (lat, lng)
+  const cosLat = Math.cos((lat * Math.PI) / 180);
+  const px = lng * cosLat;
+  const py = lat;
+  const ax = aLng * cosLat;
+  const ay = aLat;
+  const bx = bLng * cosLat;
+  const by = bLat;
+
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lenSq = dx * dx + dy * dy;
+  let t = 0;
+  if (lenSq > 0) {
+    t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lenSq));
+  }
+  const projLng = aLng + (bLng - aLng) * t;
+  const projLat = aLat + (bLat - aLat) * t;
+  return haversineMeters(lng, lat, projLng, projLat);
+}
+
+function findNearestNodeInternal(
+  graph: ResortGraph,
+  lng: number,
+  lat: number,
+): { node: MountainNode; distanceM: number } {
+  let bestNode = graph.nodes[0];
+  let bestDist = Infinity;
+  for (const node of graph.nodes) {
+    const d = haversineMeters(lng, lat, node.lng, node.lat);
+    if (d < bestDist) {
+      bestDist = d;
+      bestNode = node;
+    }
+  }
+  return { node: bestNode, distanceM: bestDist };
+}
+
+export function predictHeadingIntent(
+  graph: ResortGraph,
+  lng: number,
+  lat: number,
+  speedKmh: number,
+  bearingDeg: number,
+): HeadingIntent {
+  const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
+  const { node: nearest, distanceM: nearestDistM } = findNearestNodeInternal(graph, lng, lat);
+
+  if (speedKmh < 2.5) {
+    if (nearest.kind === 'hut' && nearestDistM < 250) {
+      return {
+        state: 'at_hut',
+        edgeName: nearest.name,
+        targetNodeId: nearest.id,
+        targetName: nearest.name,
+        etaMin: 0,
+        bearingDeg,
+        speedKmh,
+        summary: `At ${nearest.name}`,
+      };
+    }
+    const hasOutgoingLift = graph.edges.some((e) => e.kind === 'lift' && e.fromNodeId === nearest.id);
+    if ((nearest.kind === 'lift_base' || hasOutgoingLift) && nearestDistM < 200) {
+      return {
+        state: 'lift_queue',
+        edgeName: nearest.name,
+        targetNodeId: nearest.id,
+        targetName: nearest.name,
+        etaMin: 0,
+        bearingDeg,
+        speedKmh,
+        summary: `In lift queue at ${nearest.name}`,
+      };
+    }
+    return {
+      state: 'stationary',
+      edgeName: nearest.name,
+      targetNodeId: nearest.id,
+      targetName: nearest.name,
+      etaMin: 0,
+      bearingDeg,
+      speedKmh,
+      summary: `Stationary near ${nearest.name}`,
+    };
+  }
+
+  let bestEdge: MountainEdge | null = null;
+  let bestScore = Infinity;
+
+  for (const edge of graph.edges) {
+    const from = nodeMap.get(edge.fromNodeId);
+    const to = nodeMap.get(edge.toNodeId);
+    if (!from || !to) continue;
+
+    const segDistM = pointToSegmentDistanceM(lng, lat, from.lng, from.lat, to.lng, to.lat);
+    const edgeBearing = computeBearingDeg(from.lng, from.lat, to.lng, to.lat);
+    const angleDiff = angularDiffDeg(bearingDeg, edgeBearing);
+
+    // Penalize misaligned bearings heavily and reward speed-consistent edges
+    let speedPenalty = 0;
+    if (edge.kind === 'lift' && speedKmh > 35) speedPenalty = 800;
+    if (edge.kind === 'piste' && speedKmh < 8) speedPenalty = 400;
+
+    const score = segDistM + angleDiff * 18 + speedPenalty;
+    if (score < bestScore) {
+      bestScore = score;
+      bestEdge = edge;
+    }
+  }
+
+  if (!bestEdge) {
+    return {
+      state: 'stationary',
+      edgeName: nearest.name,
+      targetNodeId: nearest.id,
+      targetName: nearest.name,
+      etaMin: 0,
+      bearingDeg,
+      speedKmh,
+      summary: `Near ${nearest.name}`,
+    };
+  }
+
+  const target = nodeMap.get(bestEdge.toNodeId)!;
+  const remainingM = haversineMeters(lng, lat, target.lng, target.lat);
+  const speedMps = Math.max(2.0, speedKmh / 3.6);
+  const rawEtaMin = Math.round(remainingM / speedMps / 60);
+  const etaMin = Math.max(1, Math.min(Math.ceil(bestEdge.durationSec / 60) + 2, rawEtaMin));
+
+  if (bestEdge.kind === 'lift') {
+    return {
+      state: 'riding_lift',
+      edgeId: bestEdge.id,
+      edgeName: bestEdge.name,
+      targetNodeId: target.id,
+      targetName: target.name,
+      etaMin,
+      bearingDeg,
+      speedKmh,
+      summary: `Riding ${bestEdge.name} - Arriving ${target.name} in ~${etaMin} min`,
+    };
+  }
+
+  return {
+    state: 'descending',
+    edgeId: bestEdge.id,
+    edgeName: bestEdge.name,
+    targetNodeId: target.id,
+    targetName: target.name,
+    etaMin,
+    bearingDeg,
+    speedKmh,
+    summary: `Descending ${bestEdge.name} - Arriving ${target.name} in ~${etaMin} min`,
+  };
+}
+
+export function createDemoMembersForResort(resortId: string): GroupMember[] {
+  const graph = getResortGraph(resortId);
+  const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
+  const now = Date.now();
+
+  const lifts = graph.edges.filter((e) => e.kind === 'lift');
+  const pistes = graph.edges.filter((e) => e.kind === 'piste');
+  const huts = graph.nodes.filter((n) => n.kind === 'hut');
+
+  const primaryLift =
+    lifts.find((e) => e.id === 'lift-gant-blauherd-gondola') ?? lifts[1] ?? lifts[0];
+  const primaryPiste =
+    pistes.find((e) => e.id === 'piste-blue-6-findlerhof') ?? pistes[0];
+  const secondaryPiste =
+    pistes.find((e) => e.id === 'piste-red-19') ?? pistes[1] ?? pistes[0];
+  const primaryHut = huts[0] ?? graph.nodes[1] ?? graph.nodes[0];
+
+  const templates = [
+    {
+      id: 'member-elena',
+      name: 'Elena',
+      initials: 'EV',
+      color: '#38bdf8',
+      edge: primaryLift,
+      t: 0.45,
+      speedKmh: 18,
+      batteryPct: 86,
+    },
+    {
+      id: 'member-marcus',
+      name: 'Marcus',
+      initials: 'MK',
+      color: '#f59e0b',
+      edge: primaryPiste,
+      t: 0.4,
+      speedKmh: 36,
+      batteryPct: 79,
+    },
+    {
+      id: 'member-soren',
+      name: 'Soren',
+      initials: 'SL',
+      color: '#34d399',
+      node: primaryHut,
+      speedKmh: 0,
+      batteryPct: 91,
+    },
+    {
+      id: 'member-chloe',
+      name: 'Chloe',
+      initials: 'CR',
+      color: '#f472b6',
+      edge: secondaryPiste,
+      t: 0.55,
+      speedKmh: 42,
+      batteryPct: 74,
+    },
+  ];
+
+  return templates.map((tpl) => {
+    let lng = primaryHut.lng;
+    let lat = primaryHut.lat;
+    let elevationM = primaryHut.elevationM;
+    let bearingDeg = 0;
+
+    if (tpl.edge) {
+      const from = nodeMap.get(tpl.edge.fromNodeId)!;
+      const to = nodeMap.get(tpl.edge.toNodeId)!;
+      lng = Number((from.lng + (to.lng - from.lng) * tpl.t).toFixed(5));
+      lat = Number((from.lat + (to.lat - from.lat) * tpl.t).toFixed(5));
+      elevationM = Math.round(from.elevationM + (to.elevationM - from.elevationM) * tpl.t);
+      bearingDeg = computeBearingDeg(from.lng, from.lat, to.lng, to.lat);
+    } else if (tpl.node) {
+      lng = tpl.node.lng;
+      lat = tpl.node.lat;
+      elevationM = tpl.node.elevationM;
+    }
+
+    const nearest = findNearestNodeInternal(graph, lng, lat).node;
+    const heading = predictHeadingIntent(graph, lng, lat, tpl.speedKmh, bearingDeg);
+
+    return {
+      id: tpl.id,
+      name: tpl.name,
+      initials: tpl.initials,
+      color: tpl.color,
+      resortId: graph.summary.id,
+      lng,
+      lat,
+      elevationM,
+      nearestNodeId: nearest.id,
+      runOrLiftLabel: heading.edgeName,
+      batteryPct: tpl.batteryPct,
+      sharingActive: true,
+      updatedAtMs: now,
+      heading,
+    };
+  });
+}
