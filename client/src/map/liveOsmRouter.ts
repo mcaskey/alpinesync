@@ -38,6 +38,7 @@ export interface OsmTopologyEdge {
   lengthM: number;
   durationSec: number;
   elevationDeltaM: number;
+  slopeDeg: number;
   coordinates: [number, number][];
 }
 
@@ -61,6 +62,7 @@ export interface RouteElevationSample {
   kind: 'lift' | 'piste';
   difficulty?: PisteDifficulty;
   stepIndex: number;
+  slopeDeg?: number;
 }
 
 export interface LiveOsmRouteRequest {
@@ -82,6 +84,8 @@ export interface LiveOsmRouteResult extends RouteResult {
   elevationProfile: RouteElevationSample[];
   totalVerticalDropM: number;
   totalVerticalClimbM: number;
+  maxSlopeDeg: number;
+  legBoundaries?: number[];
 }
 
 export interface LiveOsmInterceptRequest {
@@ -105,6 +109,13 @@ const DIFFICULTY_RANK: Record<PisteDifficulty, number> = {
   double_black: 5,
   yellow: 6,
 };
+
+export function computeSlopeDeg(elevationDeltaM: number, lengthM: number): number {
+  return Math.min(
+    55,
+    Math.round((Math.atan2(Math.abs(elevationDeltaM), Math.max(1, lengthM)) * 180) / Math.PI),
+  );
+}
 
 function haversineMeters(lng1: number, lat1: number, lng2: number, lat2: number): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -349,15 +360,36 @@ export function buildLiveOsmGraph(
 
         const sampledStart = sampleElevationM?.(first[0], first[1]);
         const sampledEnd = sampleElevationM?.(last[0], last[1]);
-        const startElev = typeof sampledStart === 'number' ? sampledStart : 2000;
-        const endElev = typeof sampledEnd === 'number' ? sampledEnd : 2000;
+        const cachedStart =
+          typeof props._startElevM === 'number' && Number.isFinite(props._startElevM)
+            ? props._startElevM
+            : undefined;
+        const cachedEnd =
+          typeof props._endElevM === 'number' && Number.isFinite(props._endElevM)
+            ? props._endElevM
+            : undefined;
+
+        const rawStartElev =
+          typeof sampledStart === 'number' && Number.isFinite(sampledStart)
+            ? sampledStart
+            : cachedStart;
+        const rawEndElev =
+          typeof sampledEnd === 'number' && Number.isFinite(sampledEnd)
+            ? sampledEnd
+            : cachedEnd;
+
+        const startElev = rawStartElev ?? 2000;
+        const endElev = rawEndElev ?? 2000;
+        const hasElev = rawStartElev !== undefined && rawEndElev !== undefined;
 
         let bidirectional = false;
+        let wasReversed = false;
 
         if (kind === 'piste') {
-          if (sampledStart !== undefined && sampledEnd !== undefined) {
+          if (hasElev) {
             if (endElev > startElev + 8) {
               coords = [...coords].reverse();
+              wasReversed = true;
             } else if (Math.abs(startElev - endElev) <= 8) {
               bidirectional = true;
             }
@@ -365,8 +397,9 @@ export function buildLiveOsmGraph(
             bidirectional = true;
           }
         } else {
-          if (sampledStart !== undefined && sampledEnd !== undefined && startElev > endElev + 8) {
+          if (hasElev && startElev > endElev + 8) {
             coords = [...coords].reverse();
+            wasReversed = true;
           }
           if (
             liftType === 'gondola' ||
@@ -379,8 +412,20 @@ export function buildLiveOsmGraph(
 
         const cStart = coords[0];
         const cEnd = coords[coords.length - 1];
-        const sElev = sampleElevationM?.(cStart[0], cStart[1]) ?? startElev;
-        const eElev = sampleElevationM?.(cEnd[0], cEnd[1]) ?? endElev;
+        const sampledCStart = sampleElevationM?.(cStart[0], cStart[1]);
+        const sampledCEnd = sampleElevationM?.(cEnd[0], cEnd[1]);
+        const sElev =
+          typeof sampledCStart === 'number' && Number.isFinite(sampledCStart)
+            ? sampledCStart
+            : wasReversed
+              ? endElev
+              : startElev;
+        const eElev =
+          typeof sampledCEnd === 'number' && Number.isFinite(sampledCEnd)
+            ? sampledCEnd
+            : wasReversed
+              ? startElev
+              : endElev;
 
         const fromNode = getOrCreateNode(cStart[0], cStart[1], sElev);
         const toNode = getOrCreateNode(cEnd[0], cEnd[1], eElev);
@@ -389,6 +434,7 @@ export function buildLiveOsmGraph(
         const lengthM = polylineLengthM(coords);
         const durationSec = estimateDurationSec(kind, lengthM, difficulty, liftType);
         const elevationDeltaM = Math.round(eElev - sElev);
+        const slopeDeg = computeSlopeDeg(elevationDeltaM, lengthM);
 
         pushEdge({
           id: `${featureId}:${partIdx}:fwd`,
@@ -405,6 +451,7 @@ export function buildLiveOsmGraph(
           lengthM,
           durationSec,
           elevationDeltaM,
+          slopeDeg,
           coordinates: coords,
         });
 
@@ -424,6 +471,7 @@ export function buildLiveOsmGraph(
             lengthM,
             durationSec,
             elevationDeltaM: -elevationDeltaM,
+            slopeDeg,
             coordinates: [...coords].reverse(),
           });
         }
@@ -433,6 +481,59 @@ export function buildLiveOsmGraph(
 
   processFeatures(runFeatures, 'piste');
   processFeatures(liftFeatures, 'lift');
+
+  // Assign meaningful human names to every node lacking node.name
+  const outgoingByNode = new Map<string, OsmTopologyEdge[]>();
+  const incomingByNode = new Map<string, OsmTopologyEdge[]>();
+  for (const edge of edges) {
+    const outList = outgoingByNode.get(edge.fromNodeId) ?? [];
+    outList.push(edge);
+    outgoingByNode.set(edge.fromNodeId, outList);
+
+    const inList = incomingByNode.get(edge.toNodeId) ?? [];
+    inList.push(edge);
+    incomingByNode.set(edge.toNodeId, inList);
+  }
+
+  const isNamedEdge = (edge: OsmTopologyEdge) =>
+    Boolean(
+      edge.name &&
+        edge.name !== 'Alpine Lift' &&
+        edge.name !== 'Ski Run' &&
+        edge.name !== 'Unnamed',
+    );
+
+  for (const node of nodes) {
+    if (node.name) continue;
+    const outEdges = outgoingByNode.get(node.id) ?? [];
+    const inEdges = incomingByNode.get(node.id) ?? [];
+
+    const liftBase = outEdges.find(
+      (e) => e.kind === 'lift' && !e.id.endsWith(':rev') && isNamedEdge(e),
+    );
+    if (liftBase) {
+      node.name = `${liftBase.name} Base`;
+      continue;
+    }
+
+    const liftTop = inEdges.find(
+      (e) => e.kind === 'lift' && !e.id.endsWith(':rev') && isNamedEdge(e),
+    );
+    if (liftTop) {
+      node.name = `${liftTop.name} Top`;
+      continue;
+    }
+
+    const namedPiste =
+      outEdges.find((e) => e.kind === 'piste' && isNamedEdge(e)) ??
+      inEdges.find((e) => e.kind === 'piste' && isNamedEdge(e));
+    if (namedPiste) {
+      node.name = `${namedPiste.name} (${node.elevationM} m)`;
+      continue;
+    }
+
+    node.name = `Alpine Col (${node.elevationM} m)`;
+  }
 
   return { nodes, edges, nodeMap, adj };
 }
@@ -637,6 +738,7 @@ function buildRouteElevationProfile(
         kind: edge.kind,
         difficulty: edge.difficulty,
         stepIndex,
+        slopeDeg: edge.slopeDeg,
       });
     }
 
@@ -662,6 +764,7 @@ export function findLiveOsmRoute(
     elevationProfile: [],
     totalVerticalDropM: 0,
     totalVerticalClimbM: 0,
+    maxSlopeDeg: 0,
   });
 
   if (graph.nodes.length === 0 || graph.edges.length === 0) {
@@ -687,15 +790,19 @@ export function findLiveOsmRoute(
   let totalDistanceM = 0;
   let verticalDropM = 0;
   let totalVerticalClimbM = 0;
+  let maxSlopeDeg = 0;
   const coordinates: [number, number][] = [];
 
-  const steps: RouteStep[] = path.map((edge) => {
+  const steps: RouteStep[] = path.map((edge, idx) => {
     totalDurationSec += edge.durationSec;
     totalDistanceM += edge.lengthM;
     if (edge.elevationDeltaM < 0) {
       verticalDropM += Math.abs(edge.elevationDeltaM);
     } else if (edge.elevationDeltaM > 0) {
       totalVerticalClimbM += edge.elevationDeltaM;
+    }
+    if (edge.kind === 'piste' && edge.slopeDeg > maxSlopeDeg) {
+      maxSlopeDeg = edge.slopeDeg;
     }
 
     for (let i = 0; i < edge.coordinates.length; i++) {
@@ -714,6 +821,12 @@ export function findLiveOsmRoute(
           ? `Take ${edge.name}`
           : `Ride ${edge.name}`
         : `Ski ${edge.name}`;
+    const nextEdge = idx < path.length - 1 ? path[idx + 1] : undefined;
+    const nextHint = nextEdge
+      ? nextEdge.kind === 'lift'
+        ? `Ride ${nextEdge.name}`
+        : `Ski ${nextEdge.name}`
+      : undefined;
 
     return {
       edgeId: edge.id,
@@ -721,9 +834,9 @@ export function findLiveOsmRoute(
       name: edge.name,
       number: edge.number,
       fromNodeId: edge.fromNodeId,
-      fromName: fromNode?.name || 'Junction',
+      fromName: fromNode?.name || (fromNode ? `Station (${fromNode.elevationM} m)` : 'Station'),
       toNodeId: edge.toNodeId,
-      toName: toNode?.name || 'Junction',
+      toName: toNode?.name || (toNode ? `Station (${toNode.elevationM} m)` : 'Station'),
       instruction,
       difficulty: edge.difficulty,
       liftType: edge.liftType,
@@ -732,6 +845,7 @@ export function findLiveOsmRoute(
       waitMin: 0,
       elevationDeltaM: edge.elevationDeltaM,
       coordinates: edge.coordinates,
+      nextHint,
     };
   });
 
@@ -762,7 +876,131 @@ export function findLiveOsmRoute(
     elevationProfile,
     totalVerticalDropM: verticalDropM,
     totalVerticalClimbM,
+    maxSlopeDeg,
     reroutedAroundClosed,
+  };
+}
+
+export function findMultiStopOsmRoute(
+  graph: OsmTopologyGraph,
+  request: Omit<LiveOsmRouteRequest, 'fromLngLat' | 'toLngLat'> & {
+    waypoints: [number, number][];
+  },
+): LiveOsmRouteResult {
+  const emptyResult = (reason: string): LiveOsmRouteResult => ({
+    found: false,
+    reason,
+    totalDurationSec: 0,
+    totalWaitMin: 0,
+    totalDistanceM: 0,
+    verticalDropM: 0,
+    steps: [],
+    coordinates: [],
+    elevationProfile: [],
+    totalVerticalDropM: 0,
+    totalVerticalClimbM: 0,
+    maxSlopeDeg: 0,
+  });
+
+  if (request.waypoints.length < 2) {
+    return emptyResult('At least 2 waypoints are required for a multi-stop route.');
+  }
+
+  const { waypoints, ...routePrefs } = request;
+  if (waypoints.length === 2) {
+    return findLiveOsmRoute(graph, {
+      ...routePrefs,
+      fromLngLat: waypoints[0],
+      toLngLat: waypoints[1],
+    });
+  }
+
+  const allSteps: RouteStep[] = [];
+  const allCoordinates: [number, number][] = [];
+  const allProfile: RouteElevationSample[] = [];
+  const legBoundaries: number[] = [];
+  const bypassedSet = new Set<string>();
+
+  let totalDurationSec = 0;
+  let totalWaitMin = 0;
+  let totalDistanceM = 0;
+  let verticalDropM = 0;
+  let totalVerticalClimbM = 0;
+  let maxSlopeDeg = 0;
+
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const leg = findLiveOsmRoute(graph, {
+      ...routePrefs,
+      fromLngLat: waypoints[i],
+      toLngLat: waypoints[i + 1],
+    });
+    if (!leg.found) {
+      return emptyResult(leg.reason ?? `No connected route for leg ${i + 1}.`);
+    }
+
+    if (i > 0) {
+      legBoundaries.push(allSteps.length);
+      if (allSteps.length > 0 && leg.steps.length > 0 && !allSteps[allSteps.length - 1].nextHint) {
+        const nextStep = leg.steps[0];
+        allSteps[allSteps.length - 1] = {
+          ...allSteps[allSteps.length - 1],
+          nextHint: nextStep.kind === 'lift' ? `Ride ${nextStep.name}` : `Ski ${nextStep.name}`,
+        };
+      }
+    }
+
+    const stepOffset = allSteps.length;
+    allSteps.push(...leg.steps);
+
+    for (const pt of leg.coordinates) {
+      const prev = allCoordinates[allCoordinates.length - 1];
+      if (!prev || prev[0] !== pt[0] || prev[1] !== pt[1]) {
+        allCoordinates.push(pt);
+      }
+    }
+
+    for (const sample of leg.elevationProfile) {
+      const dist = totalDistanceM + sample.distanceM;
+      const lastSample = allProfile[allProfile.length - 1];
+      if (i > 0 && lastSample && dist === lastSample.distanceM) {
+        continue;
+      }
+      allProfile.push({
+        ...sample,
+        distanceM: dist,
+        stepIndex: stepOffset + sample.stepIndex,
+      });
+    }
+
+    totalDurationSec += leg.totalDurationSec;
+    totalWaitMin += leg.totalWaitMin;
+    totalDistanceM += leg.totalDistanceM;
+    verticalDropM += leg.verticalDropM;
+    totalVerticalClimbM += leg.totalVerticalClimbM;
+    if (leg.maxSlopeDeg > maxSlopeDeg) {
+      maxSlopeDeg = leg.maxSlopeDeg;
+    }
+    if (leg.reroutedAroundClosed) {
+      for (const name of leg.reroutedAroundClosed) {
+        bypassedSet.add(name);
+      }
+    }
+  }
+
+  return {
+    found: true,
+    totalDurationSec,
+    totalWaitMin,
+    totalDistanceM,
+    verticalDropM,
+    steps: allSteps,
+    coordinates: allCoordinates,
+    elevationProfile: allProfile,
+    totalVerticalDropM: verticalDropM,
+    totalVerticalClimbM,
+    maxSlopeDeg,
+    reroutedAroundClosed: bypassedSet.size > 0 ? Array.from(bypassedSet) : undefined,
+    legBoundaries,
   };
 }
 
@@ -782,6 +1020,7 @@ export function findLiveOsmIntercept(
     elevationProfile: [],
     totalVerticalDropM: 0,
     totalVerticalClimbM: 0,
+    maxSlopeDeg: 0,
   };
 
   const friendNode = findNearestOsmNode(graph, request.friendLngLat);
@@ -845,7 +1084,7 @@ export function findLiveOsmIntercept(
       found: false,
       reason: route.reason ?? 'No live intercept route found.',
       rendezvousNodeId: candidateTarget.id,
-      rendezvousName: candidateTarget.name || 'Predicted Junction',
+      rendezvousName: candidateTarget.name || `Station (${candidateTarget.elevationM} m)`,
       rendezvousLngLat: [candidateTarget.lng, candidateTarget.lat],
       selfEtaMin: 0,
       friendEtaMin: Math.max(1, Math.round(friendEtaSec / 60)),
@@ -860,7 +1099,7 @@ export function findLiveOsmIntercept(
   return {
     found: true,
     rendezvousNodeId: candidateTarget.id,
-    rendezvousName: candidateTarget.name || 'Trail Junction',
+    rendezvousName: candidateTarget.name || `Station (${candidateTarget.elevationM} m)`,
     rendezvousLngLat: [candidateTarget.lng, candidateTarget.lat],
     selfEtaMin,
     friendEtaMin,

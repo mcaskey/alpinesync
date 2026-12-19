@@ -36,6 +36,20 @@ import {
   type AuthSession,
 } from './lib/authService';
 import {
+  buildOfflineMountainPack,
+  deleteOfflineMountainPack,
+  listOfflineMountainPacks,
+  loadOfflineMountainPack,
+  saveOfflineMountainPack,
+  type AlpinePeakInfo,
+  type OfflineMountainPack,
+  type OfflineMountainPackMeta,
+} from './lib/offlinePackService';
+import {
+  fetchMountainWeatherWithStatus,
+  type MountainWeatherReport,
+} from './lib/openMeteoService';
+import {
   WORLD_SKI_DESTINATIONS,
   type GlobalMountainSearchResult,
   type WorldSkiDestination,
@@ -48,6 +62,7 @@ import {
   buildLiveOsmGraph,
   findLiveOsmIntercept,
   findLiveOsmRoute,
+  findMultiStopOsmRoute,
   type LiveOsmInterceptResult,
   type LiveOsmRouteResult,
   type OsmTopologyGraph,
@@ -295,7 +310,7 @@ function MainExperience() {
   const [focusTarget, setFocusTarget] = useState<{ lng: number; lat: number; zoom?: number } | null>(
     null,
   );
-  const [pickMode, setPickMode] = useState<'origin' | 'destination' | 'meetup' | null>(null);
+  const [pickMode, setPickMode] = useState<'origin' | 'via' | 'destination' | 'meetup' | null>(null);
   const [selectedOsmFeature, setSelectedOsmFeature] = useState<OsmInspectFeature | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [selectedMeetupPinId, setSelectedMeetupPinId] = useState<string | null>(null);
@@ -377,6 +392,28 @@ function MainExperience() {
   const [osmGraph, setOsmGraph] = useState<OsmTopologyGraph>(() =>
     buildLiveOsmGraph([], []),
   );
+  const rawViewportNetworkRef = useRef<{
+    runFeatures: GeoJSON.Feature[];
+    liftFeatures: GeoJSON.Feature[];
+    sampleElevationM: (lng: number, lat: number) => number;
+  } | null>(null);
+  const [viewportPeaks, setViewportPeaks] = useState<AlpinePeakInfo[]>([]);
+  const [offlinePacks, setOfflinePacks] = useState<OfflineMountainPackMeta[]>([]);
+  const [activeOfflinePack, setActiveOfflinePack] = useState<OfflineMountainPack | null>(null);
+  const [savingOfflinePack, setSavingOfflinePack] = useState(false);
+  const latestWeatherRef = useRef<MountainWeatherReport | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void listOfflineMountainPacks()
+      .then((packs) => {
+        if (active) setOfflinePacks(packs);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleViewportNetworkChange = useCallback(
     (net: {
@@ -384,6 +421,7 @@ function MainExperience() {
       liftFeatures: GeoJSON.Feature[];
       sampleElevationM: (lng: number, lat: number) => number;
     }) => {
+      rawViewportNetworkRef.current = net;
       const built = buildLiveOsmGraph(net.runFeatures as any[], net.liftFeatures as any[], {
         sampleElevationM: net.sampleElevationM,
       });
@@ -394,6 +432,7 @@ function MainExperience() {
 
   // Routing State
   const [originPoint, setOriginPoint] = useState<RoutePointSelection | null>(null);
+  const [viaPoint, setViaPoint] = useState<RoutePointSelection | null>(null);
   const [destinationPoint, setDestinationPoint] = useState<RoutePointSelection | null>(null);
   const [routePreset, setRoutePreset] = useState<RoutePreset>('fastest');
   const [preferences, setPreferences] = useState<
@@ -503,14 +542,21 @@ function MainExperience() {
       return;
     }
 
-    const res = findLiveOsmRoute(osmGraph, {
-      fromLngLat: startLngLat,
-      toLngLat: destinationPoint.lngLat,
-      preset: routePreset,
-      ...preferences,
-    });
-    if (!res) {
-      setRouteError('No connected lift/run route found with current filters.');
+    const res =
+      viaPoint && destinationPoint
+        ? findMultiStopOsmRoute(osmGraph, {
+            waypoints: [startLngLat, viaPoint.lngLat, destinationPoint.lngLat],
+            preset: routePreset,
+            ...preferences,
+          })
+        : findLiveOsmRoute(osmGraph, {
+            fromLngLat: startLngLat,
+            toLngLat: destinationPoint.lngLat,
+            preset: routePreset,
+            ...preferences,
+          });
+    if (!res || !res.found) {
+      setRouteError(res?.reason || 'No connected lift/run route found with current filters.');
       return;
     }
     setInterceptResult(null);
@@ -519,6 +565,7 @@ function MainExperience() {
   }, [
     osmGraph,
     originPoint,
+    viaPoint,
     destinationPoint,
     userPosition,
     activeMountain.center,
@@ -534,6 +581,8 @@ function MainExperience() {
       const label = `${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}`;
       if (pickMode === 'origin') {
         setOriginPoint({ label, lngLat: [loc.lng, loc.lat], elevationM: loc.elevationM });
+      } else if (pickMode === 'via') {
+        setViaPoint({ label, lngLat: [loc.lng, loc.lat], elevationM: loc.elevationM });
       } else if (pickMode === 'destination') {
         setDestinationPoint({ label, lngLat: [loc.lng, loc.lat], elevationM: loc.elevationM });
       } else if (pickMode === 'meetup' && squad.activeGroupId) {
@@ -548,6 +597,93 @@ function MainExperience() {
     },
     [pickMode, squad],
   );
+
+  const handleSaveOfflinePack = useCallback(async () => {
+    const raw = rawViewportNetworkRef.current;
+    if (!raw) return;
+    setSavingOfflinePack(true);
+    try {
+      let weather = latestWeatherRef.current;
+      if (!weather) {
+        try {
+          const outcome = await fetchMountainWeatherWithStatus(
+            activeMountain.center[1],
+            activeMountain.center[0],
+            activeMountain.baseElevationM,
+            activeMountain.summitElevationM,
+          );
+          weather = outcome.data;
+        } catch {
+          weather = null;
+        }
+      }
+      const pack = buildOfflineMountainPack({
+        id: activeMountain.id,
+        name: activeMountain.name,
+        region: activeMountain.region,
+        country: activeMountain.country,
+        countryCode: activeMountain.countryCode,
+        center: activeMountain.center,
+        baseElevationM: activeMountain.baseElevationM,
+        summitElevationM: activeMountain.summitElevationM,
+        timezone: activeMountain.timezone,
+        runFeatures: raw.runFeatures,
+        liftFeatures: raw.liftFeatures,
+        sampleElevationM: raw.sampleElevationM,
+        peaks: viewportPeaks,
+        weather,
+      });
+      await saveOfflineMountainPack(pack);
+      const updated = await listOfflineMountainPacks();
+      setOfflinePacks(updated);
+      setActiveOfflinePack(pack);
+    } finally {
+      setSavingOfflinePack(false);
+    }
+  }, [activeMountain, viewportPeaks]);
+
+  const handleActivateOfflinePack = useCallback(async (packId: string) => {
+    const pack = await loadOfflineMountainPack(packId);
+    if (!pack) return;
+    setActiveOfflinePack(pack);
+    setActiveMountain({
+      id: pack.id,
+      name: pack.name,
+      region: pack.region,
+      country: pack.country,
+      countryCode: pack.countryCode,
+      center: pack.center,
+      baseElevationM: pack.baseElevationM,
+      summitElevationM: pack.summitElevationM,
+      timezone: pack.timezone,
+    });
+    setFocusTarget({ lng: pack.center[0], lat: pack.center[1], zoom: 13.4 });
+    setOfflineMode(true);
+  }, []);
+
+  const handleDeleteOfflinePack = useCallback(async (packId: string) => {
+    await deleteOfflineMountainPack(packId);
+    const updated = await listOfflineMountainPacks();
+    setOfflinePacks(updated);
+    setActiveOfflinePack((prev) => (prev?.id === packId ? null : prev));
+  }, []);
+
+  const handleToggleOfflineMode = useCallback(() => {
+    setOfflineMode((prev) => {
+      const next = !prev;
+      if (next && activeOfflinePack?.id !== activeMountain.id) {
+        const match = offlinePacks.find((p) => p.id === activeMountain.id);
+        if (match) {
+          void loadOfflineMountainPack(match.id)
+            .then((loaded) => {
+              if (loaded) setActiveOfflinePack(loaded);
+            })
+            .catch(() => undefined);
+        }
+      }
+      return next;
+    });
+  }, [activeOfflinePack?.id, activeMountain.id, offlinePacks]);
 
   // Auto-advance 3D Tour
   useEffect(() => {
@@ -636,7 +772,8 @@ function MainExperience() {
           replayIndex={replayIndex}
           userPosition={userPosition}
           focusTarget={focusTarget}
-          pickMode={pickMode}
+          pickMode={pickMode === 'via' ? 'destination' : pickMode}
+          offlinePack={activeOfflinePack}
           onSelectOsmFeature={(feat) => {
             setSelectedOsmFeature(feat);
             setSelectedMemberId(null);
@@ -645,6 +782,7 @@ function MainExperience() {
           onSelectSkiArea={handleSelectSkiArea}
           onPickMapLocation={handlePickMapLocation}
           onViewportNetworkChange={handleViewportNetworkChange}
+          onViewportPeaksChange={setViewportPeaks}
           onSelectMember={(memberId) => {
             setSelectedMemberId(memberId);
             setSelectedOsmFeature(null);
@@ -754,6 +892,7 @@ function MainExperience() {
         unitSystem={unitSystem}
         members={mapMembers}
         originPoint={originPoint}
+        viaPoint={viaPoint}
         destinationPoint={destinationPoint}
         pickMode={pickMode}
         preferences={preferences}
@@ -826,7 +965,12 @@ function MainExperience() {
         onClose={() => setActiveTab('map')}
         onSetPickMode={(mode) => setPickMode(mode)}
         onChangeOriginPoint={setOriginPoint}
+        onChangeViaPoint={setViaPoint}
         onChangeDestinationPoint={setDestinationPoint}
+        onSwapEndpoints={() => {
+          setOriginPoint(destinationPoint);
+          setDestinationPoint(originPoint);
+        }}
         onChangePreferences={setPreferences}
         onToggleInterceptMode={setInterceptMode}
         onSelectFriend={setSelectedFriendId}
@@ -932,14 +1076,34 @@ function MainExperience() {
         profile={session?.profile ?? null}
         offlineMode={offlineMode}
         osmEdges={osmGraph.edges}
+        viewportPeaks={viewportPeaks}
+        offlinePacks={offlinePacks}
+        activeOfflinePackId={activeOfflinePack?.id ?? null}
+        canSaveOfflinePack={osmGraph.edges.length > 0}
+        savingOfflinePack={savingOfflinePack}
         onClose={() => setActiveTab('map')}
         onToggleUnits={handleToggleUnits}
-        onToggleOfflineMode={() => setOfflineMode((v) => !v)}
+        onToggleOfflineMode={handleToggleOfflineMode}
         onOpenDownloads={() => setDownloadsOpen(true)}
         onOpenAuth={() => setAuthDialogOpen(true)}
         onReplayTrackChange={(track, idx) => {
           setReplayTrack(track);
           setReplayIndex(idx);
+        }}
+        onWeatherChange={(w) => {
+          latestWeatherRef.current = w;
+        }}
+        onSaveOfflinePack={handleSaveOfflinePack}
+        onActivateOfflinePack={handleActivateOfflinePack}
+        onDeleteOfflinePack={handleDeleteOfflinePack}
+        onFocusLocation={setFocusTarget}
+        onRouteToPeak={(peak) => {
+          setDestinationPoint({
+            label: peak.name,
+            lngLat: [peak.lng, peak.lat],
+            elevationM: peak.elevationM,
+          });
+          setActiveTab('route');
         }}
       />
 
@@ -964,6 +1128,11 @@ function MainExperience() {
           }}
           onSetOrigin={(lngLat, label, elev) => {
             setOriginPoint({ label, lngLat, elevationM: elev });
+            setActiveTab('route');
+            setSelectedOsmFeature(null);
+          }}
+          onAddViaStop={(lngLat, label, elev) => {
+            setViaPoint({ label, lngLat, elevationM: elev });
             setActiveTab('route');
             setSelectedOsmFeature(null);
           }}
@@ -1019,7 +1188,7 @@ function MainExperience() {
         onToggle3D={() => setIs3D((v) => !v)}
         onToggleUnits={handleToggleUnits}
         onToggleOnlineTerrain={() => setOfflineMode((v) => !v)}
-        onToggleOfflineMode={() => setOfflineMode((v) => !v)}
+        onToggleOfflineMode={handleToggleOfflineMode}
         onClose={() => setTweaksVisible(false)}
       />
 

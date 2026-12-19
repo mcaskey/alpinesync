@@ -25220,7 +25220,7 @@ var import_express8 = __toESM(require_express2(), 1);
 
 // server/src/routes/downloads.ts
 var import_express = __toESM(require_express2(), 1);
-var RELEASE_VERSION = "1.4.0";
+var RELEASE_VERSION = process.env.ALPINESYNC_RELEASE_VERSION || "1.5.0";
 var RELEASE_TAG = `v${RELEASE_VERSION}`;
 var FALLBACK_LEGACY_TAG = "v1.0.0";
 var GITHUB_REPO_SLUG = "mcaskey/alpinesync";

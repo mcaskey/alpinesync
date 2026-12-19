@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   CloudSnow,
+  Compass,
   Download,
   ExternalLink,
   Glasses,
   HardDrive,
   Mountain,
+  Navigation,
   Pause,
   Play,
   Radio,
@@ -21,8 +24,15 @@ import {
   summarizeRunTrack,
   type TrackPoint,
 } from '@alpinesync/core';
+import { RELEASE_VERSION } from '../lib/api';
 import type { AlpineProfile } from '../lib/authService';
-import { downloadGpxFile, parseGpxXml } from '../lib/gpxExport';
+import {
+  computeTrackFocusTarget,
+  densifyReplayTrack,
+  downloadGpxFile,
+  parseGpxXml,
+} from '../lib/gpxExport';
+import type { AlpinePeakInfo, OfflineMountainPackMeta } from '../lib/offlinePackService';
 import {
   fetchMountainWeatherWithStatus,
   type MountainWeatherReport,
@@ -100,6 +110,11 @@ interface MountainDrawerProps {
   profile: AlpineProfile | null;
   offlineMode: boolean;
   osmEdges: OsmTopologyEdge[];
+  viewportPeaks?: AlpinePeakInfo[];
+  offlinePacks?: OfflineMountainPackMeta[];
+  activeOfflinePackId?: string | null;
+  canSaveOfflinePack?: boolean;
+  savingOfflinePack?: boolean;
   onClose: () => void;
   onToggleUnits: () => void;
   onToggleOfflineMode: () => void;
@@ -107,6 +122,11 @@ interface MountainDrawerProps {
   onOpenAuth: () => void;
   onReplayTrackChange?: (track: TrackPoint[] | null, activeIndex: number) => void;
   onWeatherChange?: (weather: MountainWeatherReport | null) => void;
+  onSaveOfflinePack?: () => Promise<void> | void;
+  onActivateOfflinePack?: (packId: string) => Promise<void> | void;
+  onDeleteOfflinePack?: (packId: string) => Promise<void> | void;
+  onFocusLocation?: (target: { lng: number; lat: number; zoom?: number }) => void;
+  onRouteToPeak?: (peak: AlpinePeakInfo) => void;
 }
 
 export function MountainDrawer({
@@ -116,6 +136,11 @@ export function MountainDrawer({
   profile,
   offlineMode,
   osmEdges,
+  viewportPeaks = [],
+  offlinePacks = [],
+  activeOfflinePackId = null,
+  canSaveOfflinePack = false,
+  savingOfflinePack = false,
   onClose,
   onToggleUnits,
   onToggleOfflineMode,
@@ -123,8 +148,13 @@ export function MountainDrawer({
   onOpenAuth,
   onReplayTrackChange,
   onWeatherChange,
+  onSaveOfflinePack,
+  onActivateOfflinePack,
+  onDeleteOfflinePack,
+  onFocusLocation,
+  onRouteToPeak,
 }: MountainDrawerProps) {
-  const [subTab, setSubTab] = useState<'weather' | 'runs' | 'offline'>('weather');
+  const [subTab, setSubTab] = useState<'weather' | 'peaks' | 'runs' | 'offline'>('weather');
 
   // Weather state
   const [weather, setWeather] = useState<MountainWeatherReport | null>(null);
@@ -148,6 +178,7 @@ export function MountainDrawer({
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [scrubIndex, setScrubIndex] = useState(0);
   const [flyoverPlaying, setFlyoverPlaying] = useState(false);
+  const [flyoverSpeed, setFlyoverSpeed] = useState<1 | 2>(1);
   const watchIdRef = useRef<number | null>(null);
   const gpxInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -251,7 +282,12 @@ export function MountainDrawer({
     [savedRuns, selectedRunId],
   );
 
-  const activeReplayTrack = recording ? liveTrack : selectedRun?.track ?? null;
+  const densifiedSelectedTrack = useMemo(
+    () => (selectedRun ? densifyReplayTrack(selectedRun.track, 120) : null),
+    [selectedRun],
+  );
+
+  const activeReplayTrack = recording ? liveTrack : densifiedSelectedTrack;
 
   useEffect(() => {
     onReplayTrackChange?.(activeReplayTrack, scrubIndex);
@@ -264,12 +300,13 @@ export function MountainDrawer({
   }, [open, recording]);
 
   useEffect(() => {
-    if (!flyoverPlaying || recording || !selectedRun || selectedRun.track.length < 2) {
+    if (!flyoverPlaying || recording || !densifiedSelectedTrack || densifiedSelectedTrack.length < 2) {
       return;
     }
+    const intervalMs = flyoverSpeed === 2 ? 40 : 80;
     const timer = window.setInterval(() => {
       setScrubIndex((prev) => {
-        const lastIdx = selectedRun.track.length - 1;
+        const lastIdx = densifiedSelectedTrack.length - 1;
         if (prev >= lastIdx) {
           setFlyoverPlaying(false);
           return lastIdx;
@@ -280,9 +317,21 @@ export function MountainDrawer({
         }
         return next;
       });
-    }, 80);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [flyoverPlaying, recording, selectedRun]);
+  }, [flyoverPlaying, flyoverSpeed, recording, densifiedSelectedTrack]);
+
+  useEffect(() => {
+    if (!flyoverPlaying || recording || !densifiedSelectedTrack || densifiedSelectedTrack.length < 2) {
+      return;
+    }
+    if (scrubIndex % 12 === 0 || scrubIndex === densifiedSelectedTrack.length - 1) {
+      const pt = densifiedSelectedTrack[scrubIndex];
+      if (pt) {
+        onFocusLocation?.({ lng: pt.lng, lat: pt.lat, zoom: 14.4 });
+      }
+    }
+  }, [flyoverPlaying, recording, scrubIndex, densifiedSelectedTrack, onFocusLocation]);
 
   const passportStats = useMemo(() => {
     if (savedRuns.length === 0) {
@@ -493,6 +542,8 @@ export function MountainDrawer({
           setSelectedRunId(item.id);
           setScrubIndex(0);
           setFlyoverPlaying(false);
+          const focusTarget = computeTrackFocusTarget(parsed.track);
+          if (focusTarget) onFocusLocation?.(focusTarget);
           return;
         } catch {
           // Fallback to local save if offline
@@ -518,20 +569,25 @@ export function MountainDrawer({
       setSelectedRunId(localItem.id);
       setScrubIndex(0);
       setFlyoverPlaying(false);
+      const focusTarget = computeTrackFocusTarget(parsed.track);
+      if (focusTarget) onFocusLocation?.(focusTarget);
     } catch (err) {
       setGpsError(err instanceof Error ? err.message : 'Unable to parse GPX file.');
     }
   };
 
   const handleToggleFlyover = () => {
-    if (!selectedRun || selectedRun.track.length < 2) return;
+    const trackForFlyover = densifiedSelectedTrack ?? selectedRun?.track ?? null;
+    if (!trackForFlyover || trackForFlyover.length < 2) return;
     if (flyoverPlaying) {
       setFlyoverPlaying(false);
       return;
     }
-    if (scrubIndex >= selectedRun.track.length - 1) {
+    if (scrubIndex >= trackForFlyover.length - 1) {
       setScrubIndex(0);
     }
+    const focusTarget = computeTrackFocusTarget(trackForFlyover);
+    if (focusTarget) onFocusLocation?.(focusTarget);
     setFlyoverPlaying(true);
   };
 
@@ -564,6 +620,11 @@ export function MountainDrawer({
   const uniqueFeatureNames = Array.from(
     new Set(osmEdges.map((e) => e.name).filter((n) => n && n !== 'Unnamed')),
   ).slice(0, 40);
+
+  const currentReplayPoint =
+    activeReplayTrack && activeReplayTrack.length > 0
+      ? activeReplayTrack[Math.min(Math.max(0, scrubIndex), activeReplayTrack.length - 1)]
+      : null;
 
   return (
     <aside
@@ -603,13 +664,14 @@ export function MountainDrawer({
         </div>
       </div>
 
-      {/* 3 Clean Tabs */}
-      <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-[var(--color-bg-surface)] p-1">
+      {/* 4 Calm Tabs */}
+      <div className="mb-3 grid grid-cols-4 gap-1 rounded-xl bg-[var(--color-bg-surface)] p-1">
         {(
           [
-            { id: 'weather', label: 'Live Weather' },
-            { id: 'runs', label: 'GPS Run Log' },
-            { id: 'offline', label: 'Offline & Apps' },
+            { id: 'weather', label: 'Conditions' },
+            { id: 'peaks', label: 'Peaks' },
+            { id: 'runs', label: 'Run Log' },
+            { id: 'offline', label: 'Offline' },
           ] as const
         ).map((tab) => {
           const selected = subTab === tab.id;
@@ -618,7 +680,7 @@ export function MountainDrawer({
               key={tab.id}
               type="button"
               onClick={() => setSubTab(tab.id)}
-              className={`min-h-[44px] rounded-lg px-2 text-xs font-semibold transition-colors duration-150 ${
+              className={`min-h-[44px] rounded-lg px-1.5 text-xs font-semibold transition-colors duration-150 ${
                 selected
                   ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                   : 'text-[var(--color-ink-muted)] hover:text-[var(--color-ink-primary)]'
@@ -961,6 +1023,73 @@ export function MountainDrawer({
         </div>
       )}
 
+      {subTab === 'peaks' && (
+        <div className="space-y-3">
+          <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-ink-primary)]">
+                <Compass className="h-4 w-4 text-[var(--color-ink-muted)]" />
+                <span>360° Horizon Peaks Radar</span>
+              </div>
+              <span className="tabular-nums text-[11px] font-semibold text-[var(--color-ink-muted)]">
+                {viewportPeaks.length} peaks
+              </span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
+              Named summits within 35 km with compass bearing and distance from map center.
+            </p>
+          </div>
+
+          {viewportPeaks.length === 0 ? (
+            <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3 text-xs text-[var(--color-ink-muted)]">
+              No named alpine peaks detected in the current map view yet. Pan or zoom out on the 3D terrain to scan the 360° horizon.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {viewportPeaks.map((peak) => (
+                <div
+                  key={peak.id}
+                  className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-bold text-[var(--color-ink-primary)]">
+                        {peak.name}
+                      </div>
+                      <div className="tabular-nums mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
+                        {formatElevation(peak.elevationM, unitSystem)} · {peak.cardinal}{' '}
+                        {Math.round(peak.bearingDeg)}° ·{' '}
+                        {formatDistance(peak.distanceKm * 1000, unitSystem)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onFocusLocation?.({ lng: peak.lng, lat: peak.lat, zoom: 14.4 })
+                      }
+                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-elevated)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
+                    >
+                      <Compass className="h-3.5 w-3.5" />
+                      <span>Fly to Peak</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onRouteToPeak?.(peak)}
+                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-2.5 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+                    >
+                      <Navigation className="h-3.5 w-3.5" />
+                      <span>Route</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {subTab === 'runs' && (
         <div className="space-y-3">
           {/* Unboxed Season Ski Passport Typographic Summary */}
@@ -1054,7 +1183,7 @@ export function MountainDrawer({
               <button
                 type="button"
                 onClick={() => gpxInputRef.current?.click()}
-                className="flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[var(--color-bg-elevated)] px-2.5 text-[11px] font-semibold text-[var(--color-ink-primary)]"
+                className="flex min-h-[44px] items-center gap-1.5 rounded-lg bg-[var(--color-bg-elevated)] px-2.5 text-[11px] font-semibold text-[var(--color-ink-primary)]"
               >
                 <Upload className="h-3.5 w-3.5" />
                 <span>Import .GPX</span>
@@ -1065,25 +1194,44 @@ export function MountainDrawer({
 
           {activeReplayTrack && activeReplayTrack.length > 0 && (
             <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
-              <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5 text-xs font-semibold text-[var(--color-ink-primary)]">
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 text-xs font-semibold text-[var(--color-ink-primary)]">
                 <span>
                   {recording ? 'Live Track' : selectedRun?.mountainName ?? 'Run Profile'}
                 </span>
                 {!recording && selectedRun && (
-                  <div className="flex items-center gap-1.5">
-                    {selectedRun.track.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={handleToggleFlyover}
-                        className="flex items-center gap-1 rounded-lg bg-[var(--color-control-selected-bg)] px-2 py-1 text-[11px] font-semibold text-[var(--color-control-selected-fg)]"
-                      >
-                        {flyoverPlaying ? (
-                          <Pause className="h-3 w-3" />
-                        ) : (
-                          <Play className="h-3 w-3" />
-                        )}
-                        <span>{flyoverPlaying ? 'Pause Flyover' : 'Play 3D Flyover'}</span>
-                      </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeReplayTrack.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleToggleFlyover}
+                          className={`flex min-h-[44px] items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold ${
+                            flyoverPlaying
+                              ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                              : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]'
+                          }`}
+                        >
+                          {flyoverPlaying ? (
+                            <Pause className="h-3 w-3" />
+                          ) : (
+                            <Play className="h-3 w-3" />
+                          )}
+                          <span>{flyoverPlaying ? 'Pause Flyover' : 'Play 3D Flyover'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFlyoverSpeed((s) => (s === 1 ? 2 : 1))}
+                          aria-label={`Flyover speed ${flyoverSpeed}x`}
+                          aria-pressed={flyoverSpeed === 2}
+                          className={`tabular-nums flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg px-2 text-[11px] font-semibold ${
+                            flyoverSpeed === 2
+                              ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                              : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]'
+                          }`}
+                        >
+                          {flyoverSpeed}x
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"
@@ -1093,7 +1241,7 @@ export function MountainDrawer({
                           selectedRun.track,
                         )
                       }
-                      className="flex items-center gap-1 rounded-lg bg-[var(--color-bg-elevated)] px-2 py-1 text-[11px] font-semibold text-[var(--color-ink-primary)]"
+                      className="flex min-h-[44px] items-center gap-1 rounded-lg bg-[var(--color-bg-elevated)] px-2.5 text-[11px] font-semibold text-[var(--color-ink-primary)]"
                     >
                       <Download className="h-3 w-3" />
                       <span>Export .GPX</span>
@@ -1101,6 +1249,22 @@ export function MountainDrawer({
                   </div>
                 )}
               </div>
+              {currentReplayPoint && (
+                <div className="tabular-nums mb-1 flex items-center justify-between rounded-lg bg-[var(--color-bg-elevated)] px-2.5 py-1 text-[11px] text-[var(--color-ink-muted)]">
+                  <span>
+                    Elevation:{' '}
+                    <strong className="text-[var(--color-ink-primary)]">
+                      {formatElevation(currentReplayPoint.elevationM, unitSystem)}
+                    </strong>
+                  </span>
+                  <span>
+                    Speed:{' '}
+                    <strong className="text-[var(--color-ink-primary)]">
+                      {formatSpeed(currentReplayPoint.speedKmh, unitSystem)}
+                    </strong>
+                  </span>
+                </div>
+              )}
               <RunProfileSparkline
                 track={activeReplayTrack}
                 activeIndex={scrubIndex}
@@ -1139,8 +1303,10 @@ export function MountainDrawer({
                         setFlyoverPlaying(false);
                         setSelectedRunId(run.id);
                         setScrubIndex(0);
+                        const focusTarget = computeTrackFocusTarget(run.track);
+                        if (focusTarget) onFocusLocation?.(focusTarget);
                       }}
-                      className="min-w-0 flex-1 text-left"
+                      className="min-h-[44px] min-w-0 flex-1 text-left"
                     >
                       <div className="truncate font-semibold text-[var(--color-ink-primary)]">
                         {run.mountainName}
@@ -1156,7 +1322,7 @@ export function MountainDrawer({
                         type="button"
                         onClick={() => downloadGpxFile(`${run.mountainName} Run`, run.track)}
                         aria-label="Export GPX"
-                        className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+                        className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
                       >
                         <Download className="h-3.5 w-3.5" />
                       </button>
@@ -1164,7 +1330,7 @@ export function MountainDrawer({
                         type="button"
                         onClick={() => void handleDeleteRun(run)}
                         aria-label="Delete run"
-                        className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-bg-surface)] text-[#B91C1C]"
+                        className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-[var(--color-bg-surface)] text-[#B91C1C]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -1197,7 +1363,7 @@ export function MountainDrawer({
               <button
                 type="button"
                 onClick={() => void loadWeather()}
-                className="min-h-[40px] rounded-xl bg-[var(--color-bg-elevated)] px-3 text-xs font-semibold text-[var(--color-ink-primary)]"
+                className="min-h-[44px] rounded-xl bg-[var(--color-bg-elevated)] px-3 text-xs font-semibold text-[var(--color-ink-primary)]"
               >
                 Cache Now
               </button>
@@ -1211,10 +1377,107 @@ export function MountainDrawer({
               className="mt-3 flex min-h-[44px] w-full items-center justify-between rounded-xl bg-[var(--color-bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--color-ink-primary)]"
             >
               <span>Offline Basemap Mode</span>
-              <span className="rounded-md bg-[var(--color-bg-surface)] px-2 py-0.5 text-[11px] font-bold">
+              <span
+                className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                  offlineMode
+                    ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                    : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
+                }`}
+              >
                 {offlineMode ? 'ON' : 'OFF'}
               </span>
             </button>
+          </div>
+
+          <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-[var(--color-ink-primary)]">
+                  Offline Mountain Packs
+                </div>
+                <div className="text-[11px] text-[var(--color-ink-muted)]">
+                  IndexedDB cache of runs, lifts, peaks, and elevation
+                </div>
+              </div>
+              <span className="tabular-nums text-[11px] font-semibold text-[var(--color-ink-muted)]">
+                {offlinePacks.length} saved
+              </span>
+            </div>
+
+            <button
+              type="button"
+              disabled={!canSaveOfflinePack || savingOfflinePack}
+              onClick={() => void onSaveOfflinePack?.()}
+              className="mt-2.5 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-3 text-xs font-semibold text-[var(--color-action-primary-fg)] disabled:opacity-45"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>
+                {savingOfflinePack ? 'Saving Offline Pack...' : 'Save Offline Mountain Pack'}
+              </span>
+            </button>
+
+            {offlinePacks.length === 0 ? (
+              <p className="mt-2.5 text-xs text-[var(--color-ink-muted)]">
+                No offline mountain packs saved yet. Save the current mountain while online for full offline trail routing.
+              </p>
+            ) : (
+              <div className="mt-2.5 space-y-2">
+                {offlinePacks.map((pack) => {
+                  const isActive = pack.id === activeOfflinePackId;
+                  const sizeKb = Math.max(1, Math.round(pack.sizeBytes / 1024));
+                  return (
+                    <div
+                      key={pack.id}
+                      className={`rounded-xl border p-2.5 text-xs ${
+                        isActive
+                          ? 'border-[var(--color-ink-primary)] bg-[var(--color-bg-elevated)]'
+                          : 'border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-bold text-[var(--color-ink-primary)]">
+                              {pack.name}
+                            </span>
+                            {isActive && (
+                              <span className="inline-flex items-center gap-0.5 rounded-md bg-[var(--color-control-selected-bg)] px-1.5 py-0.5 text-[10px] font-bold text-[var(--color-control-selected-fg)]">
+                                <Check className="h-2.5 w-2.5" />
+                                <span>Active</span>
+                              </span>
+                            )}
+                          </div>
+                          <div className="tabular-nums mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
+                            {pack.runsCount} runs · {pack.liftsCount} lifts · {sizeKb} KB
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void onActivateOfflinePack?.(pack.id)}
+                          className={`flex min-h-[44px] flex-1 items-center justify-center rounded-xl px-2.5 text-xs font-semibold ${
+                            isActive
+                              ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                              : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
+                          }`}
+                        >
+                          {isActive ? 'Loaded Offline' : 'Load Offline'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteOfflinePack?.(pack.id)}
+                          aria-label={`Delete ${pack.name} offline pack`}
+                          className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[#B91C1C]"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <button
@@ -1226,7 +1489,7 @@ export function MountainDrawer({
               <Smartphone className="h-4 w-4" />
               <span>Get Android &amp; iOS Apps</span>
             </span>
-            <span>v1.3.0</span>
+            <span>v{RELEASE_VERSION}</span>
           </button>
         </div>
       )}

@@ -5,6 +5,13 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import type { AlpineMapStageProps } from '@alpinesync/core';
 import { buildWinterStyle, type BasemapMode } from './winterStyle';
 import { computeSolarPosition } from './solarPosition';
+import {
+  bearingToCardinal,
+  computeCompassBearing,
+  createOfflineElevationSampler,
+  type AlpinePeakInfo,
+  type OfflineMountainPack,
+} from '../lib/offlinePackService';
 
 export interface OsmInspectFeature {
   id: string;
@@ -28,6 +35,7 @@ export interface ExtendedAlpineMapStageProps extends AlpineMapStageProps {
   showSlopeAngle?: boolean;
   sunHourLocal?: number | null;
   pickMode?: 'origin' | 'destination' | 'meetup' | null;
+  offlinePack?: OfflineMountainPack | null;
   onSelectOsmFeature?: (feat: OsmInspectFeature) => void;
   onSelectSkiArea?: (area: { name: string; lng: number; lat: number }) => void;
   onPickMapLocation?: (loc: { lng: number; lat: number; elevationM: number }) => void;
@@ -36,6 +44,7 @@ export interface ExtendedAlpineMapStageProps extends AlpineMapStageProps {
     liftFeatures: GeoJSON.Feature[];
     sampleElevationM: (lng: number, lat: number) => number;
   }) => void;
+  onViewportPeaksChange?: (peaks: AlpinePeakInfo[]) => void;
 }
 import {
   buildActiveRouteGeoJson,
@@ -140,6 +149,17 @@ const CLOSED_OSM_STATUSES = new Set([
   'proposed',
   'construction',
 ]);
+
+const EARTH_RADIUS_KM = 6371;
+function haversineKm(lng1: number, lat1: number, lng2: number, lat2: number): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return EARTH_RADIUS_KM * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 function extractCoordinates(geometry: GeoJSON.Geometry | null | undefined): [number, number][] {
   if (!geometry) return [];
@@ -284,6 +304,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     showSlopeAngle = false,
     sunHourLocal = null,
     offlineMode = false,
+    offlinePack = null,
     pickMode = null,
     mapPadding,
     members,
@@ -311,6 +332,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     onSelectSkiArea,
     onPickMapLocation,
     onViewportNetworkChange,
+    onViewportPeaksChange,
     onMapReady,
   } = props;
 
@@ -335,6 +357,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   const onSelectSkiAreaRef = useRef(onSelectSkiArea);
   const onPickMapLocationRef = useRef(onPickMapLocation);
   const onViewportNetworkChangeRef = useRef(onViewportNetworkChange);
+  const onViewportPeaksChangeRef = useRef(onViewportPeaksChange);
   const onMapReadyRef = useRef(onMapReady);
   const pickModeRef = useRef(pickMode);
   const topHudOffsetPxRef = useRef(topHudOffsetPx);
@@ -342,6 +365,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   const is3DRef = useRef(is3D);
   const graphRef = useRef(graph);
   const useOnlineCartographyRef = useRef(useOnlineCartography);
+  const offlinePackRef = useRef(offlinePack);
 
   onSelectNodeRef.current = onSelectNode;
   onInspectNodeRef.current = onInspectNode;
@@ -351,6 +375,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   onSelectSkiAreaRef.current = onSelectSkiArea;
   onPickMapLocationRef.current = onPickMapLocation;
   onViewportNetworkChangeRef.current = onViewportNetworkChange;
+  onViewportPeaksChangeRef.current = onViewportPeaksChange;
   onMapReadyRef.current = onMapReady;
   pickModeRef.current = pickMode;
   topHudOffsetPxRef.current = topHudOffsetPx;
@@ -358,6 +383,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   is3DRef.current = is3D;
   graphRef.current = graph;
   useOnlineCartographyRef.current = useOnlineCartography;
+  offlinePackRef.current = offlinePack;
 
   const resortBearing3D = useMemo(() => computeUpMountainBearing(graph), [graph]);
   const resortBearing3DRef = useRef(resortBearing3D);
@@ -369,21 +395,22 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   const resortZoomRef = useRef(resortZoom);
   resortZoomRef.current = resortZoom;
 
+  const suppressFallbackGraph = useOnlineCartography || Boolean(offlinePack);
   const geojsonData = useMemo(
     () => ({
-      pistes: useOnlineCartography ? EMPTY_FC : buildPistesGeoJson(graph, opsOverrides),
-      lifts: useOnlineCartography ? EMPTY_FC : buildLiftsGeoJson(graph, opsOverrides, waitEstimates),
-      liftTicks: useOnlineCartography ? EMPTY_FC : buildLiftTicksGeoJson(graph, opsOverrides),
+      pistes: suppressFallbackGraph ? EMPTY_FC : buildPistesGeoJson(graph, opsOverrides),
+      lifts: suppressFallbackGraph ? EMPTY_FC : buildLiftsGeoJson(graph, opsOverrides, waitEstimates),
+      liftTicks: suppressFallbackGraph ? EMPTY_FC : buildLiftTicksGeoJson(graph, opsOverrides),
       selectedEdge: buildSelectedEdgeGeoJson(graph, selectedEdgeId),
-      nodes: useOnlineCartography ? EMPTY_FC : buildNodesGeoJson(graph, unitSystem, selectedNodeId),
-      peaks: useOnlineCartography ? EMPTY_FC : buildPeaksGeoJson(graph, unitSystem),
-      pois: useOnlineCartography ? EMPTY_FC : buildPoisGeoJson(graph, selectedPoiId),
+      nodes: suppressFallbackGraph ? EMPTY_FC : buildNodesGeoJson(graph, unitSystem, selectedNodeId),
+      peaks: suppressFallbackGraph ? EMPTY_FC : buildPeaksGeoJson(graph, unitSystem),
+      pois: suppressFallbackGraph ? EMPTY_FC : buildPoisGeoJson(graph, selectedPoiId),
       activeRoute: buildActiveRouteGeoJson(activeRoute, activeStepIndex),
       intercept: buildInterceptGeoJson(interceptResult),
       replay: buildReplayGeoJson(replayTrack, replayIndex),
     }),
     [
-      useOnlineCartography,
+      suppressFallbackGraph,
       graph,
       opsOverrides,
       waitEstimates,
@@ -1083,6 +1110,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
           sunHourLocal,
           mountainLatLng: [graph.summary.center[1], graph.summary.center[0]],
           graph,
+          offlinePack,
         }),
         center: graph.summary.center,
         zoom: resortZoom,
@@ -1097,7 +1125,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     }
 
     mapRef.current = map;
-    lastStyleSigRef.current = `${theme}|${basemapMode}|${showSlopeAngle ? 'slope1' : 'slope0'}|${unitSystem}|${useOnlineCartography ? 'online' : graph.summary.id}`;
+    lastStyleSigRef.current = `${theme}|${basemapMode}|${showSlopeAngle ? 'slope1' : 'slope0'}|${unitSystem}|${useOnlineCartography ? 'online' : `${graph.summary.id}|${offlinePack?.id ?? 'nopack'}`}`;
 
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
 
@@ -1130,24 +1158,84 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     });
 
     const emitViewportNetwork = () => {
-      if (!styleReadyRef.current || !onViewportNetworkChangeRef.current) return;
-      if (!map.getSource('openskimap')) return;
-      try {
-        const rawRuns = map.querySourceFeatures('openskimap', { sourceLayer: 'runs' });
-        const rawLifts = map.querySourceFeatures('openskimap', { sourceLayer: 'lifts' });
-        const isOperating = (f: GeoJSON.Feature) => {
-          const status = String(f.properties?.status ?? 'operating').toLowerCase();
-          return !CLOSED_OSM_STATUSES.has(status);
-        };
-        const runFeatures = dedupeOsmFeatures(rawRuns).filter(isOperating);
-        const liftFeatures = dedupeOsmFeatures(rawLifts).filter(isOperating);
-        onViewportNetworkChangeRef.current({
-          runFeatures,
-          liftFeatures,
-          sampleElevationM: (lng: number, lat: number) => map.queryTerrainElevation([lng, lat]) ?? 2000,
+      if (!styleReadyRef.current) return;
+
+      if (!useOnlineCartographyRef.current && offlinePackRef.current) {
+        const activePack = offlinePackRef.current;
+        onViewportNetworkChangeRef.current?.({
+          runFeatures: activePack.runFeatures,
+          liftFeatures: activePack.liftFeatures,
+          sampleElevationM: createOfflineElevationSampler(activePack),
         });
-      } catch {
-        // Source may not be loaded yet during rapid panning
+        onViewportPeaksChangeRef.current?.(activePack.peaks);
+        return;
+      }
+
+      if (map.getSource('openskimap') && onViewportNetworkChangeRef.current) {
+        try {
+          const rawRuns = map.querySourceFeatures('openskimap', { sourceLayer: 'runs' });
+          const rawLifts = map.querySourceFeatures('openskimap', { sourceLayer: 'lifts' });
+          const isOperating = (f: GeoJSON.Feature) => {
+            const status = String(f.properties?.status ?? 'operating').toLowerCase();
+            return !CLOSED_OSM_STATUSES.has(status);
+          };
+          const runFeatures = dedupeOsmFeatures(rawRuns).filter(isOperating);
+          const liftFeatures = dedupeOsmFeatures(rawLifts).filter(isOperating);
+          onViewportNetworkChangeRef.current({
+            runFeatures,
+            liftFeatures,
+            sampleElevationM: (lng: number, lat: number) => map.queryTerrainElevation([lng, lat]) ?? 2000,
+          });
+        } catch {
+          // Source may not be loaded yet during rapid panning
+        }
+      }
+
+      if (map.getSource('openmaptiles') && onViewportPeaksChangeRef.current) {
+        try {
+          const center = map.getCenter();
+          const rawPeaks = map.querySourceFeatures('openmaptiles', { sourceLayer: 'mountain_peak' });
+          const seenNames = new Set<string>();
+          const peaks: AlpinePeakInfo[] = [];
+
+          for (const rawPeak of rawPeaks) {
+            if (rawPeak.geometry?.type !== 'Point') continue;
+            const [lng, lat] = rawPeak.geometry.coordinates;
+            if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+
+            const props = (rawPeak.properties ?? {}) as Record<string, unknown>;
+            const name = String(props.name ?? props['name:en'] ?? props['name:latin'] ?? '').trim();
+            if (!name) continue;
+
+            const dedupeKey = name.toLowerCase();
+            if (seenNames.has(dedupeKey)) continue;
+
+            const distanceKm = Math.round(haversineKm(center.lng, center.lat, lng, lat) * 10) / 10;
+            if (distanceKm > 35) continue;
+
+            const rawEle = Number(props.ele);
+            const terrainEle = Number.isFinite(rawEle) ? rawEle : map.queryTerrainElevation([lng, lat]);
+            if (typeof terrainEle !== 'number' || !Number.isFinite(terrainEle)) continue;
+
+            seenNames.add(dedupeKey);
+            const bearingDeg = computeCompassBearing(center.lng, center.lat, lng, lat);
+            peaks.push({
+              id: String(rawPeak.id ?? props.id ?? `${dedupeKey}-${lng.toFixed(3)}-${lat.toFixed(3)}`),
+              name,
+              elevationM: Math.round(terrainEle),
+              lng,
+              lat,
+              distanceKm,
+              bearingDeg,
+              cardinal: bearingToCardinal(bearingDeg),
+            });
+          }
+
+          peaks.sort((a, b) => b.elevationM - a.elevationM);
+          onViewportPeaksChangeRef.current(peaks.slice(0, 16));
+        } catch {
+          // Source may not be loaded yet during rapid panning
+        }
       }
     };
 
@@ -1287,7 +1375,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   }, [webglFailed]);
 
   // Rebuild style ONLY when theme, basemapMode, slope shader, unitSystem, or online/offline cartography mode changes
-  const styleSignature = `${theme}|${basemapMode}|${showSlopeAngle ? 'slope1' : 'slope0'}|${unitSystem}|${useOnlineCartography ? 'online' : graph.summary.id}`;
+  const styleSignature = `${theme}|${basemapMode}|${showSlopeAngle ? 'slope1' : 'slope0'}|${unitSystem}|${useOnlineCartography ? 'online' : `${graph.summary.id}|${offlinePack?.id ?? 'nopack'}`}`;
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -1307,10 +1395,22 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
         sunHourLocal,
         mountainLatLng: [graph.summary.center[1], graph.summary.center[0]],
         graph,
+        offlinePack,
       }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [styleSignature]);
+
+  // Emit offline pack network & peaks immediately when switching into offline mode with a saved pack
+  useEffect(() => {
+    if (useOnlineCartography || !offlinePack) return;
+    onViewportNetworkChangeRef.current?.({
+      runFeatures: offlinePack.runFeatures,
+      liftFeatures: offlinePack.liftFeatures,
+      sampleElevationM: createOfflineElevationSampler(offlinePack),
+    });
+    onViewportPeaksChangeRef.current?.(offlinePack.peaks);
+  }, [useOnlineCartography, offlinePack]);
 
   // Live solar hillshade update without full style rebuild when scrubbing sun hour
   useEffect(() => {
@@ -1557,18 +1657,26 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
 
     // Offline-only fallback labels when remote font glyphs are disabled
     if (!useOnlineCartography) {
-      for (const poi of graph.pois.filter((p) => p.kind === 'restaurant' || p.kind === 'patrol')) {
-        addManaged(
-          createPoiMarkerElement(poi, selectedPoiId === poi.id, theme, onSelectPoi),
-          [poi.lng, poi.lat],
-          6,
-          { anchor: 'bottom', offset: [0, -6] },
-        );
-      }
-      for (const peak of graph.peaks) {
-        addManaged(createPeakLabelElement(peak, theme, unitSystem), [peak.lng, peak.lat], 7, {
-          anchor: 'bottom',
-        });
+      if (offlinePack) {
+        for (const peak of offlinePack.peaks) {
+          addManaged(createPeakLabelElement(peak, theme, unitSystem), [peak.lng, peak.lat], 7, {
+            anchor: 'bottom',
+          });
+        }
+      } else {
+        for (const poi of graph.pois.filter((p) => p.kind === 'restaurant' || p.kind === 'patrol')) {
+          addManaged(
+            createPoiMarkerElement(poi, selectedPoiId === poi.id, theme, onSelectPoi),
+            [poi.lng, poi.lat],
+            6,
+            { anchor: 'bottom', offset: [0, -6] },
+          );
+        }
+        for (const peak of graph.peaks) {
+          addManaged(createPeakLabelElement(peak, theme, unitSystem), [peak.lng, peak.lat], 7, {
+            anchor: 'bottom',
+          });
+        }
       }
     }
 
@@ -1580,6 +1688,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     graph.nodes,
     graph.peaks,
     graph.pois,
+    offlinePack,
     theme,
     unitSystem,
     useOnlineCartography,

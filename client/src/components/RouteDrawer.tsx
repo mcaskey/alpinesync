@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import {
   ArrowRight,
+  ArrowUpDown,
   Compass,
   Crosshair,
   Download,
   GitMerge,
   LocateFixed,
   Navigation,
+  Plus,
   Share2,
   X,
 } from 'lucide-react';
@@ -41,8 +43,9 @@ interface RouteDrawerProps {
   unitSystem: UnitSystem;
   members: GroupMember[];
   originPoint: RoutePointSelection | null;
+  viaPoint?: RoutePointSelection | null;
   destinationPoint: RoutePointSelection | null;
-  pickMode: 'origin' | 'destination' | 'meetup' | null;
+  pickMode: 'origin' | 'via' | 'destination' | 'meetup' | null;
   preferences: RoutePreferences & { groomedOnly?: boolean; patrolledOnly?: boolean };
   interceptMode: boolean;
   selectedFriendId: string;
@@ -56,9 +59,11 @@ interface RouteDrawerProps {
   onRequestMyGpsOrigin?: () => void;
   onShareRouteToSquad?: (route: LiveOsmRouteResult) => void;
   onClose: () => void;
-  onSetPickMode: (mode: 'origin' | 'destination' | null) => void;
+  onSetPickMode: (mode: 'origin' | 'via' | 'destination' | 'meetup' | null) => void;
   onChangeOriginPoint: (pt: RoutePointSelection) => void;
+  onChangeViaPoint?: (pt: RoutePointSelection | null) => void;
   onChangeDestinationPoint: (pt: RoutePointSelection) => void;
+  onSwapEndpoints?: () => void;
   onChangePreferences: (
     prefs: RoutePreferences & { groomedOnly?: boolean; patrolledOnly?: boolean },
   ) => void;
@@ -88,6 +93,7 @@ export function RouteDrawer({
   unitSystem,
   members,
   originPoint,
+  viaPoint = null,
   destinationPoint,
   pickMode,
   preferences,
@@ -105,7 +111,9 @@ export function RouteDrawer({
   onClose,
   onSetPickMode,
   onChangeOriginPoint,
+  onChangeViaPoint,
   onChangeDestinationPoint,
+  onSwapEndpoints,
   onChangePreferences,
   onToggleInterceptMode,
   onSelectFriend,
@@ -113,7 +121,10 @@ export function RouteDrawer({
   onSelectStep,
 }: RouteDrawerProps) {
   const [showOriginSelect, setShowOriginSelect] = useState(false);
+  const [showViaSelect, setShowViaSelect] = useState(false);
+  const [showViaSlot, setShowViaSlot] = useState(false);
   const [originQuery, setOriginQuery] = useState('');
+  const [viaQuery, setViaQuery] = useState('');
   const [destQuery, setDestQuery] = useState('');
 
   // Build selectable named locations from loaded OpenSkiMap runs/lifts in viewport,
@@ -169,6 +180,14 @@ export function RouteDrawer({
       : namedLocations;
     return matched.slice(0, 200);
   }, [namedLocations, originQuery]);
+
+  const filteredViaLocations = useMemo(() => {
+    const q = viaQuery.trim().toLowerCase();
+    const matched = q
+      ? namedLocations.filter((loc) => loc.label.toLowerCase().includes(q))
+      : namedLocations;
+    return matched.slice(0, 200);
+  }, [namedLocations, viaQuery]);
 
   const filteredDestLocations = useMemo(() => {
     const q = destQuery.trim().toLowerCase();
@@ -327,7 +346,137 @@ export function RouteDrawer({
         </div>
 
         {!interceptMode ? (
-          <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
+          <>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label="Swap start and destination"
+                disabled={!onSwapEndpoints && (!originPoint || !destinationPoint)}
+                onClick={() => {
+                  if (onSwapEndpoints) {
+                    onSwapEndpoints();
+                  } else if (originPoint && destinationPoint) {
+                    onChangeOriginPoint(destinationPoint);
+                    onChangeDestinationPoint(originPoint);
+                  }
+                }}
+                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-ink-primary)] transition-colors duration-150 disabled:opacity-45"
+              >
+                <ArrowUpDown className="h-3.5 w-3.5" />
+                <span>Swap</span>
+              </button>
+              {!viaPoint && !showViaSlot && pickMode !== 'via' && (
+                <button
+                  type="button"
+                  aria-label="Add via stop"
+                  onClick={() => {
+                    setShowViaSlot(true);
+                    onSetPickMode('via');
+                  }}
+                  className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-ink-primary)] transition-colors duration-150"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>+ Add Stop</span>
+                </button>
+              )}
+            </div>
+
+            {(viaPoint || showViaSlot || pickMode === 'via') && (
+              <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] font-semibold text-[var(--color-ink-muted)]">
+                      Via Stop
+                    </div>
+                    <div className="truncate text-xs font-bold text-[var(--color-ink-primary)]">
+                      {viaPoint?.label ?? 'Tap Pick on Map or choose lift/run'}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => onSetPickMode(pickMode === 'via' ? null : 'via')}
+                      className={`min-h-[44px] rounded-lg px-2.5 text-xs font-semibold transition-colors duration-150 ${
+                        pickMode === 'via'
+                          ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                          : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1">
+                        <Crosshair className="h-3.5 w-3.5" />
+                        <span>{pickMode === 'via' ? 'Tap Map...' : 'Pick Via'}</span>
+                      </span>
+                    </button>
+                    {namedLocations.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowViaSelect((v) => !v)}
+                        className="min-h-[44px] rounded-lg bg-[var(--color-bg-elevated)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
+                      >
+                        List
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label="Remove via stop"
+                      onClick={() => {
+                        onChangeViaPoint?.(null);
+                        setShowViaSlot(false);
+                        setShowViaSelect(false);
+                        setViaQuery('');
+                        if (pickMode === 'via') onSetPickMode(null);
+                      }}
+                      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-[var(--color-bg-elevated)] text-[var(--color-ink-muted)]"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {showViaSelect && namedLocations.length > 0 && (
+                  <div className="mt-2 space-y-1.5">
+                    <input
+                      type="search"
+                      value={viaQuery}
+                      onChange={(e) => setViaQuery(e.target.value)}
+                      placeholder="Filter runs and lifts..."
+                      aria-label="Filter via stop lifts or runs"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-2.5 text-base text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)] sm:text-xs"
+                    />
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        const found = namedLocations.find((l) => l.id === e.target.value);
+                        if (found) {
+                          onChangeViaPoint?.({
+                            label: found.label,
+                            lngLat: found.lngLat,
+                            elevationM: found.elevationM,
+                          });
+                          setShowViaSelect(false);
+                          setViaQuery('');
+                        }
+                      }}
+                      aria-label="Choose via stop lift or run"
+                      className="min-h-[44px] w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-2.5 text-base text-[var(--color-ink-primary)] sm:text-sm"
+                    >
+                      <option value="">
+                        {filteredViaLocations.length > 0
+                          ? `Choose viewport lift or run (${filteredViaLocations.length})...`
+                          : 'No matching lifts or runs'}
+                      </option>
+                      {filteredViaLocations.map((loc) => (
+                        <option key={loc.id} value={loc.id}>
+                          {loc.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0 flex-1">
                 <div className="text-[11px] font-semibold text-[var(--color-ink-muted)]">
@@ -393,6 +542,7 @@ export function RouteDrawer({
               </div>
             )}
           </div>
+          </>
         ) : (
           <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
             <label
@@ -564,6 +714,7 @@ export function RouteDrawer({
             samples={activeRoute.elevationProfile}
             totalVerticalDropM={activeRoute.totalVerticalDropM}
             totalVerticalClimbM={activeRoute.totalVerticalClimbM}
+            maxSlopeDeg={activeRoute.maxSlopeDeg}
             activeStepIndex={activeStepIndex}
             unitSystem={unitSystem}
             onSelectStep={onSelectStep}

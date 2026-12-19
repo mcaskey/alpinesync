@@ -6,6 +6,7 @@ export interface RouteElevationProfileProps {
   samples: RouteElevationSample[];
   totalVerticalDropM: number;
   totalVerticalClimbM: number;
+  maxSlopeDeg?: number;
   activeStepIndex: number;
   unitSystem: UnitSystem;
   onSelectStep: (stepIndex: number) => void;
@@ -48,6 +49,7 @@ export function RouteElevationProfile({
   samples,
   totalVerticalDropM,
   totalVerticalClimbM,
+  maxSlopeDeg,
   activeStepIndex,
   unitSystem,
   onSelectStep,
@@ -113,8 +115,8 @@ export function RouteElevationProfile({
 
   return (
     <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
-      <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
-        <div className="flex items-center gap-3">
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px]">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
           <span className="text-[var(--color-ink-muted)]">
             Descent{' '}
             <strong className="tabular-nums font-semibold text-[var(--color-ink-primary)]">
@@ -127,6 +129,14 @@ export function RouteElevationProfile({
               {formatElevation(totalVerticalClimbM, unitSystem)}
             </strong>
           </span>
+          {typeof maxSlopeDeg === 'number' && maxSlopeDeg > 0 && (
+            <span className="text-[var(--color-ink-muted)]">
+              Max Pitch{' '}
+              <strong className="tabular-nums font-semibold text-[var(--color-ink-primary)]">
+                {maxSlopeDeg}°
+              </strong>
+            </span>
+          )}
         </div>
         <span className="tabular-nums text-[10px] text-[var(--color-ink-muted)]">
           {formatElevation(minElev, unitSystem)} - {formatElevation(maxElev, unitSystem)}

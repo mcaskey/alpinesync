@@ -8,6 +8,7 @@ import type {
 import mlcontour from 'maplibre-contour';
 import { Protocol } from 'pmtiles';
 import type { ResortGraph } from '@alpinesync/core';
+import type { OfflineMountainPack } from '../lib/offlinePackService';
 import { registerSlopeAngleProtocol } from './slopeShader';
 import { computeSolarPosition } from './solarPosition';
 
@@ -24,6 +25,7 @@ export interface WinterStyleOptions {
   sunHourLocal?: number | null;
   mountainLatLng?: [number, number];
   graph?: ResortGraph;
+  offlinePack?: OfflineMountainPack | null;
 }
 
 const MAPTERHORN_DEM_TILES = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
@@ -187,22 +189,53 @@ const DARK_ALPINE: AlpinePalette = {
  * Gentle, zero-wireframe offline snowpack elevation backdrop used ONLY when
  * offlineMode is enabled (no angular spiderweb polygons or pie-wedge lines).
  */
-function buildSmoothOfflineBackdrop(graph?: ResortGraph): GeoJSON.FeatureCollection {
-  if (!graph) {
+function buildSmoothOfflineBackdrop(
+  graph?: ResortGraph,
+  offlinePack?: OfflineMountainPack | null,
+): GeoJSON.FeatureCollection {
+  if (!graph && !offlinePack) {
     return { type: 'FeatureCollection', features: [] };
   }
-  const [minLng, minLat, maxLng, maxLat] = graph.summary.bounds;
-  const spanLng = Math.max(0.02, maxLng - minLng);
-  const spanLat = Math.max(0.02, maxLat - minLat);
-  const features: GeoJSON.Feature[] = [];
 
-  const anchors = [
-    ...graph.peaks.map((p) => ({ lng: p.lng, lat: p.lat, rx: spanLng * 0.36, ry: spanLat * 0.36 })),
-    ...graph.nodes
-      .filter((n) => n.kind === 'summit')
-      .slice(0, 4)
-      .map((n) => ({ lng: n.lng, lat: n.lat, rx: spanLng * 0.26, ry: spanLat * 0.26 })),
-  ];
+  let anchors: Array<{ lng: number; lat: number; rx: number; ry: number }>;
+  if (offlinePack) {
+    let minLng = offlinePack.center[0] - 0.03;
+    let maxLng = offlinePack.center[0] + 0.03;
+    let minLat = offlinePack.center[1] - 0.025;
+    let maxLat = offlinePack.center[1] + 0.025;
+    for (const p of offlinePack.peaks) {
+      minLng = Math.min(minLng, p.lng);
+      maxLng = Math.max(maxLng, p.lng);
+      minLat = Math.min(minLat, p.lat);
+      maxLat = Math.max(maxLat, p.lat);
+    }
+    const spanLng = Math.max(0.03, maxLng - minLng);
+    const spanLat = Math.max(0.025, maxLat - minLat);
+    anchors = [
+      { lng: offlinePack.center[0], lat: offlinePack.center[1], rx: spanLng * 0.42, ry: spanLat * 0.42 },
+      ...offlinePack.peaks.slice(0, 4).map((p) => ({
+        lng: p.lng,
+        lat: p.lat,
+        rx: spanLng * 0.28,
+        ry: spanLat * 0.28,
+      })),
+    ];
+  } else if (graph) {
+    const [minLng, minLat, maxLng, maxLat] = graph.summary.bounds;
+    const spanLng = Math.max(0.02, maxLng - minLng);
+    const spanLat = Math.max(0.02, maxLat - minLat);
+    anchors = [
+      ...graph.peaks.map((p) => ({ lng: p.lng, lat: p.lat, rx: spanLng * 0.36, ry: spanLat * 0.36 })),
+      ...graph.nodes
+        .filter((n) => n.kind === 'summit')
+        .slice(0, 4)
+        .map((n) => ({ lng: n.lng, lat: n.lat, rx: spanLng * 0.26, ry: spanLat * 0.26 })),
+    ];
+  } else {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  const features: GeoJSON.Feature[] = [];
 
   const scales = [0.95, 0.68, 0.42];
   const steps = 48;
@@ -248,11 +281,62 @@ export function buildWinterStyle({
   sunHourLocal = null,
   mountainLatLng,
   graph,
+  offlinePack,
 }: WinterStyleOptions): StyleSpecification {
   const effectiveDark = basemapMode === 'night' || (basemapMode !== 'satellite' && theme === 'dark');
   const palette = effectiveDark ? DARK_ALPINE : LIGHT_ALPINE;
   const isSatellite = basemapMode === 'satellite';
   const useOnlineCartography = !offlineMode && showOnlineTerrain !== false;
+
+  const runDifficultyColor: maplibregl.ExpressionSpecification = [
+    'match',
+    ['coalesce', ['get', 'difficulty'], ''],
+    'novice',
+    '#18794E',
+    'easy',
+    '#1862B8',
+    'intermediate',
+    '#CE2D24',
+    'advanced',
+    '#141618',
+    'expert',
+    '#090B0E',
+    'extreme',
+    '#090B0E',
+    'freeride',
+    '#C2850A',
+    '#1862B8',
+  ];
+
+  const runCasingColor =
+    effectiveDark || isSatellite ? 'rgba(248, 250, 252, 0.88)' : 'rgba(255, 255, 255, 0.94)';
+
+  const isOperatingFilter: maplibregl.FilterSpecification = [
+    '!',
+    [
+      'in',
+      ['coalesce', ['get', 'status'], 'operating'],
+      ['literal', ['abandoned', 'disused', 'razed', 'proposed', 'construction']],
+    ],
+  ];
+
+  const liftTypeExpr: maplibregl.ExpressionSpecification = [
+    'coalesce',
+    ['get', 'liftType'],
+    ['get', 'lift_type'],
+    ['get', 'aerialway'],
+    '',
+  ];
+  const isMajorAerialwayExpr: maplibregl.ExpressionSpecification = [
+    'in',
+    liftTypeExpr,
+    ['literal', ['cable_car', 'gondola', 'funicular']],
+  ];
+  const isSurfaceLiftExpr: maplibregl.ExpressionSpecification = [
+    'in',
+    liftTypeExpr,
+    ['literal', ['drag_lift', 't-bar', 'j-bar', 'platter', 'rope_tow', 'magic_carpet']],
+  ];
 
   const sources: Record<string, SourceSpecification> = {};
   const layers: LayerSpecification[] = [
@@ -268,7 +352,7 @@ export function buildWinterStyle({
   if (!useOnlineCartography) {
     sources['offline-snow-bands'] = {
       type: 'geojson',
-      data: buildSmoothOfflineBackdrop(graph),
+      data: buildSmoothOfflineBackdrop(graph, offlinePack),
     };
     const offlineFills =
       theme === 'dark'
@@ -283,6 +367,111 @@ export function buildWinterStyle({
         paint: { 'fill-color': fill },
       });
     });
+
+    if (offlinePack) {
+      sources['offline-pack-runs'] = {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: offlinePack.runFeatures },
+      };
+      sources['offline-pack-lifts'] = {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: offlinePack.liftFeatures },
+      };
+
+      layers.push(
+        {
+          id: 'osm-runs-casing',
+          type: 'line',
+          source: 'offline-pack-runs',
+          minzoom: 9.5,
+          filter: isOperatingFilter,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': runCasingColor,
+            'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 3.2, 14.5, 6.4],
+            'line-opacity': 0.9,
+          },
+        },
+        {
+          id: 'osm-runs-downhill',
+          type: 'line',
+          source: 'offline-pack-runs',
+          minzoom: 9.5,
+          filter: isOperatingFilter,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': runDifficultyColor,
+            'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 1.8, 14.5, 3.8],
+            'line-opacity': 0.96,
+          },
+        },
+        {
+          id: 'osm-lifts-casing',
+          type: 'line',
+          source: 'offline-pack-lifts',
+          minzoom: 9.5,
+          filter: isOperatingFilter,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': effectiveDark ? 'rgba(12, 18, 28, 0.9)' : 'rgba(255, 255, 255, 0.92)',
+            'line-width': [
+              'case',
+              isMajorAerialwayExpr,
+              5.0,
+              isSurfaceLiftExpr,
+              3.4,
+              4.4,
+            ],
+          },
+        },
+        {
+          id: 'osm-lifts-line',
+          type: 'line',
+          source: 'offline-pack-lifts',
+          minzoom: 9.5,
+          filter: isOperatingFilter,
+          layout: { 'line-cap': 'butt', 'line-join': 'round' },
+          paint: {
+            'line-color': effectiveDark ? '#F8FAFC' : '#1E293B',
+            'line-width': [
+              'case',
+              isMajorAerialwayExpr,
+              2.8,
+              isSurfaceLiftExpr,
+              1.6,
+              2.2,
+            ],
+            'line-dasharray': [3, 1.5],
+          },
+        },
+        {
+          id: 'osm-runs-hit',
+          type: 'line',
+          source: 'offline-pack-runs',
+          minzoom: 9.5,
+          filter: isOperatingFilter,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#000000',
+            'line-width': 16,
+            'line-opacity': 0.005,
+          },
+        },
+        {
+          id: 'osm-lifts-hit',
+          type: 'line',
+          source: 'offline-pack-lifts',
+          minzoom: 9.5,
+          filter: isOperatingFilter,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#000000',
+            'line-width': 16,
+            'line-opacity': 0.005,
+          },
+        },
+      );
+    }
 
     return {
       version: 8,
@@ -744,38 +933,6 @@ export function buildWinterStyle({
   );
 
   // 7. Global OpenSkiMap Vector Layers (Runs, Lifts, Spots, Ski Areas)
-  const runDifficultyColor: maplibregl.ExpressionSpecification = [
-    'match',
-    ['coalesce', ['get', 'difficulty'], ''],
-    'novice',
-    '#18794E',
-    'easy',
-    '#1862B8',
-    'intermediate',
-    '#CE2D24',
-    'advanced',
-    '#141618',
-    'expert',
-    '#090B0E',
-    'extreme',
-    '#090B0E',
-    'freeride',
-    '#C2850A',
-    '#1862B8',
-  ];
-
-  const runCasingColor =
-    effectiveDark || isSatellite ? 'rgba(248, 250, 252, 0.88)' : 'rgba(255, 255, 255, 0.94)';
-
-  const isOperatingFilter: maplibregl.FilterSpecification = [
-    '!',
-    [
-      'in',
-      ['coalesce', ['get', 'status'], 'operating'],
-      ['literal', ['abandoned', 'disused', 'razed', 'proposed', 'construction']],
-    ],
-  ];
-
   const isNordicFilter: maplibregl.FilterSpecification = [
     'in',
     'nordic',
@@ -803,22 +960,6 @@ export function buildWinterStyle({
     ['!', isUngroomedFilter],
   ];
 
-  const liftTypeExpr: maplibregl.ExpressionSpecification = [
-    'coalesce',
-    ['get', 'liftType'],
-    ['get', 'lift_type'],
-    '',
-  ];
-  const isMajorAerialwayExpr: maplibregl.ExpressionSpecification = [
-    'in',
-    liftTypeExpr,
-    ['literal', ['cable_car', 'gondola', 'funicular']],
-  ];
-  const isSurfaceLiftExpr: maplibregl.ExpressionSpecification = [
-    'in',
-    liftTypeExpr,
-    ['literal', ['drag_lift', 't-bar', 'j-bar', 'platter', 'rope_tow', 'magic_carpet']],
-  ];
   const mountainPoiFilter: maplibregl.FilterSpecification = [
     'in',
     ['coalesce', ['get', 'subclass'], ['get', 'class'], ''],

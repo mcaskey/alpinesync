@@ -6,6 +6,7 @@ import {
   GitMerge,
   MapPin,
   Navigation,
+  Plus,
   Radio,
   X,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ interface MapInspectCardProps {
   onClose: () => void;
   onRouteHere: (lngLat: [number, number], label: string, elevationM?: number) => void;
   onSetOrigin: (lngLat: [number, number], label: string, elevationM?: number) => void;
+  onAddViaStop?: (lngLat: [number, number], label: string, elevationM?: number) => void;
   onMeetHere: (lngLat: [number, number], label: string, elevationM?: number) => void;
   onInterceptFriend: (friendId: string) => void;
   onOpenAuth: () => void;
@@ -114,6 +116,7 @@ export function MapInspectCard({
   onClose,
   onRouteHere,
   onSetOrigin,
+  onAddViaStop,
   onMeetHere,
   onInterceptFriend,
   onOpenAuth,
@@ -160,6 +163,10 @@ export function MapInspectCard({
       selectedOsmFeature.maxElevationM !== undefined &&
       selectedOsmFeature.minElevationM !== undefined
         ? Math.round(selectedOsmFeature.maxElevationM - selectedOsmFeature.minElevationM)
+        : null;
+    const avgPitchDeg =
+      selectedOsmFeature.kind === 'run' && elevDeltaM !== null && lengthM > 10
+        ? Math.min(55, Math.round((Math.atan2(Math.abs(elevDeltaM), lengthM) * 180) / Math.PI))
         : null;
     const refCode =
       typeof selectedOsmFeature.properties?.ref === 'string'
@@ -267,6 +274,7 @@ export function MapInspectCard({
                 <>
                   {lengthM > 0 ? `${formatDistance(lengthM, unitSystem)}` : 'Point feature'}
                   {elevDeltaM !== null ? ` · ${formatElevation(elevDeltaM, unitSystem)} vertical` : ''}
+                  {avgPitchDeg !== null ? ` · ${avgPitchDeg}° pitch` : ''}
                   {selectedOsmFeature.maxElevationM !== undefined
                     ? ` · Top ${formatElevation(selectedOsmFeature.maxElevationM, unitSystem)}`
                     : ''}
@@ -307,7 +315,11 @@ export function MapInspectCard({
           </button>
         </div>
 
-        <div className="mt-2.5 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+        <div
+          className={`mt-2.5 grid grid-cols-2 gap-1.5 ${
+            onAddViaStop ? 'sm:grid-cols-3' : 'sm:grid-cols-4'
+          }`}
+        >
           <button
             type="button"
             onClick={() =>
@@ -317,7 +329,7 @@ export function MapInspectCard({
                 selectedOsmFeature.maxElevationM,
               )
             }
-            className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-[var(--color-action-primary-bg)] px-2 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+            className="flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-action-primary-bg)] px-2 text-xs font-semibold text-[var(--color-action-primary-fg)]"
           >
             <Navigation className="h-3.5 w-3.5" />
             <span>Route Here</span>
@@ -332,11 +344,28 @@ export function MapInspectCard({
                 selectedOsmFeature.minElevationM,
               )
             }
-            className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+            className="flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
           >
             <Compass className="h-3.5 w-3.5" />
             <span>Set Origin</span>
           </button>
+
+          {onAddViaStop && (
+            <button
+              type="button"
+              onClick={() =>
+                onAddViaStop(
+                  selectedOsmFeature.center,
+                  selectedOsmFeature.name,
+                  selectedOsmFeature.maxElevationM ?? selectedOsmFeature.minElevationM,
+                )
+              }
+              className="flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Stop</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -347,7 +376,7 @@ export function MapInspectCard({
                 selectedOsmFeature.maxElevationM,
               )
             }
-            className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+            className="flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
           >
             <MapPin className="h-3.5 w-3.5" />
             <span>Meet Here</span>
@@ -359,7 +388,7 @@ export function MapInspectCard({
               if (!isSignedIn) onOpenAuth();
               else setReportOpen((v) => !v);
             }}
-            className="flex min-h-[42px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+            className="flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
           >
             <Radio className="h-3.5 w-3.5" />
             <span>Report</span>
@@ -376,7 +405,7 @@ export function MapInspectCard({
                 setReportStatus(e.target.value as 'open' | 'wind_hold' | 'closed' | 'grooming')
               }
               aria-label="Status"
-              className="min-h-[40px] flex-1 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-2 text-base text-[var(--color-ink-primary)] sm:text-xs"
+              className="min-h-[44px] flex-1 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-2 text-base text-[var(--color-ink-primary)] sm:text-xs"
             >
               <option value="open">Open</option>
               <option value="wind_hold">Wind Hold</option>
@@ -390,12 +419,12 @@ export function MapInspectCard({
               value={reportWaitMin}
               onChange={(e) => setReportWaitMin(Number(e.target.value) || 0)}
               aria-label="Wait minutes"
-              className="tabular-nums min-h-[40px] w-16 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-2 text-base text-[var(--color-ink-primary)] sm:text-xs"
+              className="tabular-nums min-h-[44px] w-16 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-2 text-base text-[var(--color-ink-primary)] sm:text-xs"
             />
             <button
               type="submit"
               disabled={submitting}
-              className="min-h-[40px] rounded-xl bg-[var(--color-action-primary-bg)] px-3 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+              className="min-h-[44px] rounded-xl bg-[var(--color-action-primary-bg)] px-3 text-xs font-semibold text-[var(--color-action-primary-fg)]"
             >
               Post
             </button>

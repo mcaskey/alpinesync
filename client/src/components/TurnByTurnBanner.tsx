@@ -72,7 +72,7 @@ export function TurnByTurnBanner({
             type="button"
             onClick={onClearRoute}
             aria-label="Clear active route"
-            className="flex min-h-[44px] min-w-[38px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -98,6 +98,9 @@ export function TurnByTurnBanner({
             <span className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
               Step {stepIndex + 1}/{route.steps.length} · {formatDistance(step.distanceM, unitSystem)} ·{' '}
               {formatDurationMin(step.durationSec)}
+              {step.kind === 'piste' && step.distanceM > 10 && step.elevationDeltaM !== 0
+                ? ` · ${Math.min(55, Math.round((Math.atan2(Math.abs(step.elevationDeltaM), step.distanceM) * 180) / Math.PI))}° pitch`
+                : ''}
               {step.waitMin > 0 ? ` +${step.waitMin}m` : ''}
             </span>
           </div>
@@ -142,7 +145,7 @@ export function TurnByTurnBanner({
             onClick={onToggleVoice}
             aria-label={voiceEnabled ? 'Mute voice guidance' : 'Enable voice guidance'}
             aria-pressed={voiceEnabled}
-            className={`flex min-h-[44px] min-w-[40px] items-center justify-center rounded-xl transition-colors duration-150 ${
+            className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl transition-colors duration-150 ${
               voiceEnabled
                 ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                 : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
@@ -155,7 +158,7 @@ export function TurnByTurnBanner({
             type="button"
             onClick={onClearRoute}
             aria-label="Clear active route"
-            className="flex min-h-[44px] min-w-[40px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-80"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-80"
           >
             <X className="h-4 w-4" />
           </button>

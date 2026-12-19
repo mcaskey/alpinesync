@@ -281,3 +281,103 @@ export function parseGpxXml(xmlText: string): ParsedGpxTrack {
     endedAtMs: track[track.length - 1].timestampMs,
   };
 }
+
+export function densifyReplayTrack(track: TrackPoint[], targetFrames = 120): TrackPoint[] {
+  if (track.length === 0) return [];
+  if (track.length === 1) return [{ ...track[0] }];
+
+  const count = Math.max(2, Math.round(targetFrames));
+  if (track.length >= count) {
+    return track.map((pt) => ({ ...pt }));
+  }
+
+  const cumDist: number[] = [0];
+  for (let i = 1; i < track.length; i++) {
+    const seg = haversineMeters(
+      track[i - 1].lng,
+      track[i - 1].lat,
+      track[i].lng,
+      track[i].lat,
+    );
+    cumDist.push(cumDist[i - 1] + seg);
+  }
+
+  const totalDist = cumDist[cumDist.length - 1];
+  const result: TrackPoint[] = [];
+  let segIdx = 0;
+
+  for (let frame = 0; frame < count; frame++) {
+    const tGlobal = frame / (count - 1);
+
+    let a: TrackPoint;
+    let b: TrackPoint;
+    let alpha: number;
+
+    if (totalDist <= 0) {
+      const exactIdx = tGlobal * (track.length - 1);
+      const lo = Math.min(track.length - 2, Math.floor(exactIdx));
+      a = track[lo];
+      b = track[lo + 1];
+      alpha = exactIdx - lo;
+    } else {
+      const targetDist = tGlobal * totalDist;
+      while (segIdx < cumDist.length - 2 && cumDist[segIdx + 1] < targetDist) {
+        segIdx++;
+      }
+      a = track[segIdx];
+      b = track[segIdx + 1];
+      const segLen = cumDist[segIdx + 1] - cumDist[segIdx];
+      alpha = segLen > 0 ? Math.min(1, Math.max(0, (targetDist - cumDist[segIdx]) / segLen)) : 0;
+    }
+
+    const bearingDiff = ((b.bearingDeg - a.bearingDeg + 540) % 360) - 180;
+    const bearingDeg = Math.round((a.bearingDeg + bearingDiff * alpha + 360) % 360);
+
+    result.push({
+      lng: a.lng + (b.lng - a.lng) * alpha,
+      lat: a.lat + (b.lat - a.lat) * alpha,
+      elevationM: Math.round((a.elevationM + (b.elevationM - a.elevationM) * alpha) * 10) / 10,
+      speedKmh: Math.round((a.speedKmh + (b.speedKmh - a.speedKmh) * alpha) * 10) / 10,
+      bearingDeg,
+      state: alpha < 0.5 ? a.state : b.state,
+      timestampMs: Math.round(a.timestampMs + (b.timestampMs - a.timestampMs) * alpha),
+    });
+  }
+
+  return result;
+}
+
+export function computeTrackFocusTarget(
+  track: TrackPoint[],
+): { lng: number; lat: number; zoom: number } | null {
+  const valid = track.filter((pt) => Number.isFinite(pt.lng) && Number.isFinite(pt.lat));
+  if (valid.length === 0) return null;
+
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+
+  for (const pt of valid) {
+    if (pt.lng < minLng) minLng = pt.lng;
+    if (pt.lng > maxLng) maxLng = pt.lng;
+    if (pt.lat < minLat) minLat = pt.lat;
+    if (pt.lat > maxLat) maxLat = pt.lat;
+  }
+
+  const lng = (minLng + maxLng) / 2;
+  const lat = (minLat + maxLat) / 2;
+  const spanM = haversineMeters(minLng, minLat, maxLng, maxLat);
+
+  if (spanM < 50) {
+    return { lng, lat, zoom: 16.5 };
+  }
+
+  const latRad = (lat * Math.PI) / 180;
+  const rawZoom = Math.log2(
+    (40_075_016.686 * Math.max(0.1, Math.cos(latRad))) / Math.max(100, spanM * 1.4),
+  );
+  const zoom = Math.round(Math.min(16.5, Math.max(11, rawZoom)) * 100) / 100;
+
+  return { lng, lat, zoom };
+}
