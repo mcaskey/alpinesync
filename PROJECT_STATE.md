@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — AlpineSync
 
-## Status: COMPLETE & VERIFIED (`checkpoint/milestone-alpinesync-v4-3d-terrain-hud`)
+## Status: COMPLETE & VERIFIED (`checkpoint/milestone-alpinesync-v5-global-production`)
 
 ## C-Suite Phase 0 Quorum
 - **Primary Officer:** CVFXO (60fps MapLibre WebGL 3D winter terrain)
@@ -117,3 +117,29 @@
     - `--all-viewports`: `desktop 1440x900` **100 A**, `mobile 390x844` **100 A**, `reflow 320x740` **100 A** (`0` fail, `0` warn)
     - `/share/:token --both-viewports`: `desktop 1440x900` **100 A**, `mobile 390x844` **100 A** (`0` fail, `0` warn)
   - Live Playwright 3D WebGL E2E on `https://alpinesync.vercel.app`: **0 console errors, 0 page errors, 0 failed network requests, 0 bad HTTP responses**, verified `overlaps: false` across all mobile & spectator controls, and multimodal visual verification across Zermatt-Cervinia (Daylight & Storm Night 3D), Chamonix-Mont-Blanc 3D, Left-Rail Route Drawer, Mobile 390/320, and Spectator Peek View.
+
+---
+
+## Milestone v5: AlpineSync Global Production & Mobile `v1.3.0` (`checkpoint/milestone-alpinesync-v5-global-production`)
+- **Feature & Global Production Implementation Commit:** `f0facb6` (`feat(v5): launch AlpineSync Global with planet-wide 3D ski PMTiles, Supabase federated auth, referrals, squads, chat, and live PTT walkie-talkie`)
+- **Zero Fake Data:**
+  - Deleted `server/src/simulator.ts`, `client/src/components/AlpineWebcamSvg.tsx`, and `client/src/components/GroupDrawer.tsx`; groups start with `0` synthetic/bot riders and `0` pre-seeded runs.
+- **Planet-Wide 3D Ski Map, Routing & Meteorology (`\$0.00`):**
+  - Built & self-hosted ODbL global ski vector archive (`12,375` ski areas, `33,479` lifts, `233,354` trails) as `planet-ski.pmtiles` (`46,901,594` bytes, `HTTP 206 Partial Content`, `access-control-allow-origin: *`) on Supabase Storage CDN (`alpinesync-tiles`), rendered via `pmtiles://` protocol in `client/src/map/winterStyle.ts` over 512px Mapterhorn 3D DEM (`exaggeration: 1.32`), `maplibre-contour`, 3 basemaps (`Winter Topo`, `Aerial Satellite` Esri World Imagery, `Storm Night`), and real DEM `27°-45°+` Avalanche Slope-Angle shading (`client/src/map/slopeShader.ts`).
+  - Global mountain search (`api.openskimap.org/search` + `geocoding-api.open-meteo.com` + GPS `"Near Me"` + 6-continent tabs) in `client/src/lib/openSkiMapService.ts`.
+  - Real dual-altitude Base vs. Summit Open-Meteo forecasts + 7-day snowfall & wind-hold risk (`client/src/lib/openMeteoService.ts`), live viewport OpenSkiMap A* routing & intercept (`client/src/map/liveOsmRouter.ts`), real GPS run recording + `.gpx` export (`client/src/lib/gpxExport.ts`), and international emergency dispatch (`resolveInternationalEmergency` in `packages/core/src/safety/sos.ts`).
+- **Federated Sign-In, Referrals, Friends, Squads, Real-Time Chat & Live PTT Walkie-Talkie (All Free):**
+  - Supabase project `izpuakeqwhvwqoatjjxg` (`us-east-1`), strictly namespaced under `public.alpinesync_*` tables (12 tables with RLS, 29 `SECURITY DEFINER` RPCs including `alpinesync_get_spectator_group` and `alpinesync_create_spectator_pin`, `.backups/db/schemas/alpinesync_supabase.sql` `sha256: 3e3ca233ae623e2cd2de558a1eb8f16b4e1ff4998ce9045e74f495bc900bdd0b`).
+  - Federated Google OAuth 2.0 (`302 -> accounts.google.com`), W3C WebAuthn Biometric Passkeys, and `pgcrypto` bcrypt Email+Password accounts (`client/src/lib/authService.ts`, `AuthDialog.tsx`).
+  - Deterministic pure-TS SVG QR referral hub (`?ref=CODE`) with Postgres attribution & automatic mutual friend connection (`AccountReferralsModal.tsx`).
+  - Persistent Squads, live friend search/requests, Opt-In Live GPS sharing, Spectator View sync, real-time Squad Chat (text, interactive GPS pins, run cards, voice clips), and live Push-to-Talk (PTT) Opus Walkie-Talkie (`useSquadRealtime.ts`, `useWalkieTalkie.ts`, `WalkieTalkieBar.tsx`, `SquadDrawer.tsx`).
+- **GitHub Release `v1.3.0`:** `https://github.com/mcaskey/alpinesync/releases/tag/v1.3.0`
+  - **Android APK (`AlpineSync-android.apk`):** `4,353,275` bytes (`4.2 MB`), signed release APK (`RECORD_AUDIO` + `MODIFY_AUDIO_SETTINGS`), `sha256:1731801716a92e83aba10e99b806ace50758898b30bd4bf016420fce875c7bd6`
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,327,428` bytes (`1.3 MB`), compiled `arm64` IPA (`NSMicrophoneUsageDescription`), `sha256:9b6040265a4ca23330f9e52afccca8e2a17d0bbd14ae97472b98d2f965538814`
+- **Live Production (`https://alpinesync.vercel.app`) Verification:**
+  - `npm run typecheck`: exit `0`; `npm run test`: **40/40** Vitest tests passing (6 suites); `npm run build`: exit `0`
+  - `audit_components.py client/src --format tsx`: **22 files, 0 issues, 0 errors, 0 warnings**
+  - `ui_diff_fidelity.py probe --mode experience --simplicity calm` on **live `https://alpinesync.vercel.app`**:
+    - `hero1280` **100 A**, `hero1440` **100 A**, `mobile390` **100 A**, `desktop 1440x900` **100 A**, `mobile 390x844` **100 A**, `reflow320` **100 A**, `/share/:token` `desktop` **100 A**, `/share/:token` `mobile` **100 A** (`0` fail, `0` warn across all 8 viewports)
+  - Live 2-user Metal Playwright E2E on `https://alpinesync.vercel.app`: **0 console errors, 0 page errors, 0 failed network requests, 0 bad HTTP responses** across cold hero (`0` fake riders/runs), `/download`, Google OAuth `302`, 2-user registration + QR referral + immediate mutual friendship, Squad GPS + `/share/:token` Spectator sync, Chat + Pin + PTT Opus clip, Niseko search + Open-Meteo weather + Japan `110 / 119` SOS, Satellite + Avalanche Slope-Angle, and Live OSM A* routing (`61` options, `route_computed: true`).
+  - Live Download Verification: `https://alpinesync.vercel.app/api/downloads` (`version: "1.3.0"`, `android.available: true`, `ios.available: true`), `/api/downloads/android` (`HTTP 200`), `/api/downloads/ios` (`HTTP 200`).
