@@ -1,111 +1,204 @@
-import { useMemo, useState } from 'react';
-import { ChevronDown, MapPin, Moon, Search, ShieldAlert, Smartphone, Sun, X } from 'lucide-react';
-import type { GroupMember, MountainEdge, MountainPoi, ResortGraph, ResortSummary } from '@alpinesync/core';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ChevronDown,
+  Layers,
+  LocateFixed,
+  LogIn,
+  MapPin,
+  Search,
+  ShieldAlert,
+  X,
+} from 'lucide-react';
+import type { AlpineProfile } from '../lib/authService';
+import {
+  WORLD_SKI_DESTINATIONS,
+  findNearestWorldDestination,
+  searchGlobalMountains,
+  type GlobalMountainSearchResult,
+  type WorldSkiDestination,
+} from '../lib/openSkiMapService';
 import { formatElevation, type UnitSystem } from '../lib/units';
 
-interface TopBarProps {
-  resorts: ResortSummary[];
-  activeResort: ResortSummary;
-  graph: ResortGraph | null;
-  members: GroupMember[];
-  theme: 'light' | 'dark';
-  is3D: boolean;
-  unitSystem?: UnitSystem;
-  onSelectResort: (resortId: string) => void;
-  onToggleTheme: () => void;
-  onToggle3D: () => void;
-  onOpenSos: () => void;
-  onOpenDownloads: () => void;
-  onFocusLocation: (lng: number, lat: number, zoom?: number) => void;
-  onRouteToNode: (nodeId: string) => void;
-  onSelectPoi: (poi: MountainPoi) => void;
-  onSelectEdge?: (edgeId: string) => void;
-  onSelectMember?: (memberId: string) => void;
+export type BasemapMode = 'topo' | 'satellite' | 'night';
+
+export interface ActiveMountainInfo {
+  id: string;
+  name: string;
+  region: string;
+  country: string;
+  countryCode?: string;
+  center: [number, number];
+  baseElevationM: number;
+  summitElevationM: number;
+  timezone?: string;
+  websites?: string[];
 }
 
+interface TopBarProps {
+  activeMountain: ActiveMountainInfo;
+  basemapMode: BasemapMode;
+  is3D: boolean;
+  showSlopeAngle: boolean;
+  unitSystem: UnitSystem;
+  profile: AlpineProfile | null;
+  onSelectDestination: (dest: WorldSkiDestination) => void;
+  onSelectGlobalResult: (result: GlobalMountainSearchResult) => void;
+  onChangeBasemapMode: (mode: BasemapMode) => void;
+  onToggle3D: () => void;
+  onToggleSlopeAngle: () => void;
+  onToggleUnitSystem: () => void;
+  onOpenSos: () => void;
+  onOpenAuth: () => void;
+  onOpenAccount: () => void;
+}
+
+type ContinentTab =
+  | 'All'
+  | 'Europe'
+  | 'North America'
+  | 'Japan'
+  | 'South America'
+  | 'Oceania';
+
+const CONTINENT_TABS: ContinentTab[] = [
+  'All',
+  'Europe',
+  'North America',
+  'Japan',
+  'South America',
+  'Oceania',
+];
+
 export function TopBar({
-  resorts,
-  activeResort,
-  graph,
-  members,
-  theme,
+  activeMountain,
+  basemapMode,
   is3D,
-  unitSystem = 'metric',
-  onSelectResort,
-  onToggleTheme,
+  showSlopeAngle,
+  unitSystem,
+  profile,
+  onSelectDestination,
+  onSelectGlobalResult,
+  onChangeBasemapMode,
   onToggle3D,
+  onToggleSlopeAngle,
+  onToggleUnitSystem,
   onOpenSos,
-  onOpenDownloads,
-  onFocusLocation,
-  onRouteToNode,
-  onSelectPoi,
-  onSelectEdge,
-  onSelectMember,
+  onOpenAuth,
+  onOpenAccount,
 }: TopBarProps) {
-  const [resortMenuOpen, setResortMenuOpen] = useState(false);
-  const [resortFilter, setResortFilter] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [continentTab, setContinentTab] = useState<ContinentTab>('All');
+  const [query, setQuery] = useState('');
+  const [globalResults, setGlobalResults] = useState<GlobalMountainSearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [geoError, setGeoError] = useState<string | null>(null);
 
-  const filteredResorts = useMemo(() => {
-    const q = resortFilter.trim().toLowerCase();
-    if (!q) return resorts;
-    return resorts.filter(
-      (r) =>
-        r.name.toLowerCase().includes(q) ||
-        r.region.toLowerCase().includes(q) ||
-        r.country.toLowerCase().includes(q),
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setGlobalResults([]);
+      setSearching(false);
+      return;
+    }
+
+    let cancelled = false;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      void searchGlobalMountains(trimmed)
+        .then((res) => {
+          if (!cancelled) setGlobalResults(res);
+        })
+        .catch(() => {
+          if (!cancelled) setGlobalResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 240);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [query]);
+
+  const filteredDestinations = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return WORLD_SKI_DESTINATIONS.filter((d) => {
+      if (continentTab === 'Japan') {
+        if (d.countryCode !== 'JP' && d.continent !== 'Asia') return false;
+      } else if (continentTab !== 'All' && d.continent !== continentTab) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        d.name.toLowerCase().includes(q) ||
+        d.region.toLowerCase().includes(q) ||
+        d.country.toLowerCase().includes(q)
+      );
+    });
+  }, [continentTab, query]);
+
+  const handleNearMe = () => {
+    if (!navigator.geolocation) {
+      setGeoError('GPS unavailable in this browser.');
+      return;
+    }
+    setLocating(true);
+    setGeoError(null);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const nearest = findNearestWorldDestination(
+          pos.coords.latitude,
+          pos.coords.longitude,
+        );
+        onSelectDestination(nearest.destination);
+        setLocating(false);
+        setSearchOpen(false);
+      },
+      () => {
+        setGeoError('Location permission denied or unavailable.');
+        setLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 8000 },
     );
-  }, [resorts, resortFilter]);
-
-  const searchResults = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q || !graph) return { edges: [], pois: [], members: [] };
-    const edges = graph.edges
-      .filter((e) => e.name.toLowerCase().includes(q) || (e.number && e.number.toLowerCase().includes(q)))
-      .slice(0, 5);
-    const pois = graph.pois
-      .filter((p) => p.name.toLowerCase().includes(q) || p.sector.toLowerCase().includes(q) || p.kind.toLowerCase().includes(q))
-      .slice(0, 5);
-    const matchedMembers = members
-      .filter((m) => m.name.toLowerCase().includes(q) || m.heading.edgeName.toLowerCase().includes(q))
-      .slice(0, 3);
-    return { edges, pois, members: matchedMembers };
-  }, [searchQuery, graph, members]);
-
-  const handleEdgeClick = (edge: MountainEdge) => {
-    const mid = edge.coordinates[Math.floor(edge.coordinates.length / 2)] ?? edge.coordinates[0];
-    if (mid) onFocusLocation(mid[0], mid[1], 14.5);
-    onSelectEdge?.(edge.id);
-    setSearchOpen(false);
-    setSearchQuery('');
   };
 
+  const initials = useMemo(() => {
+    if (!profile) return '';
+    return profile.display_name
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((s) => s[0]?.toUpperCase() ?? '')
+      .join('');
+  }, [profile]);
+
   return (
-    <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex flex-col gap-1.5 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3">
-      {/* Peripheral Split HUD on Desktop (>=768px) leaving center 3D horizon open; unified compact bar on Mobile */}
-      <div className="pointer-events-auto flex w-full items-center justify-between gap-1 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 px-1.5 py-1 shadow-md backdrop-blur-md md:pointer-events-none md:border-none md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none">
-        {/* Top-Left: Resort Selector + Search Pill */}
-        <div className="pointer-events-auto relative flex min-w-0 flex-1 items-center gap-1 md:flex-initial md:rounded-2xl md:border md:border-[var(--color-border-whisper)] md:bg-[var(--color-bg-elevated)]/92 md:p-1 md:shadow-md md:backdrop-blur-md">
+    <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex flex-col gap-1.5 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3">
+      <div className="pointer-events-auto flex w-full items-center justify-between gap-1 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 px-1 py-1 shadow-md backdrop-blur-md md:pointer-events-none md:border-none md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none">
+        {/* Top-Left Pill: Active Mountain + Global Search Trigger */}
+        <div className="pointer-events-auto relative flex min-w-0 flex-1 items-center gap-0.5 md:flex-initial md:gap-1 md:rounded-2xl md:border md:border-[var(--color-border-whisper)] md:bg-[var(--color-bg-elevated)]/92 md:p-1 md:shadow-md md:backdrop-blur-md">
           <button
             type="button"
             onClick={() => {
-              setResortMenuOpen((v) => !v);
-              setSearchOpen(false);
+              setSearchOpen((v) => !v);
+              setLayersOpen(false);
             }}
-            aria-label="Select ski resort"
-            aria-expanded={resortMenuOpen}
+            aria-label="Search global mountains and ski areas"
+            aria-expanded={searchOpen}
             className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-xl px-2 text-left transition-colors duration-150 hover:bg-[var(--color-bg-surface)] md:min-h-[46px] md:flex-initial md:px-2.5"
           >
             <MapPin className="hidden h-4 w-4 shrink-0 text-[var(--color-ink-muted)] sm:block" />
             <span
-              title={activeResort.name}
-              className="min-w-0 flex-1 font-[var(--font-display)] text-[13px] font-bold leading-[1.1] text-[var(--color-ink-primary)] min-[400px]:text-[15px] md:flex-initial md:whitespace-nowrap md:text-[17px]"
+              title={activeMountain.name}
+              className="min-w-0 flex-1 break-words font-[var(--font-display)] text-[13px] font-bold leading-[1.1] text-[var(--color-ink-primary)] min-[400px]:text-[15px] md:flex-initial md:whitespace-nowrap md:text-[17px]"
             >
-              {activeResort.name}
+              {activeMountain.name}
             </span>
             <span className="tabular-nums hidden rounded-md bg-[var(--color-bg-surface)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--color-ink-muted)] lg:inline-block">
-              {formatElevation(activeResort.summitElevationM, unitSystem)}
+              {formatElevation(activeMountain.summitElevationM, unitSystem)}
             </span>
             <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-muted)]" />
           </button>
@@ -114,11 +207,10 @@ export function TopBar({
             type="button"
             onClick={() => {
               setSearchOpen((v) => !v);
-              setResortMenuOpen(false);
+              setLayersOpen(false);
             }}
-            aria-label="Search lifts, pistes, friends, or huts"
-            aria-expanded={searchOpen}
-            className={`flex min-h-[44px] min-w-[38px] shrink-0 items-center justify-center rounded-xl px-2 transition-colors duration-150 md:min-h-[46px] md:min-w-[46px] ${
+            aria-label="Open global mountain search"
+            className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl transition-colors duration-150 md:min-h-[46px] md:min-w-[46px] ${
               searchOpen
                 ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                 : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
@@ -126,62 +218,15 @@ export function TopBar({
           >
             <Search className="h-4 w-4" />
           </button>
-
-          {resortMenuOpen && (
-            <div className="absolute left-0 top-full z-40 mt-2 w-[min(92vw,340px)] rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-2 shadow-xl">
-              <div className="mb-2 flex items-center gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-1.5">
-                <Search className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
-                <input
-                  type="search"
-                  value={resortFilter}
-                  onChange={(e) => setResortFilter(e.target.value)}
-                  placeholder="Filter 50 resorts..."
-                  aria-label="Filter 50 resorts"
-                  className="w-full bg-transparent text-base text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)] focus:outline-none sm:text-sm"
-                />
-              </div>
-              <div className="max-h-72 overflow-y-auto">
-                {filteredResorts.map((r) => {
-                  const selected = r.id === activeResort.id;
-                  return (
-                    <button
-                      key={r.id}
-                      type="button"
-                      onClick={() => {
-                        onSelectResort(r.id);
-                        setResortMenuOpen(false);
-                        setResortFilter('');
-                      }}
-                      className={`flex min-h-[48px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150 ${
-                        selected
-                          ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
-                          : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
-                      }`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-semibold">{r.name}</div>
-                        <div className="truncate text-xs opacity-75">
-                          {r.region}, {r.country}
-                        </div>
-                      </div>
-                      <span className="tabular-nums ml-2 shrink-0 text-xs opacity-80">
-                        {formatElevation(r.summitElevationM, unitSystem)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
         </div>
 
-        {/* Top-Right: Compact Map Mode, Polarity, Mobile Downloads & SOS Cluster */}
-        <div className="pointer-events-auto flex shrink-0 items-center gap-1 md:rounded-2xl md:border md:border-[var(--color-border-whisper)] md:bg-[var(--color-bg-elevated)]/92 md:p-1 md:shadow-md md:backdrop-blur-md">
+        {/* Top-Right Pill: 3D/2D, Layers, SOS, Sign In / Account */}
+        <div className="pointer-events-auto relative flex shrink-0 items-center gap-0.5 md:gap-1 md:rounded-2xl md:border md:border-[var(--color-border-whisper)] md:bg-[var(--color-bg-elevated)]/92 md:p-1 md:shadow-md md:backdrop-blur-md">
           <button
             type="button"
             onClick={onToggle3D}
             aria-label={is3D ? 'Switch to 2D flat map' : 'Switch to 3D terrain relief'}
-            className={`flex min-h-[44px] min-w-[38px] items-center justify-center rounded-xl px-2 font-[var(--font-mono)] text-xs font-bold transition-colors duration-150 md:min-h-[46px] md:min-w-[46px] md:px-2.5 ${
+            className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl px-2 font-[var(--font-mono)] text-xs font-bold transition-colors duration-150 md:min-h-[46px] md:min-w-[46px] ${
               is3D
                 ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                 : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
@@ -192,138 +237,269 @@ export function TopBar({
 
           <button
             type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'light' ? 'Enable Storm Night mode' : 'Enable Daylight Glare mode'}
-            className="flex min-h-[44px] min-w-[38px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90 md:min-h-[46px] md:min-w-[46px]"
+            onClick={() => {
+              setLayersOpen((v) => !v);
+              setSearchOpen(false);
+            }}
+            aria-label="Map layers and units"
+            aria-expanded={layersOpen}
+            className={`flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold transition-colors duration-150 md:min-h-[46px] md:px-2.5 ${
+              layersOpen
+                ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] hover:opacity-90'
+            }`}
           >
-            {theme === 'light' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenDownloads}
-            aria-label="Get Android and iOS apps"
-            title="Get Apps"
-            className="hidden min-[380px]:flex min-h-[44px] min-w-[40px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90 md:min-h-[46px]"
-          >
-            <Smartphone className="h-4 w-4" />
-            <span className="hidden lg:inline">Get Apps</span>
+            <Layers className="h-4 w-4 shrink-0" />
+            <span className="hidden lg:inline">Layers</span>
           </button>
 
           <button
             type="button"
             onClick={onOpenSos}
             aria-label="Emergency SOS"
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-2 font-[var(--font-display)] text-xs font-bold tracking-wider text-[var(--color-ink-primary)] transition-colors duration-150 hover:bg-[var(--color-bg-canvas)] md:min-h-[46px] md:px-3"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-1.5 font-[var(--font-display)] text-xs font-bold tracking-wider text-[var(--color-ink-primary)] transition-colors duration-150 hover:bg-[var(--color-bg-canvas)] md:min-h-[46px] md:px-3"
           >
-            <span className="hidden h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--color-ops-alert)] min-[380px]:block" />
-            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-primary)]" />
-            <span>SOS</span>
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#B91C1C]" />
+            <span className="hidden min-[360px]:inline">SOS</span>
           </button>
+
+          {profile ? (
+            <button
+              type="button"
+              onClick={onOpenAccount}
+              aria-label={`Account @${profile.handle}`}
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90 md:min-h-[46px] md:px-2.5"
+            >
+              <span
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
+                style={{ backgroundColor: profile.avatar_color || '#1D5FA8' }}
+              >
+                {initials || 'A'}
+              </span>
+              <span className="hidden max-w-[100px] truncate sm:inline">@{profile.handle}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              aria-label="Sign in or create account"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-2 text-xs font-semibold text-[var(--color-action-primary-fg)] transition-opacity duration-150 hover:opacity-90 md:min-h-[46px] md:px-3"
+            >
+              <LogIn className="h-4 w-4 shrink-0" />
+              <span className="hidden sm:inline">Sign In</span>
+            </button>
+          )}
+
+          {/* Layers Popover */}
+          {layersOpen && (
+            <div className="absolute right-0 top-full z-40 mt-2 w-[min(92vw,300px)] rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-3 shadow-xl">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                  Basemap &amp; Layers
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setLayersOpen(false)}
+                  aria-label="Close layers menu"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--color-ink-muted)] hover:bg-[var(--color-bg-surface)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'topo', label: 'Winter Topo' },
+                    { id: 'satellite', label: 'Aerial Sat' },
+                    { id: 'night', label: 'Storm Night' },
+                  ] as const
+                ).map((mode) => {
+                  const selected = basemapMode === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => onChangeBasemapMode(mode.id)}
+                      className={`min-h-[44px] rounded-xl px-2 py-1.5 text-xs font-semibold transition-colors duration-150 ${
+                        selected
+                          ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                          : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
+                      }`}
+                    >
+                      {mode.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-3 space-y-2 border-t border-[var(--color-border-whisper)] pt-3">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showSlopeAngle}
+                  onClick={onToggleSlopeAngle}
+                  className="flex min-h-[44px] w-full items-center justify-between rounded-xl bg-[var(--color-bg-surface)] px-3 py-2 text-left text-xs font-semibold text-[var(--color-ink-primary)]"
+                >
+                  <span>Avalanche Slope 27°-45°+</span>
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                      showSlopeAngle
+                        ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                        : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-muted)]'
+                    }`}
+                  >
+                    {showSlopeAngle ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleUnitSystem}
+                  className="flex min-h-[44px] w-full items-center justify-between rounded-xl bg-[var(--color-bg-surface)] px-3 py-2 text-left text-xs font-semibold text-[var(--color-ink-primary)]"
+                >
+                  <span>Elevation &amp; Speed Units</span>
+                  <span className="rounded-md bg-[var(--color-bg-elevated)] px-2 py-0.5 text-[11px] font-bold text-[var(--color-ink-primary)]">
+                    {unitSystem === 'metric' ? 'Metric (m, km/h)' : 'Imperial (ft, mph)'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Anchored Top-Left Global Search Popover */}
+      {/* Global Search & 6-Continent Destination Popover */}
       {searchOpen && (
-        <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-2.5 shadow-xl">
-          <div className="flex items-center gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2">
-            <Search className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
-            <input
-              type="search"
-              autoFocus
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search lifts, pistes, friends, or huts..."
-              aria-label="Search lifts, pistes, friends, or mountain places"
-              className="w-full bg-transparent text-base text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)] focus:outline-none sm:text-sm"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-                className="flex h-9 w-9 items-center justify-center rounded-lg text-[var(--color-ink-muted)] hover:bg-[var(--color-bg-elevated)]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
+        <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-3 shadow-xl">
+          <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2">
+              <Search className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
+              <input
+                type="search"
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search any ski area, peak, or town..."
+                aria-label="Search any ski area, peak, or town"
+                className="w-full bg-transparent text-base text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)] focus:outline-none sm:text-sm"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="Clear search"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--color-ink-muted)] hover:bg-[var(--color-bg-elevated)]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleNearMe}
+              disabled={locating}
+              className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-ink-primary)] hover:opacity-90 disabled:opacity-60"
+            >
+              <LocateFixed className="h-4 w-4" />
+              <span>{locating ? 'GPS...' : 'Near Me'}</span>
+            </button>
           </div>
 
-          {searchQuery.trim().length > 0 && (
-            <div className="mt-2 max-h-64 space-y-1 overflow-y-auto">
-              {searchResults.members.map((m) => (
+          {geoError && (
+            <p className="mt-2 text-xs text-[#B91C1C]">{geoError}</p>
+          )}
+
+          {/* 6-Continent Quick Tabs */}
+          <div className="mt-2.5 flex gap-1 overflow-x-auto pb-1">
+            {CONTINENT_TABS.map((tab) => {
+              const selected = continentTab === tab;
+              return (
                 <button
-                  key={m.id}
+                  key={tab}
+                  type="button"
+                  onClick={() => setContinentTab(tab)}
+                  className={`min-h-[36px] shrink-0 rounded-lg px-2.5 text-xs font-semibold transition-colors duration-150 ${
+                    selected
+                      ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                      : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-muted)] hover:text-[var(--color-ink-primary)]'
+                  }`}
+                >
+                  {tab}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-2 max-h-72 space-y-1 overflow-y-auto">
+            {query.trim().length >= 2 && (
+              <div className="mb-2">
+                <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                  {searching ? 'Searching Earth...' : 'Global Ski Areas & Peaks'}
+                </div>
+                {globalResults.map((res) => (
+                  <button
+                    key={res.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectGlobalResult(res);
+                      setSearchOpen(false);
+                      setQuery('');
+                    }}
+                    className="flex min-h-[48px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm hover:bg-[var(--color-bg-surface)]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-semibold text-[var(--color-ink-primary)]">
+                        {res.name}
+                      </div>
+                      <div className="truncate text-xs text-[var(--color-ink-muted)]">
+                        {res.subtitle}
+                      </div>
+                    </div>
+                    {res.maxElevationM !== undefined && (
+                      <span className="tabular-nums ml-2 shrink-0 text-xs font-semibold text-[var(--color-ink-muted)]">
+                        {formatElevation(res.maxElevationM, unitSystem)}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+              World Destinations
+            </div>
+            {filteredDestinations.map((dest) => {
+              const selected = dest.id === activeMountain.id;
+              return (
+                <button
+                  key={dest.id}
                   type="button"
                   onClick={() => {
-                    onFocusLocation(m.lng, m.lat, 15);
-                    onSelectMember?.(m.id);
+                    onSelectDestination(dest);
                     setSearchOpen(false);
+                    setQuery('');
                   }}
-                  className="flex min-h-[48px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm hover:bg-[var(--color-bg-surface)]"
+                  className={`flex min-h-[48px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm transition-colors duration-150 ${
+                    selected
+                      ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                      : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
+                  }`}
                 >
-                  <div>
-                    <div className="font-semibold text-[var(--color-ink-primary)]">{m.name}</div>
-                    <div className="text-xs text-[var(--color-ink-muted)]">{m.heading.summary}</div>
-                  </div>
-                  <span className="tabular-nums text-xs text-[var(--color-ink-muted)]">Rider</span>
-                </button>
-              ))}
-
-              {searchResults.pois.map((poi) => (
-                <button
-                  key={poi.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectPoi(poi);
-                    onFocusLocation(poi.lng, poi.lat, 15);
-                    onRouteToNode(poi.nodeId);
-                    setSearchOpen(false);
-                  }}
-                  className="flex min-h-[48px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm hover:bg-[var(--color-bg-surface)]"
-                >
-                  <div>
-                    <div className="font-semibold text-[var(--color-ink-primary)]">{poi.name}</div>
-                    <div className="text-xs text-[var(--color-ink-muted)]">
-                      {poi.sector} · {formatElevation(poi.elevationM, unitSystem)}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-semibold">{dest.name}</div>
+                    <div className="truncate text-xs opacity-75">
+                      {dest.region}, {dest.country}
                     </div>
                   </div>
-                  <span className="text-xs font-semibold text-[var(--color-ink-primary)]">Route</span>
-                </button>
-              ))}
-
-              {searchResults.edges.map((edge) => (
-                <button
-                  key={edge.id}
-                  type="button"
-                  onClick={() => handleEdgeClick(edge)}
-                  className="flex min-h-[48px] w-full items-center justify-between rounded-xl px-3 py-2 text-left text-sm hover:bg-[var(--color-bg-surface)]"
-                >
-                  <div>
-                    <div className="font-semibold text-[var(--color-ink-primary)]">
-                      {edge.number && !edge.name.includes(`#${edge.number}`)
-                        ? `#${edge.number} ${edge.name}`
-                        : edge.name}
-                    </div>
-                    <div className="text-xs text-[var(--color-ink-muted)]">
-                      {edge.kind === 'lift' ? 'Lift' : 'Piste'} · {edge.sector}
-                    </div>
-                  </div>
-                  <span className="text-xs capitalize text-[var(--color-ink-muted)]">
-                    {edge.status.replace('_', ' ')}
+                  <span className="tabular-nums ml-2 shrink-0 text-xs opacity-80">
+                    {formatElevation(dest.summitElevationM, unitSystem)}
                   </span>
                 </button>
-              ))}
-
-              {searchResults.edges.length === 0 &&
-                searchResults.pois.length === 0 &&
-                searchResults.members.length === 0 && (
-                  <p className="px-3 py-4 text-center text-sm text-[var(--color-ink-muted)]">
-                    No matching lifts, pistes, riders, or places found.
-                  </p>
-                )}
-            </div>
-          )}
+              );
+            })}
+          </div>
         </div>
       )}
     </header>

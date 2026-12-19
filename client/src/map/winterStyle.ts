@@ -6,23 +6,46 @@ import type {
   StyleSpecification,
 } from 'maplibre-gl';
 import mlcontour from 'maplibre-contour';
+import { Protocol } from 'pmtiles';
 import type { ResortGraph } from '@alpinesync/core';
+import { registerSlopeAngleProtocol } from './slopeShader';
+
+export type BasemapMode = 'topo' | 'satellite' | 'night';
 
 export interface WinterStyleOptions {
   theme: 'light' | 'dark';
+  basemapMode?: BasemapMode;
   is3D?: boolean;
   unitSystem?: 'metric' | 'imperial';
   offlineMode?: boolean;
   showOnlineTerrain?: boolean;
+  showSlopeAngle?: boolean;
   graph?: ResortGraph;
 }
 
 const MAPTERHORN_DEM_TILES = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
 const OPENFREEMAP_PLANET_URL = 'https://tiles.openfreemap.org/planet';
 const OPENFREEMAP_GLYPHS_URL = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
+const OPENSKIMAP_TILES_URL =
+  'pmtiles://https://izpuakeqwhvwqoatjjxg.supabase.co/storage/v1/object/public/alpinesync-tiles/planet-ski.pmtiles';
+const ESRI_WORLD_IMAGERY_TILES =
+  'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 
 let sharedDemSource: InstanceType<typeof mlcontour.DemSource> | null = null;
 let protocolRegistered = false;
+let pmtilesProtocolRegistered = false;
+
+function ensurePmtilesProtocol(): void {
+  if (typeof window === 'undefined' || pmtilesProtocolRegistered) return;
+  try {
+    const pmtilesProtocol = new Protocol();
+    maplibregl.addProtocol('pmtiles', pmtilesProtocol.tile);
+    pmtilesProtocolRegistered = true;
+  } catch {
+    // Protocol may already be registered across hot reloads
+    pmtilesProtocolRegistered = true;
+  }
+}
 
 function getContourDemSource(): InstanceType<typeof mlcontour.DemSource> | null {
   if (typeof window === 'undefined') return null;
@@ -213,13 +236,17 @@ function buildSmoothOfflineBackdrop(graph?: ResortGraph): GeoJSON.FeatureCollect
  */
 export function buildWinterStyle({
   theme,
+  basemapMode = 'topo',
   is3D = true,
   unitSystem = 'metric',
   offlineMode = false,
   showOnlineTerrain = true,
+  showSlopeAngle = false,
   graph,
 }: WinterStyleOptions): StyleSpecification {
-  const palette = theme === 'dark' ? DARK_ALPINE : LIGHT_ALPINE;
+  const effectiveDark = basemapMode === 'night' || (basemapMode !== 'satellite' && theme === 'dark');
+  const palette = effectiveDark ? DARK_ALPINE : LIGHT_ALPINE;
+  const isSatellite = basemapMode === 'satellite';
   const useOnlineCartography = !offlineMode && showOnlineTerrain !== false;
 
   const sources: Record<string, SourceSpecification> = {};
@@ -260,11 +287,39 @@ export function buildWinterStyle({
     };
   }
 
-  // 1. OpenFreeMap global vector geography + separate terrain & hillshade 512px DEM sources
+  // 1. OpenFreeMap global vector geography + OpenSkiMap + 512px DEM sources + optional Satellite & Slope Angle
   sources['openmaptiles'] = {
     type: 'vector',
     url: OPENFREEMAP_PLANET_URL,
   };
+
+  ensurePmtilesProtocol();
+  sources['openskimap'] = {
+    type: 'vector',
+    url: OPENSKIMAP_TILES_URL,
+    attribution: '© OpenSkiMap.org · © OpenStreetMap contributors (ODbL)',
+  };
+
+  if (isSatellite) {
+    sources['esri-satellite'] = {
+      type: 'raster',
+      tiles: [ESRI_WORLD_IMAGERY_TILES],
+      tileSize: 256,
+      maxzoom: 18,
+      attribution: 'Esri, Maxar, Earthstar Geographics',
+    };
+  }
+
+  if (showSlopeAngle) {
+    registerSlopeAngleProtocol(maplibregl);
+    sources['slope-angle'] = {
+      type: 'raster',
+      tiles: ['slope-angle://{z}/{x}/{y}'],
+      tileSize: 256,
+      minzoom: 10,
+      maxzoom: 15,
+    };
+  }
 
   sources['terrain-dem'] = {
     type: 'raster-dem',
@@ -313,74 +368,86 @@ export function buildWinterStyle({
     };
   }
 
-  // 2. Real-world winter landcover (parks, conifer woods, glaciers, rock ridges, alpine villages)
-  layers.push(
-    {
-      id: 'base-park',
-      type: 'fill',
-      source: 'openmaptiles',
-      'source-layer': 'park',
+  // 2. Real-world winter landcover OR Esri World Imagery draped over 3D DEM
+  if (isSatellite) {
+    layers.push({
+      id: 'esri-satellite-imagery',
+      type: 'raster',
+      source: 'esri-satellite',
       paint: {
-        'fill-color': palette.parkFill,
-        'fill-opacity': 0.36,
+        'raster-opacity': 1,
+        'raster-contrast': 0.06,
       },
-    },
-    {
-      id: 'base-landcover-wood',
-      type: 'fill',
-      source: 'openmaptiles',
-      'source-layer': 'landcover',
-      filter: ['==', ['get', 'class'], 'wood'],
-      paint: {
-        'fill-color': palette.forestFill,
-        'fill-opacity': 0.56,
+    });
+  } else {
+    layers.push(
+      {
+        id: 'base-park',
+        type: 'fill',
+        source: 'openmaptiles',
+        'source-layer': 'park',
+        paint: {
+          'fill-color': palette.parkFill,
+          'fill-opacity': 0.36,
+        },
       },
-    },
-    {
-      id: 'base-landcover-rock',
-      type: 'fill',
-      source: 'openmaptiles',
-      'source-layer': 'landcover',
-      filter: ['in', ['get', 'class'], ['literal', ['rock', 'sand']]],
-      paint: {
-        'fill-color': palette.rockFill,
-        'fill-opacity': 0.55,
+      {
+        id: 'base-landcover-wood',
+        type: 'fill',
+        source: 'openmaptiles',
+        'source-layer': 'landcover',
+        filter: ['==', ['get', 'class'], 'wood'],
+        paint: {
+          'fill-color': palette.forestFill,
+          'fill-opacity': 0.56,
+        },
       },
-    },
-    {
-      id: 'base-landcover-glacier',
-      type: 'fill',
-      source: 'openmaptiles',
-      'source-layer': 'landcover',
-      filter: ['in', ['get', 'class'], ['literal', ['ice', 'glacier']]],
-      paint: {
-        'fill-color': palette.glacierFill,
-        'fill-opacity': 0.72,
+      {
+        id: 'base-landcover-rock',
+        type: 'fill',
+        source: 'openmaptiles',
+        'source-layer': 'landcover',
+        filter: ['in', ['get', 'class'], ['literal', ['rock', 'sand']]],
+        paint: {
+          'fill-color': palette.rockFill,
+          'fill-opacity': 0.55,
+        },
       },
-    },
-    {
-      id: 'base-landcover-glacier-outline',
-      type: 'line',
-      source: 'openmaptiles',
-      'source-layer': 'landcover',
-      filter: ['in', ['get', 'class'], ['literal', ['ice', 'glacier']]],
-      paint: {
-        'line-color': palette.glacierLine,
-        'line-width': 1,
+      {
+        id: 'base-landcover-glacier',
+        type: 'fill',
+        source: 'openmaptiles',
+        'source-layer': 'landcover',
+        filter: ['in', ['get', 'class'], ['literal', ['ice', 'glacier']]],
+        paint: {
+          'fill-color': palette.glacierFill,
+          'fill-opacity': 0.72,
+        },
       },
-    },
-    {
-      id: 'base-landuse-village',
-      type: 'fill',
-      source: 'openmaptiles',
-      'source-layer': 'landuse',
-      filter: ['in', ['get', 'class'], ['literal', ['residential', 'suburb', 'commercial', 'railway']]],
-      paint: {
-        'fill-color': palette.villageLanduse,
-        'fill-opacity': 0.65,
+      {
+        id: 'base-landcover-glacier-outline',
+        type: 'line',
+        source: 'openmaptiles',
+        'source-layer': 'landcover',
+        filter: ['in', ['get', 'class'], ['literal', ['ice', 'glacier']]],
+        paint: {
+          'line-color': palette.glacierLine,
+          'line-width': 1,
+        },
       },
-    },
-  );
+      {
+        id: 'base-landuse-village',
+        type: 'fill',
+        source: 'openmaptiles',
+        'source-layer': 'landuse',
+        filter: ['in', ['get', 'class'], ['literal', ['residential', 'suburb', 'commercial', 'railway']]],
+        paint: {
+          'fill-color': palette.villageLanduse,
+          'fill-opacity': 0.65,
+        },
+      },
+    );
+  }
 
   // 3. Sculpted 3D Alpine Snowpack Hillshade
   layers.push({
@@ -390,12 +457,27 @@ export function buildWinterStyle({
     paint: {
       'hillshade-illumination-direction': 315,
       'hillshade-illumination-anchor': 'map',
-      'hillshade-exaggeration': theme === 'dark' ? 0.48 : 0.58,
+      'hillshade-exaggeration': isSatellite ? 0.24 : effectiveDark ? 0.48 : 0.58,
       'hillshade-shadow-color': palette.hillshadeShadow,
       'hillshade-highlight-color': palette.hillshadeHighlight,
       'hillshade-accent-color': palette.hillshadeAccent,
     },
   });
+
+  // 3b. Avalanche Slope-Angle (27 deg - 45+ deg) DEM Shader right above hillshade/satellite and below runs/lifts
+  if (showSlopeAngle) {
+    layers.push({
+      id: 'slope-angle-overlay',
+      type: 'raster',
+      source: 'slope-angle',
+      minzoom: 10,
+      maxzoom: 15,
+      paint: {
+        'raster-opacity': 0.92,
+        'raster-fade-duration': 150,
+      },
+    });
+  }
 
   // 4. Real Topographic Contour Lines & Elevation Numerals
   if (contourDem) {
@@ -643,9 +725,333 @@ export function buildWinterStyle({
     },
   );
 
+  // 7. Global OpenSkiMap Vector Layers (Runs, Lifts, Spots, Ski Areas)
+  const runDifficultyColor: maplibregl.ExpressionSpecification = [
+    'match',
+    ['coalesce', ['get', 'difficulty'], ''],
+    'novice',
+    '#18794E',
+    'easy',
+    '#1862B8',
+    'intermediate',
+    '#CE2D24',
+    'advanced',
+    '#141618',
+    'expert',
+    '#090B0E',
+    'extreme',
+    '#090B0E',
+    'freeride',
+    '#C2850A',
+    '#1862B8',
+  ];
+
+  const runCasingColor =
+    effectiveDark || isSatellite ? 'rgba(248, 250, 252, 0.88)' : 'rgba(255, 255, 255, 0.94)';
+
+  const isNordicFilter: maplibregl.FilterSpecification = [
+    'in',
+    'nordic',
+    ['coalesce', ['get', 'uses'], ''],
+  ];
+  const isSkitourFilter: maplibregl.FilterSpecification = [
+    'in',
+    'skitour',
+    ['coalesce', ['get', 'uses'], ''],
+  ];
+  const isUngroomedFilter: maplibregl.FilterSpecification = [
+    'all',
+    ['!', isNordicFilter],
+    ['!', isSkitourFilter],
+    [
+      'any',
+      ['==', ['get', 'grooming'], 'backcountry'],
+      ['==', ['get', 'difficulty'], 'freeride'],
+    ],
+  ];
+  const isDownhillFilter: maplibregl.FilterSpecification = [
+    'all',
+    ['!', isNordicFilter],
+    ['!', isSkitourFilter],
+    ['!', isUngroomedFilter],
+  ];
+
+  layers.push(
+    {
+      id: 'osm-runs-casing',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 10.5,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': runCasingColor,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 3.2, 14.5, 6.4],
+        'line-opacity': 0.9,
+      },
+    },
+    {
+      id: 'osm-runs-downhill',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 10.5,
+      filter: isDownhillFilter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': runDifficultyColor,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 1.8, 14.5, 3.8],
+        'line-opacity': 0.96,
+      },
+    },
+    {
+      id: 'osm-runs-ungroomed',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 10.5,
+      filter: isUngroomedFilter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': runDifficultyColor,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 1.8, 14.5, 3.6],
+        'line-dasharray': [2.2, 1.6],
+        'line-opacity': 0.94,
+      },
+    },
+    {
+      id: 'osm-runs-skitour',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 10.5,
+      filter: isSkitourFilter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#C2850A',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 1.6, 14.5, 3.2],
+        'line-dasharray': [3, 2],
+        'line-opacity': 0.92,
+      },
+    },
+    {
+      id: 'osm-runs-nordic',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 10.5,
+      filter: isNordicFilter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#0F766E',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 1.4, 14.5, 2.8],
+        'line-dasharray': [1.6, 1.4],
+        'line-opacity': 0.9,
+      },
+    },
+    {
+      id: 'osm-runs-arrows',
+      type: 'symbol',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 12,
+      filter: isDownhillFilter,
+      layout: {
+        'symbol-placement': 'line',
+        'symbol-spacing': 150,
+        'symbol-sort-key': 20,
+        'text-field': '▸',
+        'text-font': ['Noto Sans Bold'],
+        'text-size': 12.5,
+        'text-keep-upright': false,
+        'text-rotation-alignment': 'map',
+        'text-padding': 4,
+      },
+      paint: {
+        'text-color': runDifficultyColor,
+        'text-halo-color': palette.haloColor,
+        'text-halo-width': 1.5,
+      },
+    },
+    {
+      id: 'osm-runs-labels',
+      type: 'symbol',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 11.4,
+      filter: ['any', ['has', 'name'], ['has', 'ref']],
+      layout: {
+        'symbol-placement': 'line',
+        'symbol-spacing': 260,
+        'symbol-sort-key': 15,
+        'text-field': ['coalesce', ['get', 'name'], ['get', 'ref'], ''],
+        'text-font': ['Noto Sans Bold'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 11.4, 10, 15, 12.2],
+        'text-max-angle': 35,
+        'text-padding': 8,
+      },
+      paint: {
+        'text-color': effectiveDark || isSatellite ? '#F8FAFC' : '#0F172A',
+        'text-halo-color': effectiveDark || isSatellite ? 'rgba(10, 16, 26, 0.94)' : 'rgba(255, 255, 255, 0.95)',
+        'text-halo-width': 2.2,
+      },
+    },
+    {
+      id: 'osm-runs-hit',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 10.5,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#000000',
+        'line-width': 16,
+        'line-opacity': 0.005,
+      },
+    },
+    {
+      id: 'osm-lifts-casing',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'lifts',
+      minzoom: 10.5,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': effectiveDark ? 'rgba(12, 18, 28, 0.9)' : 'rgba(255, 255, 255, 0.92)',
+        'line-width': 4.4,
+      },
+    },
+    {
+      id: 'osm-lifts-line',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'lifts',
+      minzoom: 10.5,
+      layout: { 'line-cap': 'butt', 'line-join': 'round' },
+      paint: {
+        'line-color': effectiveDark || isSatellite ? '#F8FAFC' : '#1E293B',
+        'line-width': 2.2,
+        'line-dasharray': [3, 1.5],
+      },
+    },
+    {
+      id: 'osm-lifts-labels',
+      type: 'symbol',
+      source: 'openskimap',
+      'source-layer': 'lifts',
+      minzoom: 11.4,
+      filter: ['any', ['has', 'name_and_type'], ['has', 'name']],
+      layout: {
+        'symbol-placement': 'line',
+        'symbol-spacing': 280,
+        'symbol-sort-key': 12,
+        'text-field': ['coalesce', ['get', 'name_and_type'], ['get', 'name'], ''],
+        'text-font': ['Noto Sans Bold'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 11.4, 10, 15, 11.8],
+        'text-max-angle': 30,
+        'text-padding': 10,
+      },
+      paint: {
+        'text-color': effectiveDark || isSatellite ? '#E2E8F0' : '#0F172A',
+        'text-halo-color': effectiveDark || isSatellite ? 'rgba(10, 16, 26, 0.94)' : 'rgba(255, 255, 255, 0.95)',
+        'text-halo-width': 2.2,
+      },
+    },
+    {
+      id: 'osm-lifts-hit',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'lifts',
+      minzoom: 10.5,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#000000',
+        'line-width': 16,
+        'line-opacity': 0.005,
+      },
+    },
+    {
+      id: 'osm-spots-avalanche',
+      type: 'circle',
+      source: 'openskimap',
+      'source-layer': 'spots',
+      minzoom: 11.5,
+      filter: [
+        'in',
+        'avalanche_transceiver',
+        ['to-string', ['coalesce', ['get', 'spot_type'], ['get', 'type'], '']],
+      ],
+      paint: {
+        'circle-radius': 6.5,
+        'circle-color': '#DC2626',
+        'circle-stroke-color': '#FFFFFF',
+        'circle-stroke-width': 2,
+      },
+    },
+    {
+      id: 'osm-spots-halfpipe',
+      type: 'circle',
+      source: 'openskimap',
+      'source-layer': 'spots',
+      minzoom: 11.5,
+      filter: ['==', ['coalesce', ['get', 'spot_type'], ['get', 'type']], 'halfpipe'],
+      paint: {
+        'circle-radius': 6,
+        'circle-color': '#2563EB',
+        'circle-stroke-color': '#FFFFFF',
+        'circle-stroke-width': 2,
+      },
+    },
+    {
+      id: 'osm-skiareas-circle',
+      type: 'circle',
+      source: 'openskimap',
+      'source-layer': 'skiareas',
+      minzoom: 3,
+      maxzoom: 12.2,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 4.2, 8, 6.2, 12, 8],
+        'circle-color': '#1862B8',
+        'circle-stroke-color': '#FFFFFF',
+        'circle-stroke-width': 1.8,
+        'circle-opacity': 0.92,
+      },
+    },
+    {
+      id: 'osm-skiareas-label',
+      type: 'symbol',
+      source: 'openskimap',
+      'source-layer': 'skiareas',
+      minzoom: 5.5,
+      maxzoom: 12.2,
+      filter: ['has', 'name'],
+      layout: {
+        'symbol-sort-key': 5,
+        'text-field': ['get', 'name'],
+        'text-font': ['Noto Sans Bold'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 6, 10.5, 11, 12.5],
+        'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+        'text-radial-offset': 0.75,
+        'text-padding': 6,
+        'text-max-width': 10,
+      },
+      paint: {
+        'text-color': effectiveDark || isSatellite ? '#F8FAFC' : '#0F172A',
+        'text-halo-color': effectiveDark || isSatellite ? 'rgba(10, 16, 26, 0.94)' : 'rgba(255, 255, 255, 0.95)',
+        'text-halo-width': 2.1,
+      },
+    },
+  );
+
+  const styleName = isSatellite
+    ? 'AlpineSync 3D Satellite'
+    : effectiveDark
+      ? 'AlpineSync 3D Storm Night'
+      : 'AlpineSync 3D Daylight Relief';
+
   return {
     version: 8,
-    name: theme === 'dark' ? 'AlpineSync 3D Storm Night' : 'AlpineSync 3D Daylight Relief',
+    name: styleName,
     glyphs: OPENFREEMAP_GLYPHS_URL,
     sources,
     layers,

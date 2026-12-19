@@ -5,7 +5,6 @@ import {
   type OpsStatus,
 } from '@alpinesync/core';
 import type { AlpineStore } from '../db.js';
-import type { MountainSimulator } from '../simulator.js';
 import { computeWaitEstimates, safeGetResortGraph } from '../snapshot.js';
 import type { AlpineWsHub } from '../ws.js';
 
@@ -19,7 +18,6 @@ const VALID_OPS_STATUSES = new Set<OpsStatus>([
 export function createOpsRouter(
   db: AlpineStore,
   wsHub?: AlpineWsHub,
-  simulator?: MountainSimulator,
 ): Router {
   const router = Router();
 
@@ -100,31 +98,9 @@ export function createOpsRouter(
     });
   });
 
-  router.post('/ops/simulator', (req, res) => {
-    if (!simulator) {
-      res.status(503).json({ error: 'Simulator not attached' });
-      return;
-    }
-
-    const body = (req.body ?? {}) as {
-      enabled?: boolean;
-      tick?: boolean;
-      incident?: boolean;
-    };
-
-    if (typeof body.enabled === 'boolean') {
-      simulator.setEnabled(body.enabled);
-    }
-
-    const members = body.tick ? simulator.tick() : undefined;
-    const incident = body.incident
-      ? simulator.triggerDefaultWindHold()
-      : undefined;
-
+  router.post('/ops/simulator', (_req, res) => {
     res.json({
-      enabled: simulator.isEnabled(),
-      ...(members ? { members } : {}),
-      ...(incident ? { incident } : {}),
+      enabled: false,
     });
   });
 

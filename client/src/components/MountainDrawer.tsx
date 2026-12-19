@@ -1,176 +1,420 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Clock,
   CloudSnow,
   Download,
-  Eye,
+  ExternalLink,
   HardDrive,
-  MapPin,
   Mountain,
-  Navigation,
-  Phone,
-  ShieldAlert,
+  Play,
+  Radio,
   Smartphone,
+  Square,
   Trash2,
-  Utensils,
   Wind,
   X,
 } from 'lucide-react';
-import type {
-  DietaryTag,
-  LiftWaitEstimate,
-  MountainPoi,
-  OpsStatus,
-  ResortGraph,
-  ResortSummary,
+import {
+  classifyActivityState,
+  summarizeRunTrack,
+  type TrackPoint,
 } from '@alpinesync/core';
-import type { InstalledPackMeta } from '../offline/packStore';
+import type { AlpineProfile } from '../lib/authService';
+import { downloadGpxFile } from '../lib/gpxExport';
 import {
-  getOpsDotClass,
-  getOpsLabel,
-  getPoiKindLabel,
-  getWaitDotClass,
-} from '../lib/pisteStyles';
+  fetchMountainWeatherWithStatus,
+  type MountainWeatherReport,
+} from '../lib/openMeteoService';
 import {
+  deleteRun,
+  listLiftReports,
+  listRuns,
+  postLiftReport,
+  saveRun,
+  subscribeToLiftReports,
+  type LiftReportRow,
+} from '../lib/socialService';
+import {
+  formatDistance,
   formatElevation,
   formatSnow,
   formatSpeed,
   formatTemp,
   type UnitSystem,
 } from '../lib/units';
-import { AlpineWebcamSvg } from './AlpineWebcamSvg';
+import type { OsmTopologyEdge } from '../map/liveOsmRouter';
+import { RunProfileSparkline } from './RunProfileSparkline';
+import type { ActiveMountainInfo } from './TopBar';
 
-type PlaceCategory = 'all' | 'dining' | 'restrooms' | 'sightseeing' | 'patrol';
+interface RecordedRunItem {
+  id: string;
+  mountainName: string;
+  startedAtMs: number;
+  endedAtMs: number;
+  verticalM: number;
+  distanceM: number;
+  topSpeedKmh: number;
+  runsCount: number;
+  liftsCount: number;
+  track: TrackPoint[];
+  source: 'cloud' | 'local';
+}
+
+const GUEST_RUNS_KEY = 'alpinesync:guest_runs_v1';
+
+function loadGuestRuns(): RecordedRunItem[] {
+  try {
+    const raw = window.localStorage.getItem(GUEST_RUNS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveGuestRuns(runs: RecordedRunItem[]): void {
+  try {
+    window.localStorage.setItem(GUEST_RUNS_KEY, JSON.stringify(runs.slice(0, 30)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function haversineM(lng1: number, lat1: number, lng2: number, lat2: number): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6_371_000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 interface MountainDrawerProps {
   open: boolean;
-  graph: ResortGraph;
+  activeMountain: ActiveMountainInfo;
   unitSystem: UnitSystem;
-  resorts: ResortSummary[];
-  waitEstimates: Record<string, LiftWaitEstimate>;
-  opsOverrides: Record<string, OpsStatus>;
-  installedPacks: InstalledPackMeta[];
-  storageBytes: number;
+  profile: AlpineProfile | null;
   offlineMode: boolean;
-  clockTestActive: boolean;
-  activeAlertsCount: number;
+  osmEdges: OsmTopologyEdge[];
   onClose: () => void;
   onToggleUnits: () => void;
-  onToggleClockTest: () => void;
-  onSimulateWindHold: (edgeId: string, nextStatus: OpsStatus) => Promise<void>;
-  onSubmitWaitSample: (liftId: string, dwellSec: number) => Promise<void>;
-  onRouteToNode: (nodeId: string) => void;
-  onSelectPoi: (poi: MountainPoi) => void;
-  onMeetAtPoi: (poi: MountainPoi) => void;
-  onDownloadPack: (resortId: string) => Promise<void>;
-  onDeletePack: (resortId: string) => Promise<void>;
   onToggleOfflineMode: () => void;
   onOpenDownloads: () => void;
+  onOpenAuth: () => void;
+  onReplayTrackChange?: (track: TrackPoint[] | null, activeIndex: number) => void;
+  onWeatherChange?: (weather: MountainWeatherReport | null) => void;
 }
 
 export function MountainDrawer({
   open,
-  graph,
+  activeMountain,
   unitSystem,
-  resorts,
-  waitEstimates,
-  opsOverrides,
-  installedPacks,
-  storageBytes,
+  profile,
   offlineMode,
-  clockTestActive,
-  activeAlertsCount,
+  osmEdges,
   onClose,
   onToggleUnits,
-  onToggleClockTest,
-  onSimulateWindHold,
-  onSubmitWaitSample,
-  onRouteToNode,
-  onSelectPoi,
-  onMeetAtPoi,
-  onDownloadPack,
-  onDeletePack,
   onToggleOfflineMode,
   onOpenDownloads,
+  onOpenAuth,
+  onReplayTrackChange,
+  onWeatherChange,
 }: MountainDrawerProps) {
-  const [subTab, setSubTab] = useState<'ops' | 'weather' | 'places' | 'offline'>('ops');
-  const [selectedLiftId, setSelectedLiftId] = useState(
-    () => graph.edges.find((e) => e.kind === 'lift')?.id ?? '',
-  );
-  const [dwellMinutes, setDwellMinutes] = useState(6);
-  const [submittingWait, setSubmittingWait] = useState(false);
+  const [subTab, setSubTab] = useState<'weather' | 'runs' | 'offline'>('weather');
 
-  const [placeCategory, setPlaceCategory] = useState<PlaceCategory>('all');
-  const [dietaryFilters, setDietaryFilters] = useState<DietaryTag[]>([]);
-  const [openNowOnly, setOpenNowOnly] = useState(false);
-  const [packBusyId, setPackBusyId] = useState<string | null>(null);
+  // Weather state
+  const [weather, setWeather] = useState<MountainWeatherReport | null>(null);
+  const [weatherError, setWeatherError] = useState<string | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
 
-  const lifts = useMemo(() => graph.edges.filter((e) => e.kind === 'lift'), [graph.edges]);
+  // Live Trail & Queue Reports state
+  const [reports, setReports] = useState<LiftReportRow[]>([]);
+  const [reportsLoading, setReportsLoading] = useState(false);
+  const [reportFeatureName, setReportFeatureName] = useState('');
+  const [reportStatus, setReportStatus] = useState<'open' | 'wind_hold' | 'closed' | 'grooming'>('open');
+  const [reportWaitMin, setReportWaitMin] = useState(5);
+  const [submittingReport, setSubmittingReport] = useState(false);
+  const [reportFeedback, setReportFeedback] = useState<string | null>(null);
 
-  const filteredPois = useMemo(() => {
-    return graph.pois.filter((poi) => {
-      if (placeCategory === 'dining' && poi.kind !== 'restaurant') return false;
-      if (placeCategory === 'restrooms' && poi.kind !== 'restroom') return false;
-      if (
-        placeCategory === 'sightseeing' &&
-        !poi.pedestrianAccessible &&
-        poi.kind !== 'viewpoint'
-      ) {
-        return false;
-      }
-      if (placeCategory === 'patrol' && poi.kind !== 'patrol') return false;
-      if (openNowOnly && !poi.isOpenNow) return false;
+  // GPS Run Log state
+  const [recording, setRecording] = useState(false);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [liveTrack, setLiveTrack] = useState<TrackPoint[]>([]);
+  const [savedRuns, setSavedRuns] = useState<RecordedRunItem[]>([]);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [scrubIndex, setScrubIndex] = useState(0);
+  const watchIdRef = useRef<number | null>(null);
 
-      if (dietaryFilters.length > 0) {
-        if (poi.kind !== 'restaurant') return false;
-        for (const tag of dietaryFilters) {
-          if (!poi.dietaryTags.includes(tag)) return false;
-        }
-      }
-      return true;
-    });
-  }, [graph.pois, placeCategory, dietaryFilters, openNowOnly]);
+  const [lng, lat] = activeMountain.center;
 
-  if (!open) return null;
-
-  const selectCategory = (cat: PlaceCategory) => {
-    setPlaceCategory(cat);
-    if (cat === 'restrooms' || cat === 'patrol') {
-      setDietaryFilters([]);
-    }
+  // Fetch real Open-Meteo weather
+  const loadWeather = async () => {
+    setWeatherLoading(true);
+    setWeatherError(null);
+    const res = await fetchMountainWeatherWithStatus(
+      lat,
+      lng,
+      activeMountain.baseElevationM,
+      activeMountain.summitElevationM,
+    );
+    setWeather(res.data);
+    setWeatherError(res.error);
+    setWeatherLoading(false);
+    onWeatherChange?.(res.data);
   };
 
-  const toggleDietary = (tag: DietaryTag) => {
-    if (placeCategory === 'restrooms' || placeCategory === 'patrol') {
-      setPlaceCategory('dining');
+  useEffect(() => {
+    if (!open) return;
+    void loadWeather();
+  }, [open, lat, lng, activeMountain.baseElevationM, activeMountain.summitElevationM]);
+
+  // Fetch & subscribe to real Supabase lift/trail reports
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setReportsLoading(true);
+    void listLiftReports(activeMountain.name)
+      .then((rows) => {
+        if (!cancelled) setReports(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setReports([]);
+      })
+      .finally(() => {
+        if (!cancelled) setReportsLoading(false);
+      });
+
+    const unsubscribe = subscribeToLiftReports(activeMountain.name, (newRow) => {
+      setReports((prev) => [newRow, ...prev.filter((r) => r.id !== newRow.id)]);
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [open, activeMountain.name]);
+
+  // Load saved runs (cloud if signed in, localStorage if guest — 0 fake runs)
+  useEffect(() => {
+    if (!open) return;
+    if (!profile) {
+      const local = loadGuestRuns();
+      setSavedRuns(local);
+      if (local.length > 0 && !selectedRunId) setSelectedRunId(local[0].id);
+      return;
     }
-    setDietaryFilters((prev) =>
-      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag],
+    let cancelled = false;
+    void listRuns()
+      .then((rows) => {
+        if (cancelled) return;
+        const mapped: RecordedRunItem[] = rows.map((r) => ({
+          id: r.id,
+          mountainName: r.mountain_name,
+          startedAtMs: r.started_at ? Date.parse(r.started_at) : Date.parse(r.created_at),
+          endedAtMs: r.ended_at ? Date.parse(r.ended_at) : Date.parse(r.created_at),
+          verticalM: r.vertical_m ?? 0,
+          distanceM: r.distance_m ?? 0,
+          topSpeedKmh: r.top_speed_kmh ?? 0,
+          runsCount: r.runs_count ?? 0,
+          liftsCount: r.lifts_count ?? 0,
+          track: Array.isArray(r.track_json) ? (r.track_json as TrackPoint[]) : [],
+          source: 'cloud',
+        }));
+        setSavedRuns(mapped);
+        if (mapped.length > 0) setSelectedRunId((prev) => prev ?? mapped[0].id);
+      })
+      .catch(() => {
+        if (!cancelled) setSavedRuns(loadGuestRuns());
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, profile?.id]);
+
+  // Cleanup geolocation watch on unmount
+  useEffect(() => {
+    return () => {
+      if (watchIdRef.current !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+    };
+  }, []);
+
+  const selectedRun = useMemo(
+    () => savedRuns.find((r) => r.id === selectedRunId) ?? savedRuns[0] ?? null,
+    [savedRuns, selectedRunId],
+  );
+
+  const activeReplayTrack = recording ? liveTrack : selectedRun?.track ?? null;
+
+  useEffect(() => {
+    onReplayTrackChange?.(activeReplayTrack, scrubIndex);
+  }, [activeReplayTrack, scrubIndex]);
+
+  const liveSummary = useMemo(() => summarizeRunTrack(liveTrack), [liveTrack]);
+
+  const startRecording = () => {
+    if (!navigator.geolocation) {
+      setGpsError('GPS geolocation is not available in this browser.');
+      return;
+    }
+    setGpsError(null);
+    setLiveTrack([]);
+    setRecording(true);
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (pos) => {
+        const now = Date.now();
+        setLiveTrack((prev) => {
+          const prevPt = prev[prev.length - 1];
+          const elev =
+            typeof pos.coords.altitude === 'number' && Number.isFinite(pos.coords.altitude)
+              ? Math.round(pos.coords.altitude)
+              : prevPt?.elevationM ?? activeMountain.baseElevationM;
+          let speedKmh =
+            typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed)
+              ? Math.max(0, Math.round(pos.coords.speed * 3.6))
+              : 0;
+          if (!speedKmh && prevPt) {
+            const dtSec = Math.max(1, (now - prevPt.timestampMs) / 1000);
+            const dist = haversineM(prevPt.lng, prevPt.lat, pos.coords.longitude, pos.coords.latitude);
+            speedKmh = Math.round((dist / dtSec) * 3.6);
+          }
+          const elevDelta = prevPt ? elev - prevPt.elevationM : 0;
+          const state = classifyActivityState(speedKmh, elevDelta, false);
+          const nextPt: TrackPoint = {
+            lng: pos.coords.longitude,
+            lat: pos.coords.latitude,
+            elevationM: elev,
+            speedKmh,
+            bearingDeg:
+              typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
+                ? Math.round(pos.coords.heading)
+                : prevPt?.bearingDeg ?? 0,
+            state,
+            timestampMs: now,
+          };
+          return [...prev, nextPt];
+        });
+      },
+      (err) => {
+        setGpsError(err.message || 'Unable to acquire GPS fix.');
+      },
+      { enableHighAccuracy: true, maximumAge: 2000, timeout: 10000 },
     );
   };
 
-  const handleLogWait = async (e: React.FormEvent) => {
+  const stopAndSaveRecording = async () => {
+    if (watchIdRef.current !== null && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setRecording(false);
+    if (liveTrack.length === 0) return;
+
+    const summary = summarizeRunTrack(liveTrack);
+    const startedAtMs = liveTrack[0].timestampMs;
+    const endedAtMs = liveTrack[liveTrack.length - 1].timestampMs;
+
+    if (profile) {
+      try {
+        const saved = await saveRun({
+          mountainName: activeMountain.name,
+          startedAt: new Date(startedAtMs).toISOString(),
+          endedAt: new Date(endedAtMs).toISOString(),
+          verticalM: summary.verticalM,
+          distanceM: summary.distanceM,
+          topSpeedKmh: summary.topSpeedKmh,
+          runsCount: summary.runsCount,
+          liftsCount: summary.liftsCount,
+          trackJson: liveTrack,
+        });
+        const item: RecordedRunItem = {
+          id: saved.id,
+          mountainName: saved.mountain_name,
+          startedAtMs,
+          endedAtMs,
+          verticalM: summary.verticalM,
+          distanceM: summary.distanceM,
+          topSpeedKmh: summary.topSpeedKmh,
+          runsCount: summary.runsCount,
+          liftsCount: summary.liftsCount,
+          track: liveTrack,
+          source: 'cloud',
+        };
+        setSavedRuns((prev) => [item, ...prev]);
+        setSelectedRunId(item.id);
+        setScrubIndex(0);
+        return;
+      } catch {
+        // Fallback to local save if offline
+      }
+    }
+
+    const localItem: RecordedRunItem = {
+      id: `local-${Date.now()}`,
+      mountainName: activeMountain.name,
+      startedAtMs,
+      endedAtMs,
+      verticalM: summary.verticalM,
+      distanceM: summary.distanceM,
+      topSpeedKmh: summary.topSpeedKmh,
+      runsCount: summary.runsCount,
+      liftsCount: summary.liftsCount,
+      track: liveTrack,
+      source: 'local',
+    };
+    const nextLocal = [localItem, ...loadGuestRuns()];
+    saveGuestRuns(nextLocal);
+    setSavedRuns((prev) => [localItem, ...prev]);
+    setSelectedRunId(localItem.id);
+    setScrubIndex(0);
+  };
+
+  const handleDeleteRun = async (run: RecordedRunItem) => {
+    if (run.source === 'cloud' && profile) {
+      await deleteRun(run.id).catch(() => false);
+    } else {
+      const next = loadGuestRuns().filter((r) => r.id !== run.id);
+      saveGuestRuns(next);
+    }
+    setSavedRuns((prev) => prev.filter((r) => r.id !== run.id));
+    if (selectedRunId === run.id) setSelectedRunId(null);
+  };
+
+  const handleSubmitReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    const targetLift = selectedLiftId || lifts[0]?.id;
-    if (!targetLift) return;
-    setSubmittingWait(true);
+    const name = reportFeatureName.trim() || osmEdges[0]?.name || `${activeMountain.name} Base Lift`;
+    setSubmittingReport(true);
+    setReportFeedback(null);
     try {
-      await onSubmitWaitSample(targetLift, dwellMinutes * 60);
+      const matched = osmEdges.find((edge) => edge.name === name);
+      const created = await postLiftReport({
+        mountainArea: activeMountain.name,
+        featureId: matched?.featureId ?? name.toLowerCase().replace(/\s+/g, '-'),
+        featureName: name,
+        status: reportStatus,
+        waitMinutes: reportWaitMin,
+      });
+      setReports((prev) => [created, ...prev.filter((r) => r.id !== created.id)]);
+      setReportFeatureName('');
+      setReportFeedback('Report published live.');
+    } catch (err) {
+      setReportFeedback(err instanceof Error ? err.message : 'Unable to post report.');
     } finally {
-      setSubmittingWait(false);
+      setSubmittingReport(false);
     }
   };
 
-  const primaryWindHoldTarget = lifts[1] ?? lifts[0];
-  const currentTargetStatus = primaryWindHoldTarget
-    ? opsOverrides[primaryWindHoldTarget.id] ?? primaryWindHoldTarget.status
-    : 'open';
+  if (!open) return null;
 
-  const installedIds = new Set(installedPacks.map((p) => p.resortId));
+  const uniqueFeatureNames = Array.from(
+    new Set(osmEdges.map((e) => e.name).filter((n) => n && n !== 'Unnamed')),
+  ).slice(0, 40);
 
   return (
     <aside
-      aria-label="Mountain operations, weather, places, and offline packs"
+      aria-label="Mountain live weather, GPS run log, and offline apps"
       className="pointer-events-auto fixed inset-x-2 bottom-[4.55rem] z-30 mx-auto max-h-[46vh] max-w-lg overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-xl backdrop-blur-md lg:inset-x-auto lg:bottom-[4.75rem] lg:left-4 lg:top-[4.5rem] lg:mx-0 lg:max-h-none lg:w-[372px]"
     >
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -178,11 +422,11 @@ export function MountainDrawer({
           <Mountain className="h-5 w-5 shrink-0 text-[var(--color-ink-muted)]" />
           <div className="min-w-0">
             <h2 className="truncate font-[var(--font-display)] text-2xl font-bold leading-none text-[var(--color-ink-primary)]">
-              {graph.summary.name}
+              {activeMountain.name}
             </h2>
             <p className="tabular-nums mt-0.5 text-xs text-[var(--color-ink-muted)]">
-              {formatElevation(graph.summary.baseElevationM, unitSystem)} to{' '}
-              {formatElevation(graph.summary.summitElevationM, unitSystem)}
+              {formatElevation(activeMountain.baseElevationM, unitSystem)} to{' '}
+              {formatElevation(activeMountain.summitElevationM, unitSystem)}
             </p>
           </div>
         </div>
@@ -191,12 +435,10 @@ export function MountainDrawer({
           <button
             type="button"
             onClick={onToggleUnits}
-            aria-label={`Switch to ${unitSystem === 'metric' ? 'imperial (ft)' : 'metric (m)'} units`}
-            className="touch-target rounded-xl bg-[var(--color-bg-surface)] px-3 font-[var(--font-mono)] text-xs font-bold text-[var(--color-ink-primary)]"
+            className="min-h-[44px] rounded-xl bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
           >
-            {unitSystem === 'metric' ? 'm / km' : 'ft / mi'}
+            {unitSystem === 'metric' ? 'm / km/h' : 'ft / mph'}
           </button>
-
           <button
             type="button"
             onClick={onClose}
@@ -208,45 +450,25 @@ export function MountainDrawer({
         </div>
       </div>
 
-      <button
-        type="button"
-        onClick={onOpenDownloads}
-        className="mb-3 flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3.5 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--color-bg-canvas)]"
-      >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]">
-            <Smartphone className="h-4 w-4" />
-          </span>
-          <div className="min-w-0">
-            <div className="truncate text-xs font-semibold text-[var(--color-ink-primary)]">
-              Get Android &amp; iOS Apps
-            </div>
-            <div className="truncate text-[11px] text-[var(--color-ink-muted)]">
-              Native APK, ARM64 IPA, and Safari profile
-            </div>
-          </div>
-        </div>
-        <Download className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
-      </button>
-
-      {/* Sub-navigation */}
-      <div className="mb-3 grid grid-cols-4 gap-1 rounded-xl bg-[var(--color-bg-surface)] p-1">
-        {[
-          { id: 'ops' as const, label: 'Ops' },
-          { id: 'weather' as const, label: 'Weather' },
-          { id: 'places' as const, label: 'Places' },
-          { id: 'offline' as const, label: 'Offline' },
-        ].map((tab) => {
-          const active = subTab === tab.id;
+      {/* 3 Clean Tabs */}
+      <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-[var(--color-bg-surface)] p-1">
+        {(
+          [
+            { id: 'weather', label: 'Live Weather' },
+            { id: 'runs', label: 'GPS Run Log' },
+            { id: 'offline', label: 'Offline & Apps' },
+          ] as const
+        ).map((tab) => {
+          const selected = subTab === tab.id;
           return (
             <button
               key={tab.id}
               type="button"
               onClick={() => setSubTab(tab.id)}
-              className={`touch-target rounded-lg px-2 text-xs font-semibold transition-colors duration-150 ${
-                active
+              className={`min-h-[44px] rounded-lg px-2 text-xs font-semibold transition-colors duration-150 ${
+                selected
                   ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
-                  : 'text-[var(--color-ink-muted)]'
+                  : 'text-[var(--color-ink-muted)] hover:text-[var(--color-ink-primary)]'
               }`}
             >
               {tab.label}
@@ -255,479 +477,466 @@ export function MountainDrawer({
         })}
       </div>
 
-      {/* Ops & Queues Tab */}
-      {subTab === 'ops' && (
+      {subTab === 'weather' && (
         <div className="space-y-3">
-          {/* Cross-Border Last-Lift Clock Check */}
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--color-ink-primary)]">
-                <Clock className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-muted)]" />
-                <span>Cross-Border Last-Lift Clock Check</span>
-              </div>
-              <div className="mt-0.5 text-xs text-[var(--color-ink-muted)]">
-                {clockTestActive
-                  ? `Testing 14:45 Return Window (${activeAlertsCount} alert${activeAlertsCount === 1 ? '' : 's'} active)`
-                  : 'Using Live Resort Time'}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={onToggleClockTest}
-              aria-pressed={clockTestActive}
-              className={`touch-target shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors duration-150 ${
-                clockTestActive
-                  ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
-                  : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]'
-              }`}
-            >
-              {clockTestActive ? 'Live Resort Time' : 'Test 14:45 Return Window'}
-            </button>
-          </div>
-
-          {primaryWindHoldTarget && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-semibold text-[var(--color-ink-primary)]">
-                  Dynamic Ops Check ({primaryWindHoldTarget.name})
-                </div>
-                <div className="text-xs text-[var(--color-ink-muted)]">
-                  Test live wind-hold broadcast and automatic route recalculation
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onSimulateWindHold(
-                    primaryWindHoldTarget.id,
-                    currentTargetStatus === 'wind_hold' ? 'open' : 'wind_hold',
-                  )
-                }
-                className="touch-target flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-3 text-xs font-semibold text-[var(--color-action-primary-fg)]"
-              >
-                <Wind className="h-4 w-4" />
-                <span>
-                  {currentTargetStatus === 'wind_hold' ? 'Reopen Lift' : 'Simulate Wind Hold'}
-                </span>
-              </button>
+          {weatherLoading && !weather && (
+            <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3 text-xs text-[var(--color-ink-muted)]">
+              Fetching live Open-Meteo mountain forecast...
             </div>
           )}
 
-          {/* Log Queue Wait */}
-          <form
-            onSubmit={handleLogWait}
-            className="space-y-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3"
-          >
-            <div className="text-xs font-semibold text-[var(--color-ink-primary)]">
-              Log Crowdsourced Lift Queue Wait
+          {weatherError && !weather && (
+            <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3 text-xs text-[var(--color-ink-muted)]">
+              {weatherError}
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <select
-                value={selectedLiftId || lifts[0]?.id || ''}
-                onChange={(e) => setSelectedLiftId(e.target.value)}
-                aria-label="Select lift for wait report"
-                className="min-h-[48px] rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-3 text-base text-[var(--color-ink-primary)] sm:col-span-2 sm:text-xs"
-              >
-                {lifts.map((lift) => (
-                  <option key={lift.id} value={lift.id}>
-                    {lift.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={dwellMinutes}
-                onChange={(e) => setDwellMinutes(Number(e.target.value))}
-                aria-label="Queue wait minutes"
-                className="min-h-[48px] rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-3 text-base text-[var(--color-ink-primary)] sm:text-xs"
-              >
-                <option value={2}>2 min</option>
-                <option value={6}>6 min</option>
-                <option value={11}>11 min</option>
-                <option value={22}>22 min</option>
-              </select>
-            </div>
-            <button
-              type="submit"
-              disabled={submittingWait}
-              className="touch-target w-full rounded-xl bg-[var(--color-control-selected-bg)] px-3 text-xs font-semibold text-[var(--color-control-selected-fg)]"
-            >
-              {submittingWait ? 'Submitting...' : 'Log Queue Wait'}
-            </button>
-          </form>
+          )}
 
-          {/* Lift Status List */}
-          <div className="space-y-1.5">
-            {lifts.map((lift) => {
-              const status = opsOverrides[lift.id] ?? lift.status;
-              const wait = waitEstimates[lift.id];
-              return (
-                <div
-                  key={lift.id}
-                  className="flex items-center justify-between gap-2 rounded-xl bg-[var(--color-bg-surface)] px-3 py-2"
+          {weather && (
+            <>
+              <div className="flex items-center justify-between rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs">
+                <span className="font-semibold text-[var(--color-ink-primary)]">
+                  {weather.summit.condition}
+                </span>
+                <span
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-bold uppercase ${
+                    weather.windHoldRisk === 'high'
+                      ? 'bg-[#B91C1C] text-white'
+                      : weather.windHoldRisk === 'moderate'
+                        ? 'bg-[#D97706] text-white'
+                        : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]'
+                  }`}
                 >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-semibold text-[var(--color-ink-primary)]">
-                      {lift.name}
-                    </div>
-                    <div className="tabular-nums text-xs text-[var(--color-ink-muted)]">
-                      {lift.sector} · {lift.liftType?.replace('_', ' ') ?? 'lift'}
-                      {lift.closesAt ? ` · Closes ${lift.closesAt}` : ''}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {wait && (
-                      <span className="tabular-nums inline-flex items-center gap-1 rounded-md bg-[var(--color-bg-elevated)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-ink-primary)]">
-                        <span className={`h-1.5 w-1.5 rounded-full ${getWaitDotClass(wait.badge)}`} />
-                        {wait.badge}
-                      </span>
-                    )}
-                    <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--color-bg-elevated)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-ink-primary)]">
-                      <span className={`h-1.5 w-1.5 rounded-full ${getOpsDotClass(status)}`} />
-                      {getOpsLabel(status)}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+                  Wind Hold: {weather.windHoldRisk}
+                </span>
+              </div>
 
-      {/* Weather & Art-Directed SVG Webcams Tab */}
-      {subTab === 'weather' && (
-        <div className="space-y-3">
-          <div className="space-y-2">
-            {graph.weather.map((w) => (
-              <div
-                key={w.sector}
-                className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3"
-              >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <CloudSnow className="h-4 w-4 text-[var(--color-ink-muted)]" />
-                    <span className="text-sm font-semibold text-[var(--color-ink-primary)]">
-                      {w.sector}
+              {/* Summit vs Base Dual-Elevation Cards */}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
+                  <div className="text-[11px] font-semibold text-[var(--color-ink-muted)]">
+                    Summit ({formatElevation(weather.summit.elevationM, unitSystem)})
+                  </div>
+                  <div className="tabular-nums mt-0.5 text-lg font-bold text-[var(--color-ink-primary)]">
+                    {formatTemp(weather.summit.temperatureC, unitSystem)}
+                  </div>
+                  <div className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                    Feels {formatTemp(weather.summit.apparentTemperatureC, unitSystem)}
+                  </div>
+                  <div className="tabular-nums mt-1 flex items-center gap-1 text-[11px] text-[var(--color-ink-muted)]">
+                    <Wind className="h-3 w-3 shrink-0" />
+                    <span>
+                      {formatSpeed(weather.summit.windSpeedKmh, unitSystem)} (gusts{' '}
+                      {formatSpeed(weather.summit.windGustsKmh, unitSystem)})
                     </span>
                   </div>
-                  <span className="tabular-nums text-xs font-semibold text-[var(--color-ink-primary)]">
-                    {formatTemp(w.summitTempC, unitSystem)} / {formatTemp(w.baseTempC, unitSystem)}
-                  </span>
                 </div>
-                <div className="tabular-nums mt-2 grid grid-cols-3 gap-2 text-xs text-[var(--color-ink-muted)]">
-                  <div>
-                    Wind: {formatSpeed(w.windKmh, unitSystem)} {w.windDirection}
+
+                <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
+                  <div className="text-[11px] font-semibold text-[var(--color-ink-muted)]">
+                    Base ({formatElevation(weather.base.elevationM, unitSystem)})
                   </div>
-                  <div>Base: {formatSnow(w.snowDepthCm, unitSystem)}</div>
-                  <div>24h: +{formatSnow(w.newSnow24hCm, unitSystem)}</div>
+                  <div className="tabular-nums mt-0.5 text-lg font-bold text-[var(--color-ink-primary)]">
+                    {formatTemp(weather.base.temperatureC, unitSystem)}
+                  </div>
+                  <div className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                    Feels {formatTemp(weather.base.apparentTemperatureC, unitSystem)}
+                  </div>
+                  <div className="tabular-nums mt-1 flex items-center gap-1 text-[11px] text-[var(--color-ink-muted)]">
+                    <CloudSnow className="h-3 w-3 shrink-0" />
+                    <span>24h snow {formatSnow(weather.snowfall24hCm, unitSystem)}</span>
+                  </div>
                 </div>
               </div>
-            ))}
-          </div>
 
-          <div className="space-y-2">
-            <div className="text-xs font-semibold text-[var(--color-ink-muted)]">
-              Live Sector Webcams
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {graph.webcams.map((cam) => (
-                <div
-                  key={cam.id}
-                  className="overflow-hidden rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)]"
-                >
-                  <AlpineWebcamSvg cam={cam} unitSystem={unitSystem} />
-                  <div className="p-2.5">
-                    <div className="text-xs font-semibold text-[var(--color-ink-primary)]">
-                      {cam.name}
-                    </div>
-                    <div className="text-[11px] text-[var(--color-ink-muted)]">
-                      {cam.sector}
-                    </div>
+              {/* Alpine Telemetry Strip */}
+              <div className="grid grid-cols-4 gap-1.5 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2 text-center">
+                <div>
+                  <div className="text-[10px] text-[var(--color-ink-muted)]">Freezing</div>
+                  <div className="tabular-nums text-xs font-bold text-[var(--color-ink-primary)]">
+                    {weather.freezingLevelM !== null
+                      ? formatElevation(weather.freezingLevelM, unitSystem)
+                      : '—'}
                   </div>
                 </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+                <div>
+                  <div className="text-[10px] text-[var(--color-ink-muted)]">Snow Depth</div>
+                  <div className="tabular-nums text-xs font-bold text-[var(--color-ink-primary)]">
+                    {weather.summit.snowDepthCm !== undefined
+                      ? formatSnow(weather.summit.snowDepthCm, unitSystem)
+                      : '—'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-[var(--color-ink-muted)]">Visibility</div>
+                  <div className="tabular-nums text-xs font-bold text-[var(--color-ink-primary)]">
+                    {weather.summit.visibilityM !== undefined
+                      ? formatDistance(weather.summit.visibilityM, unitSystem)
+                      : '—'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-[var(--color-ink-muted)]">UV Index</div>
+                  <div className="tabular-nums text-xs font-bold text-[var(--color-ink-primary)]">
+                    {weather.summit.uvIndex !== undefined ? weather.summit.uvIndex.toFixed(1) : '—'}
+                  </div>
+                </div>
+              </div>
 
-      {/* Places (Dining, Restrooms, Sightseeing, Patrol) Tab */}
-      {subTab === 'places' && (
-        <div className="space-y-3">
-          {/* Category Filter Pills */}
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'dining', label: 'Dining' },
-                { id: 'restrooms', label: 'Restrooms' },
-                { id: 'sightseeing', label: 'Sightseeing' },
-                { id: 'patrol', label: 'Patrol' },
-              ] as const
-            ).map(({ id, label }) => {
-              const active = placeCategory === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => selectCategory(id)}
-                  aria-pressed={active}
-                  className={`min-h-[44px] rounded-xl px-3 text-xs font-semibold transition-colors duration-150 ${
-                    active
-                      ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
-                      : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Dietary & Hours Filter Pills */}
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                { id: 'vegan', label: 'Vegan' },
-                { id: 'vegetarian', label: 'Vegetarian' },
-                { id: 'gluten_free', label: 'Gluten-Free' },
-                { id: 'walk_in_friendly', label: 'Walk-in Friendly' },
-              ] as const
-            ).map(({ id, label }) => {
-              const active = dietaryFilters.includes(id);
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => toggleDietary(id)}
-                  aria-pressed={active}
-                  className={`min-h-[44px] rounded-xl px-3 text-xs font-semibold transition-colors duration-150 ${
-                    active
-                      ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
-                      : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-
-            <button
-              type="button"
-              onClick={() => setOpenNowOnly((v) => !v)}
-              aria-pressed={openNowOnly}
-              className={`min-h-[44px] rounded-xl px-3 text-xs font-semibold transition-colors duration-150 ${
-                openNowOnly
-                  ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
-                  : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
-              }`}
-            >
-              Open Now
-            </button>
-          </div>
-
-          <div className="space-y-2">
-            {filteredPois.map((poi) => {
-              const PoiIcon =
-                poi.kind === 'restaurant'
-                  ? Utensils
-                  : poi.kind === 'patrol'
-                    ? ShieldAlert
-                    : poi.kind === 'viewpoint'
-                      ? Eye
-                      : MapPin;
-
-              return (
-                <div
-                  key={poi.id}
-                  className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <PoiIcon className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
-                        <span className="text-sm font-semibold text-[var(--color-ink-primary)]">
-                          {poi.name}
-                        </span>
-                        <span className="rounded-md bg-[var(--color-bg-elevated)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--color-ink-muted)]">
-                          {getPoiKindLabel(poi.kind)}
-                        </span>
-                        {poi.pedestrianAccessible && (
-                          <span className="rounded-md bg-[var(--color-bg-elevated)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--color-ink-primary)]">
-                            Sightseeing Access
-                          </span>
-                        )}
-                      </div>
-                      <div className="tabular-nums mt-0.5 text-xs text-[var(--color-ink-muted)]">
-                        {poi.sector} · {formatElevation(poi.elevationM, unitSystem)} · {poi.hours}
-                      </div>
-                    </div>
-
-                    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--color-bg-elevated)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-ink-primary)]">
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          poi.isOpenNow
-                            ? 'bg-[var(--color-ops-open)]'
-                            : 'bg-[var(--color-ops-alert)]'
-                        }`}
-                      />
-                      {poi.isOpenNow ? 'Open' : 'Closed'}
+              {/* 7-Day Forecast Strip */}
+              {weather.dailyForecast.length > 0 && (
+                <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
+                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-[var(--color-ink-muted)]">
+                    <span>7-Day Snowfall &amp; Temp</span>
+                    <span className="tabular-nums">
+                      7d total: {formatSnow(weather.snowfall7dCm, unitSystem)}
                     </span>
                   </div>
-
-                  {poi.specialtyDish && (
-                    <p className="mt-1.5 text-xs font-medium text-[var(--color-ink-primary)]">
-                      Specialty: {poi.specialtyDish}
-                    </p>
-                  )}
-                  <p className="mt-1 text-xs text-[var(--color-ink-muted)]">{poi.summary}</p>
-
-                  {poi.dietaryTags.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {poi.dietaryTags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-md bg-[var(--color-bg-elevated)] px-2 py-0.5 text-[11px] font-medium capitalize text-[var(--color-ink-primary)]"
+                  <div className="grid grid-cols-7 gap-1 text-center">
+                    {weather.dailyForecast.slice(0, 7).map((day) => {
+                      const label = new Date(`${day.date}T12:00:00`).toLocaleDateString(undefined, {
+                        weekday: 'short',
+                      });
+                      return (
+                        <div
+                          key={day.date}
+                          className="rounded-lg bg-[var(--color-bg-elevated)] px-1 py-1.5"
                         >
-                          {tag.replace('_', ' ')}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSelectPoi(poi);
-                        onRouteToNode(poi.nodeId);
-                      }}
-                      className="touch-target flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-3 text-xs font-semibold text-[var(--color-action-primary-fg)]"
-                    >
-                      <Navigation className="h-3.5 w-3.5" />
-                      <span>Route Here</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onMeetAtPoi(poi)}
-                      className="touch-target flex items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-elevated)] px-3 text-xs font-semibold text-[var(--color-ink-primary)]"
-                    >
-                      <MapPin className="h-3.5 w-3.5" />
-                      <span>Meet Here</span>
-                    </button>
-
-                    {poi.phone && (
-                      <a
-                        href={`tel:${poi.phone.replace(/\s+/g, '')}`}
-                        className="touch-target flex items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-elevated)] px-3 text-xs font-semibold text-[var(--color-ink-primary)]"
-                      >
-                        <Phone className="h-3.5 w-3.5" />
-                        <span>Call</span>
-                      </a>
-                    )}
+                          <div className="text-[10px] font-semibold text-[var(--color-ink-muted)]">
+                            {label}
+                          </div>
+                          <div className="tabular-nums mt-0.5 text-[11px] font-bold text-[var(--color-ink-primary)]">
+                            {formatTemp(day.tempMaxC, unitSystem)}
+                          </div>
+                          <div className="tabular-nums text-[10px] text-[var(--color-ink-muted)]">
+                            {formatSnow(day.snowfallCm, unitSystem)}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-              );
-            })}
+              )}
+            </>
+          )}
 
-            {filteredPois.length === 0 && (
-              <p className="rounded-xl bg-[var(--color-bg-surface)] p-4 text-center text-sm text-[var(--color-ink-muted)]">
-                No mountain places match the selected filters.
+          {activeMountain.websites && activeMountain.websites.length > 0 && (
+            <a
+              href={activeMountain.websites[0]}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="touch-target flex items-center justify-between rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-ink-primary)] hover:opacity-90"
+            >
+              <span>Official Resort Website</span>
+              <ExternalLink className="h-3.5 w-3.5 text-[var(--color-ink-muted)]" />
+            </a>
+          )}
+
+          {/* Live Crowdsourced Trail & Queue Reports */}
+          <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
+            <div className="mb-2 flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-ink-primary)]">
+                <Radio className="h-3.5 w-3.5 text-[var(--color-ops-open)]" />
+                <span>Live Trail &amp; Queue Reports (24h)</span>
+              </div>
+              <span className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                {reports.length}
+              </span>
+            </div>
+
+            {reportsLoading ? (
+              <p className="text-xs text-[var(--color-ink-muted)]">Loading reports...</p>
+            ) : reports.length === 0 ? (
+              <p className="text-xs text-[var(--color-ink-muted)]">
+                No trail or lift queue reports in the last 24h.
               </p>
+            ) : (
+              <div className="max-h-36 space-y-1.5 overflow-y-auto">
+                {reports.slice(0, 12).map((rep) => (
+                  <div
+                    key={rep.id}
+                    className="flex items-center justify-between rounded-lg bg-[var(--color-bg-elevated)] px-2.5 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-semibold text-[var(--color-ink-primary)]">
+                        {rep.feature_name}
+                      </div>
+                      <div className="text-[11px] text-[var(--color-ink-muted)]">
+                        {rep.reporter_handle ? `@${rep.reporter_handle}` : 'Rider'} ·{' '}
+                        {new Date(rep.created_at).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </div>
+                    </div>
+                    <div className="ml-2 shrink-0 text-right">
+                      <div className="font-semibold capitalize text-[var(--color-ink-primary)]">
+                        {rep.status.replace('_', ' ')}
+                      </div>
+                      {rep.wait_minutes !== null && (
+                        <div className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                          {rep.wait_minutes}m wait
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {profile ? (
+              <form onSubmit={handleSubmitReport} className="mt-2.5 space-y-2 border-t border-[var(--color-border-whisper)] pt-2.5">
+                <input
+                  type="text"
+                  list="osm-feature-names"
+                  value={reportFeatureName}
+                  onChange={(e) => setReportFeatureName(e.target.value)}
+                  placeholder="Lift or run name..."
+                  aria-label="Lift or run name"
+                  className="w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-3 py-2 text-base text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)] sm:text-sm"
+                />
+                {uniqueFeatureNames.length > 0 && (
+                  <datalist id="osm-feature-names">
+                    {uniqueFeatureNames.map((n) => (
+                      <option key={n} value={n} />
+                    ))}
+                  </datalist>
+                )}
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    value={reportStatus}
+                    onChange={(e) =>
+                      setReportStatus(
+                        e.target.value as 'open' | 'wind_hold' | 'closed' | 'grooming',
+                      )
+                    }
+                    aria-label="Trail or lift status"
+                    className="min-h-[44px] rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-2.5 text-base text-[var(--color-ink-primary)] sm:text-sm"
+                  >
+                    <option value="open">Open</option>
+                    <option value="wind_hold">Wind Hold</option>
+                    <option value="closed">Closed</option>
+                    <option value="grooming">Grooming</option>
+                  </select>
+
+                  <input
+                    type="number"
+                    min={0}
+                    max={90}
+                    value={reportWaitMin}
+                    onChange={(e) => setReportWaitMin(Number(e.target.value) || 0)}
+                    aria-label="Queue wait minutes"
+                    className="tabular-nums min-h-[44px] rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-2.5 text-base text-[var(--color-ink-primary)] sm:text-sm"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submittingReport}
+                  className="touch-target w-full rounded-xl bg-[var(--color-action-primary-bg)] px-3 py-2 text-xs font-semibold text-[var(--color-action-primary-fg)] disabled:opacity-60"
+                >
+                  {submittingReport ? 'Publishing...' : 'Post Live Report'}
+                </button>
+
+                {reportFeedback && (
+                  <p className="text-[11px] text-[var(--color-ink-muted)]">{reportFeedback}</p>
+                )}
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="touch-target mt-2.5 w-full rounded-xl bg-[var(--color-bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+              >
+                Sign in to post trail or lift queue reports
+              </button>
             )}
           </div>
         </div>
       )}
 
-      {/* Offline Packs Tab */}
-      {subTab === 'offline' && (
+      {subTab === 'runs' && (
         <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
-            <div className="flex items-center gap-2.5">
-              <HardDrive className="h-4 w-4 text-[var(--color-ink-muted)]" />
+          <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <div className="text-xs font-semibold text-[var(--color-ink-primary)]">
-                  Offline Pack Storage
+                <div className="text-xs font-bold text-[var(--color-ink-primary)]">
+                  Live GPS Tracker
                 </div>
-                <div className="tabular-nums text-xs text-[var(--color-ink-muted)]">
-                  {installedPacks.length} of {resorts.length} resorts · {Math.round(storageBytes / 1024)} KB
+                <div className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                  {recording
+                    ? `${liveTrack.length} pts · ${formatElevation(liveSummary.verticalM, unitSystem)} vert · ${formatSpeed(liveSummary.topSpeedKmh, unitSystem)} max`
+                    : 'Records real GPS coordinates, vertical, and speed'}
                 </div>
               </div>
+              {recording ? (
+                <button
+                  type="button"
+                  onClick={() => void stopAndSaveRecording()}
+                  className="touch-target flex items-center gap-1.5 rounded-xl bg-[#B91C1C] px-3 py-2 text-xs font-semibold text-white"
+                >
+                  <Square className="h-3.5 w-3.5" />
+                  <span>Stop &amp; Save</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={startRecording}
+                  className="touch-target flex items-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-3 py-2 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  <span>Start GPS Recording</span>
+                </button>
+              )}
+            </div>
+            {gpsError && <p className="mt-2 text-xs text-[#B91C1C]">{gpsError}</p>}
+          </div>
+
+          {activeReplayTrack && activeReplayTrack.length > 0 && (
+            <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
+              <div className="mb-1 flex items-center justify-between text-xs font-semibold text-[var(--color-ink-primary)]">
+                <span>
+                  {recording ? 'Live Track' : selectedRun?.mountainName ?? 'Run Profile'}
+                </span>
+                {!recording && selectedRun && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadGpxFile(
+                        `${selectedRun.mountainName} Run`,
+                        selectedRun.track,
+                      )
+                    }
+                    className="flex items-center gap-1 rounded-lg bg-[var(--color-bg-elevated)] px-2 py-1 text-[11px] font-semibold text-[var(--color-ink-primary)]"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>Export .GPX</span>
+                  </button>
+                )}
+              </div>
+              <RunProfileSparkline
+                track={activeReplayTrack}
+                activeIndex={scrubIndex}
+                unitSystem={unitSystem}
+                onScrubIndex={setScrubIndex}
+              />
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold text-[var(--color-ink-primary)]">
+              Saved Runs ({savedRuns.length})
+            </div>
+            {savedRuns.length === 0 ? (
+              <p className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3 text-xs text-[var(--color-ink-muted)]">
+                No recorded runs yet. Start GPS recording on the mountain to log real runs and export GPX tracks.
+              </p>
+            ) : (
+              savedRuns.map((run) => {
+                const selected = selectedRun?.id === run.id;
+                return (
+                  <div
+                    key={run.id}
+                    className={`flex items-center justify-between rounded-xl border p-2.5 text-xs ${
+                      selected
+                        ? 'border-[var(--color-ink-primary)] bg-[var(--color-bg-surface)]'
+                        : 'border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedRunId(run.id);
+                        setScrubIndex(0);
+                      }}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="truncate font-semibold text-[var(--color-ink-primary)]">
+                        {run.mountainName}
+                      </div>
+                      <div className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                        {formatElevation(run.verticalM, unitSystem)} vert ·{' '}
+                        {formatDistance(run.distanceM, unitSystem)} ·{' '}
+                        {formatSpeed(run.topSpeedKmh, unitSystem)} max
+                      </div>
+                    </button>
+                    <div className="ml-2 flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => downloadGpxFile(`${run.mountainName} Run`, run.track)}
+                        aria-label="Export GPX"
+                        className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteRun(run)}
+                        aria-label="Delete run"
+                        className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-bg-surface)] text-[#B91C1C]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {subTab === 'offline' && (
+        <div className="space-y-3">
+          <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <HardDrive className="h-4 w-4 text-[var(--color-ink-muted)]" />
+                <div>
+                  <div className="text-xs font-bold text-[var(--color-ink-primary)]">
+                    Current Mountain Snapshot
+                  </div>
+                  <div className="text-[11px] text-[var(--color-ink-muted)]">
+                    {weather
+                      ? `Weather cached (${new Date(weather.fetchedAtMs).toLocaleTimeString()})`
+                      : 'Cache weather for offline mountain use'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadWeather()}
+                className="min-h-[40px] rounded-xl bg-[var(--color-bg-elevated)] px-3 text-xs font-semibold text-[var(--color-ink-primary)]"
+              >
+                Cache Now
+              </button>
             </div>
 
             <button
               type="button"
+              role="switch"
+              aria-checked={offlineMode}
               onClick={onToggleOfflineMode}
-              className={`touch-target rounded-xl px-3 text-xs font-semibold ${
-                offlineMode
-                  ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
-                  : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]'
-              }`}
+              className="mt-3 flex min-h-[44px] w-full items-center justify-between rounded-xl bg-[var(--color-bg-elevated)] px-3 py-2 text-xs font-semibold text-[var(--color-ink-primary)]"
             >
-              {offlineMode ? 'Offline Sim: On' : 'Offline Sim: Off'}
+              <span>Offline Basemap Mode</span>
+              <span className="rounded-md bg-[var(--color-bg-surface)] px-2 py-0.5 text-[11px] font-bold">
+                {offlineMode ? 'ON' : 'OFF'}
+              </span>
             </button>
           </div>
 
-          <div className="space-y-1.5">
-            {resorts.map((resort) => {
-              const isInstalled = installedIds.has(resort.id);
-              const busy = packBusyId === resort.id;
-              return (
-                <div
-                  key={resort.id}
-                  className="flex items-center justify-between gap-2 rounded-xl bg-[var(--color-bg-surface)] px-3 py-2"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm font-semibold text-[var(--color-ink-primary)]">
-                      {resort.name}
-                    </div>
-                    <div className="tabular-nums text-xs text-[var(--color-ink-muted)]">
-                      {resort.region}, {resort.country} · {resort.packSizeKb} KB
-                    </div>
-                  </div>
-
-                  {isInstalled ? (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={async () => {
-                        setPackBusyId(resort.id);
-                        try {
-                          await onDeletePack(resort.id);
-                        } finally {
-                          setPackBusyId(null);
-                        }
-                      }}
-                      aria-label={`Remove offline pack for ${resort.name}`}
-                      className="touch-target flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--color-bg-elevated)] px-3 text-xs font-semibold text-[var(--color-ops-alert)]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Remove</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={async () => {
-                        setPackBusyId(resort.id);
-                        try {
-                          await onDownloadPack(resort.id);
-                        } finally {
-                          setPackBusyId(null);
-                        }
-                      }}
-                      aria-label={`Download offline pack for ${resort.name}`}
-                      className="touch-target flex shrink-0 items-center gap-1.5 rounded-xl bg-[var(--color-control-selected-bg)] px-3 text-xs font-semibold text-[var(--color-control-selected-fg)]"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      <span>{busy ? 'Saving...' : 'Download'}</span>
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <button
+            type="button"
+            onClick={onOpenDownloads}
+            className="touch-target flex w-full items-center justify-between rounded-xl bg-[var(--color-action-primary-bg)] px-4 py-3 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+          >
+            <span className="flex items-center gap-2">
+              <Smartphone className="h-4 w-4" />
+              <span>Get Android &amp; iOS Apps</span>
+            </span>
+            <span>v1.3.0</span>
+          </button>
         </div>
       )}
     </aside>

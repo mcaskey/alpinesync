@@ -3,7 +3,38 @@ import maplibregl from 'maplibre-gl';
 import type { GeoJSONSource, Map as MapLibreMap, Marker } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { AlpineMapStageProps } from '@alpinesync/core';
-import { buildWinterStyle } from './winterStyle';
+import { buildWinterStyle, type BasemapMode } from './winterStyle';
+
+export interface OsmInspectFeature {
+  id: string;
+  kind: 'run' | 'lift' | 'spot';
+  name: string;
+  difficulty?: string;
+  liftType?: string;
+  status?: string;
+  grooming?: string;
+  uses?: string;
+  description?: string;
+  minElevationM?: number;
+  maxElevationM?: number;
+  coordinates: [number, number][];
+  center: [number, number];
+  properties: Record<string, unknown>;
+}
+
+export interface ExtendedAlpineMapStageProps extends AlpineMapStageProps {
+  basemapMode?: BasemapMode;
+  showSlopeAngle?: boolean;
+  pickMode?: 'origin' | 'destination' | 'meetup' | null;
+  onSelectOsmFeature?: (feat: OsmInspectFeature) => void;
+  onSelectSkiArea?: (area: { name: string; lng: number; lat: number }) => void;
+  onPickMapLocation?: (loc: { lng: number; lat: number; elevationM: number }) => void;
+  onViewportNetworkChange?: (net: {
+    runFeatures: GeoJSON.Feature[];
+    liftFeatures: GeoJSON.Feature[];
+    sampleElevationM: (lng: number, lat: number) => number;
+  }) => void;
+}
 import {
   buildActiveRouteGeoJson,
   buildInterceptGeoJson,
@@ -83,6 +114,145 @@ const SOURCE_IDS = {
 
 const DEFAULT_3D_PITCH = 60;
 const DEFAULT_TERRAIN_EXAGGERATION = 1.32;
+const EMPTY_FC: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+const OSM_SKIAREA_LAYERS = ['osm-skiareas-circle', 'osm-skiareas-label'] as const;
+const OSM_FEATURE_HIT_LAYERS = [
+  'osm-lifts-hit',
+  'osm-runs-hit',
+  'osm-lifts-line',
+  'osm-runs-downhill',
+  'osm-runs-ungroomed',
+  'osm-runs-skitour',
+  'osm-runs-nordic',
+  'osm-spots-avalanche',
+  'osm-spots-halfpipe',
+] as const;
+
+function extractCoordinates(geometry: GeoJSON.Geometry | null | undefined): [number, number][] {
+  if (!geometry) return [];
+  if (geometry.type === 'Point') {
+    const [lng, lat] = geometry.coordinates;
+    return Number.isFinite(lng) && Number.isFinite(lat) ? [[lng, lat]] : [];
+  }
+  if (geometry.type === 'LineString') {
+    return geometry.coordinates
+      .filter((c) => Array.isArray(c) && c.length >= 2)
+      .map((c): [number, number] => [Number(c[0]), Number(c[1])]);
+  }
+  if (geometry.type === 'MultiLineString') {
+    const pts: [number, number][] = [];
+    for (const line of geometry.coordinates) {
+      for (const c of line) {
+        if (Array.isArray(c) && c.length >= 2) {
+          pts.push([Number(c[0]), Number(c[1])]);
+        }
+      }
+    }
+    return pts;
+  }
+  if (geometry.type === 'Polygon' && geometry.coordinates[0]) {
+    return geometry.coordinates[0]
+      .filter((c) => Array.isArray(c) && c.length >= 2)
+      .map((c): [number, number] => [Number(c[0]), Number(c[1])]);
+  }
+  return [];
+}
+
+function buildOsmInspectFeature(
+  raw: maplibregl.MapGeoJSONFeature,
+  map: MapLibreMap,
+  fallbackLngLat: [number, number],
+): OsmInspectFeature {
+  const props = (raw.properties ?? {}) as Record<string, unknown>;
+  const layerId = raw.layer?.id ?? '';
+  const kind: OsmInspectFeature['kind'] = layerId.includes('lift')
+    ? 'lift'
+    : layerId.includes('spot')
+      ? 'spot'
+      : 'run';
+
+  const coordinates = extractCoordinates(raw.geometry as GeoJSON.Geometry);
+  const center: [number, number] =
+    coordinates.length > 0
+      ? coordinates[Math.floor(coordinates.length / 2)]
+      : fallbackLngLat;
+
+  let minElevationM: number | undefined;
+  let maxElevationM: number | undefined;
+  if (coordinates.length > 0) {
+    const step = Math.max(1, Math.floor(coordinates.length / 16));
+    for (let i = 0; i < coordinates.length; i += step) {
+      const elev = map.queryTerrainElevation(coordinates[i]);
+      if (typeof elev === 'number' && Number.isFinite(elev)) {
+        const rounded = Math.round(elev);
+        minElevationM = minElevationM === undefined ? rounded : Math.min(minElevationM, rounded);
+        maxElevationM = maxElevationM === undefined ? rounded : Math.max(maxElevationM, rounded);
+      }
+    }
+    const lastElev = map.queryTerrainElevation(coordinates[coordinates.length - 1]);
+    if (typeof lastElev === 'number' && Number.isFinite(lastElev)) {
+      const rounded = Math.round(lastElev);
+      minElevationM = minElevationM === undefined ? rounded : Math.min(minElevationM, rounded);
+      maxElevationM = maxElevationM === undefined ? rounded : Math.max(maxElevationM, rounded);
+    }
+  }
+
+  const rawName = String(props.name ?? props.name_and_type ?? props.ref ?? '').trim();
+  const fallbackName =
+    kind === 'lift' ? 'Ski Lift' : kind === 'spot' ? 'Alpine Spot' : 'Ski Run';
+
+  return {
+    id: String(raw.id ?? props.id ?? `${kind}-${center[0].toFixed(4)}-${center[1].toFixed(4)}`),
+    kind,
+    name: rawName || fallbackName,
+    difficulty: props.difficulty ? String(props.difficulty) : undefined,
+    liftType: props.lift_type
+      ? String(props.lift_type)
+      : props.type
+        ? String(props.type)
+        : undefined,
+    status: props.status ? String(props.status) : undefined,
+    grooming: props.grooming ? String(props.grooming) : undefined,
+    uses: props.uses ? String(props.uses) : undefined,
+    description: props.description ? String(props.description) : undefined,
+    minElevationM,
+    maxElevationM,
+    coordinates,
+    center,
+    properties: props,
+  };
+}
+
+function dedupeOsmFeatures(
+  features: Array<{
+    id?: string | number;
+    properties?: Record<string, any> | null;
+    geometry: GeoJSON.Geometry;
+  }>,
+): GeoJSON.Feature[] {
+  const seen = new Set<string>();
+  const out: GeoJSON.Feature[] = [];
+  for (const f of features) {
+    const coords = extractCoordinates(f.geometry as GeoJSON.Geometry);
+    if (coords.length < 2) continue;
+    const first = coords[0];
+    const last = coords[coords.length - 1];
+    const key =
+      f.id !== undefined && f.id !== null
+        ? `id:${String(f.id)}`
+        : `${String(f.properties?.name ?? '')}:${first[0].toFixed(5)},${first[1].toFixed(5)}->${last[0].toFixed(5)},${last[1].toFixed(5)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      type: 'Feature',
+      id: f.id,
+      properties: f.properties ? { ...f.properties } : {},
+      geometry: f.geometry as GeoJSON.Geometry,
+    });
+  }
+  return out;
+}
 
 function getInitialResortZoom(bounds: [number, number, number, number]): number {
   const span = Math.max(Math.abs(bounds[2] - bounds[0]), Math.abs(bounds[3] - bounds[1]));
@@ -92,13 +262,16 @@ function getInitialResortZoom(bounds: [number, number, number, number]): number 
   return 13.3;
 }
 
-export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
+export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => {
   const {
     graph,
     theme,
+    basemapMode = 'topo',
     is3D,
     showOnlineTerrain = true,
+    showSlopeAngle = false,
     offlineMode = false,
+    pickMode = null,
     mapPadding,
     members,
     meetupPins,
@@ -121,6 +294,10 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     onSelectEdge,
     onSelectMember,
     onSelectPoi,
+    onSelectOsmFeature,
+    onSelectSkiArea,
+    onPickMapLocation,
+    onViewportNetworkChange,
     onMapReady,
   } = props;
 
@@ -141,7 +318,12 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
   const onInspectNodeRef = useRef(onInspectNode);
   const onSelectEdgeRef = useRef(onSelectEdge);
   const onSelectPoiRef = useRef(onSelectPoi);
+  const onSelectOsmFeatureRef = useRef(onSelectOsmFeature);
+  const onSelectSkiAreaRef = useRef(onSelectSkiArea);
+  const onPickMapLocationRef = useRef(onPickMapLocation);
+  const onViewportNetworkChangeRef = useRef(onViewportNetworkChange);
   const onMapReadyRef = useRef(onMapReady);
+  const pickModeRef = useRef(pickMode);
   const topHudOffsetPxRef = useRef(topHudOffsetPx);
   const mapPaddingRef = useRef(mapPadding);
   const is3DRef = useRef(is3D);
@@ -152,7 +334,12 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
   onInspectNodeRef.current = onInspectNode;
   onSelectEdgeRef.current = onSelectEdge;
   onSelectPoiRef.current = onSelectPoi;
+  onSelectOsmFeatureRef.current = onSelectOsmFeature;
+  onSelectSkiAreaRef.current = onSelectSkiArea;
+  onPickMapLocationRef.current = onPickMapLocation;
+  onViewportNetworkChangeRef.current = onViewportNetworkChange;
   onMapReadyRef.current = onMapReady;
+  pickModeRef.current = pickMode;
   topHudOffsetPxRef.current = topHudOffsetPx;
   mapPaddingRef.current = mapPadding;
   is3DRef.current = is3D;
@@ -171,18 +358,19 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
 
   const geojsonData = useMemo(
     () => ({
-      pistes: buildPistesGeoJson(graph, opsOverrides),
-      lifts: buildLiftsGeoJson(graph, opsOverrides, waitEstimates),
-      liftTicks: buildLiftTicksGeoJson(graph, opsOverrides),
+      pistes: useOnlineCartography ? EMPTY_FC : buildPistesGeoJson(graph, opsOverrides),
+      lifts: useOnlineCartography ? EMPTY_FC : buildLiftsGeoJson(graph, opsOverrides, waitEstimates),
+      liftTicks: useOnlineCartography ? EMPTY_FC : buildLiftTicksGeoJson(graph, opsOverrides),
       selectedEdge: buildSelectedEdgeGeoJson(graph, selectedEdgeId),
-      nodes: buildNodesGeoJson(graph, unitSystem, selectedNodeId),
-      peaks: buildPeaksGeoJson(graph, unitSystem),
-      pois: buildPoisGeoJson(graph, selectedPoiId),
+      nodes: useOnlineCartography ? EMPTY_FC : buildNodesGeoJson(graph, unitSystem, selectedNodeId),
+      peaks: useOnlineCartography ? EMPTY_FC : buildPeaksGeoJson(graph, unitSystem),
+      pois: useOnlineCartography ? EMPTY_FC : buildPoisGeoJson(graph, selectedPoiId),
       activeRoute: buildActiveRouteGeoJson(activeRoute, activeStepIndex),
       intercept: buildInterceptGeoJson(interceptResult),
       replay: buildReplayGeoJson(replayTrack, replayIndex),
     }),
     [
+      useOnlineCartography,
       graph,
       opsOverrides,
       waitEstimates,
@@ -873,10 +1061,12 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
         container: containerRef.current,
         style: buildWinterStyle({
           theme,
+          basemapMode,
           is3D,
           unitSystem,
           offlineMode,
           showOnlineTerrain,
+          showSlopeAngle,
           graph,
         }),
         center: graph.summary.center,
@@ -892,7 +1082,7 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     }
 
     mapRef.current = map;
-    lastStyleSigRef.current = `${theme}|${unitSystem}|${useOnlineCartography ? 'online' : graph.summary.id}`;
+    lastStyleSigRef.current = `${theme}|${basemapMode}|${showSlopeAngle ? 'slope1' : 'slope0'}|${unitSystem}|${useOnlineCartography ? 'online' : graph.summary.id}`;
 
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
 
@@ -924,13 +1114,77 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
       onMapReadyRef.current?.();
     });
 
+    const emitViewportNetwork = () => {
+      if (!styleReadyRef.current || !onViewportNetworkChangeRef.current) return;
+      if (!map.getSource('openskimap')) return;
+      try {
+        const rawRuns = map.querySourceFeatures('openskimap', { sourceLayer: 'runs' });
+        const rawLifts = map.querySourceFeatures('openskimap', { sourceLayer: 'lifts' });
+        const runFeatures = dedupeOsmFeatures(rawRuns);
+        const liftFeatures = dedupeOsmFeatures(rawLifts);
+        onViewportNetworkChangeRef.current({
+          runFeatures,
+          liftFeatures,
+          sampleElevationM: (lng: number, lat: number) => map.queryTerrainElevation([lng, lat]) ?? 2000,
+        });
+      } catch {
+        // Source may not be loaded yet during rapid panning
+      }
+    };
+
     map.on('move', scheduleDeclutter);
     map.on('zoom', scheduleDeclutter);
     map.on('resize', scheduleDeclutter);
+    map.on('moveend', emitViewportNetwork);
+    map.on('idle', emitViewportNetwork);
 
-    // Unified glove-friendly hit resolution: POIs -> stations -> 18px lift/piste corridors
+    // Unified glove-friendly hit resolution: pickMode -> OSM ski areas -> OSM runs/lifts/spots -> offline POIs/nodes/edges
     map.on('click', (e) => {
       if (!styleReadyRef.current) return;
+
+      if (pickModeRef.current && onPickMapLocationRef.current) {
+        const elevationM = Math.round(
+          map.queryTerrainElevation(e.lngLat) ?? graphRef.current.summary.baseElevationM,
+        );
+        onPickMapLocationRef.current({
+          lng: e.lngLat.lng,
+          lat: e.lngLat.lat,
+          elevationM,
+        });
+        return;
+      }
+
+      const osmSkiAreaLayers = OSM_SKIAREA_LAYERS.filter((id) => Boolean(map.getLayer(id)));
+      if (osmSkiAreaLayers.length > 0) {
+        const areaFeatures = map.queryRenderedFeatures(e.point, { layers: osmSkiAreaLayers });
+        const areaHit = areaFeatures[0];
+        if (areaHit) {
+          const areaCoords = extractCoordinates(areaHit.geometry as GeoJSON.Geometry);
+          const lng = areaCoords[0]?.[0] ?? e.lngLat.lng;
+          const lat = areaCoords[0]?.[1] ?? e.lngLat.lat;
+          const name = String(areaHit.properties?.name ?? 'Ski Area').trim() || 'Ski Area';
+          map.flyTo({
+            center: [lng, lat],
+            zoom: 13.4,
+            pitch: is3DRef.current ? DEFAULT_3D_PITCH : 0,
+            duration: 900,
+            essential: true,
+          });
+          onSelectSkiAreaRef.current?.({ name, lng, lat });
+          return;
+        }
+      }
+
+      const osmHitLayers = OSM_FEATURE_HIT_LAYERS.filter((id) => Boolean(map.getLayer(id)));
+      if (osmHitLayers.length > 0 && onSelectOsmFeatureRef.current) {
+        const osmHits = map.queryRenderedFeatures(e.point, { layers: osmHitLayers });
+        const firstHit = osmHits[0];
+        if (firstHit) {
+          const inspected = buildOsmInspectFeature(firstHit, map, [e.lngLat.lng, e.lngLat.lat]);
+          onSelectOsmFeatureRef.current(inspected);
+          return;
+        }
+      }
 
       const poiLayers = ['pois-circles', 'pois-labels'].filter((id) => Boolean(map.getLayer(id)));
       if (poiLayers.length > 0 && onSelectPoiRef.current) {
@@ -978,7 +1232,13 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
 
     map.on('mousemove', (e) => {
       if (!styleReadyRef.current) return;
+      if (pickModeRef.current) {
+        map.getCanvas().style.cursor = 'crosshair';
+        return;
+      }
       const interactiveLayers = [
+        ...OSM_SKIAREA_LAYERS,
+        ...OSM_FEATURE_HIT_LAYERS,
         'pois-circles',
         'pois-labels',
         'nodes-circles',
@@ -1007,8 +1267,8 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [webglFailed]);
 
-  // Rebuild style ONLY when theme, unitSystem, or online/offline cartography mode changes
-  const styleSignature = `${theme}|${unitSystem}|${useOnlineCartography ? 'online' : graph.summary.id}`;
+  // Rebuild style ONLY when theme, basemapMode, slope shader, unitSystem, or online/offline cartography mode changes
+  const styleSignature = `${theme}|${basemapMode}|${showSlopeAngle ? 'slope1' : 'slope0'}|${unitSystem}|${useOnlineCartography ? 'online' : graph.summary.id}`;
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -1019,10 +1279,12 @@ export const AlpineMapStage: React.FC<AlpineMapStageProps> = (props) => {
     map.setStyle(
       buildWinterStyle({
         theme,
+        basemapMode,
         is3D: is3DRef.current,
         unitSystem,
         offlineMode,
         showOnlineTerrain,
+        showSlopeAngle,
         graph,
       }),
     );

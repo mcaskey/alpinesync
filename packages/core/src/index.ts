@@ -13,4 +13,10 @@ export {
   summarizeRunTrack,
   aggregateSeasonStats,
 } from './telemetry/tracker.js';
-export { buildSosPayload, findNearestNode } from './safety/sos.js';
+export {
+  buildSosPayload,
+  findNearestNode,
+  resolveInternationalEmergency,
+  formatDmsCoords,
+  type InternationalEmergencyInfo,
+} from './safety/sos.js';

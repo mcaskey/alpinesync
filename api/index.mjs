@@ -25220,7 +25220,7 @@ var import_express8 = __toESM(require_express2(), 1);
 
 // server/src/routes/downloads.ts
 var import_express = __toESM(require_express2(), 1);
-var RELEASE_VERSION = "1.1.0";
+var RELEASE_VERSION = "1.3.0";
 var RELEASE_TAG = `v${RELEASE_VERSION}`;
 var FALLBACK_LEGACY_TAG = "v1.0.0";
 var GITHUB_REPO_SLUG = "mcaskey/alpinesync";
@@ -28108,29 +28108,6 @@ function pointToEdgePolylineScore(lng, lat, bearingDeg, edge, from, to) {
   }
   return { distM: bestDistM, angleDiff: bestAngleDiff };
 }
-function interpolateAlongPolyline(coords, from, to, t) {
-  const clamped = Math.max(0, Math.min(1, t));
-  const elevationM = Math.round(from.elevationM + (to.elevationM - from.elevationM) * clamped);
-  if (!coords || coords.length < 2) {
-    return {
-      lng: Number((from.lng + (to.lng - from.lng) * clamped).toFixed(5)),
-      lat: Number((from.lat + (to.lat - from.lat) * clamped).toFixed(5)),
-      elevationM,
-      bearingDeg: computeBearingDeg(from.lng, from.lat, to.lng, to.lat)
-    };
-  }
-  const scaled = clamped * (coords.length - 1);
-  const idx = Math.min(coords.length - 2, Math.floor(scaled));
-  const frac = scaled - idx;
-  const [aLng, aLat] = coords[idx];
-  const [bLng, bLat] = coords[idx + 1];
-  return {
-    lng: Number((aLng + (bLng - aLng) * frac).toFixed(5)),
-    lat: Number((aLat + (bLat - aLat) * frac).toFixed(5)),
-    elevationM,
-    bearingDeg: computeBearingDeg(aLng, aLat, bLng, bLat)
-  };
-}
 function findNearestNodeInternal(graph, lng, lat) {
   let bestNode = graph.nodes[0];
   let bestDist = Infinity;
@@ -28244,96 +28221,6 @@ function predictHeadingIntent(graph, lng, lat, speedKmh, bearingDeg) {
     summary: `Descending ${bestEdge.name} - Arriving ${target.name} in ~${etaMin} min`
   };
 }
-function createDemoMembersForResort(resortId) {
-  const graph = getResortGraph(resortId);
-  const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
-  const now = Date.now();
-  const lifts = graph.edges.filter((e) => e.kind === "lift");
-  const pistes = graph.edges.filter((e) => e.kind === "piste");
-  const huts = graph.nodes.filter((n) => n.kind === "hut");
-  const primaryLift = lifts.find((e) => e.id === "lift-gant-blauherd-gondola") ?? lifts[1] ?? lifts[0];
-  const primaryPiste = pistes.find((e) => e.id === "piste-blue-6-findlerhof") ?? pistes[0];
-  const secondaryPiste = pistes.find((e) => e.id === "piste-red-19") ?? pistes[1] ?? pistes[0];
-  const primaryHut = huts[0] ?? graph.nodes[1] ?? graph.nodes[0];
-  const templates = [
-    {
-      id: "member-elena",
-      name: "Elena",
-      initials: "EV",
-      color: "#38bdf8",
-      edge: primaryLift,
-      t: 0.45,
-      speedKmh: 18,
-      batteryPct: 86
-    },
-    {
-      id: "member-marcus",
-      name: "Marcus",
-      initials: "MK",
-      color: "#f59e0b",
-      edge: primaryPiste,
-      t: 0.4,
-      speedKmh: 36,
-      batteryPct: 79
-    },
-    {
-      id: "member-soren",
-      name: "Soren",
-      initials: "SL",
-      color: "#34d399",
-      node: primaryHut,
-      speedKmh: 0,
-      batteryPct: 91
-    },
-    {
-      id: "member-chloe",
-      name: "Chloe",
-      initials: "CR",
-      color: "#f472b6",
-      edge: secondaryPiste,
-      t: 0.55,
-      speedKmh: 42,
-      batteryPct: 74
-    }
-  ];
-  return templates.map((tpl) => {
-    let lng = primaryHut.lng;
-    let lat = primaryHut.lat;
-    let elevationM = primaryHut.elevationM;
-    let bearingDeg = 0;
-    if (tpl.edge) {
-      const from = nodeMap.get(tpl.edge.fromNodeId);
-      const to = nodeMap.get(tpl.edge.toNodeId);
-      const interp = interpolateAlongPolyline(tpl.edge.coordinates, from, to, tpl.t);
-      lng = interp.lng;
-      lat = interp.lat;
-      elevationM = interp.elevationM;
-      bearingDeg = interp.bearingDeg;
-    } else if (tpl.node) {
-      lng = tpl.node.lng;
-      lat = tpl.node.lat;
-      elevationM = tpl.node.elevationM;
-    }
-    const nearest = findNearestNodeInternal(graph, lng, lat).node;
-    const heading = predictHeadingIntent(graph, lng, lat, tpl.speedKmh, bearingDeg);
-    return {
-      id: tpl.id,
-      name: tpl.name,
-      initials: tpl.initials,
-      color: tpl.color,
-      resortId: graph.summary.id,
-      lng,
-      lat,
-      elevationM,
-      nearestNodeId: nearest.id,
-      runOrLiftLabel: heading.edgeName,
-      batteryPct: tpl.batteryPct,
-      sharingActive: true,
-      updatedAtMs: now,
-      heading
-    };
-  });
-}
 
 // packages/core/dist/telemetry/tracker.js
 function summarizeRunTrack(track) {
@@ -28378,6 +28265,276 @@ function summarizeRunTrack(track) {
 }
 
 // packages/core/dist/safety/sos.js
+var COUNTRY_NAME_TO_CODE = {
+  SWITZERLAND: "CH",
+  FRANCE: "FR",
+  ITALY: "IT",
+  AUSTRIA: "AT",
+  GERMANY: "DE",
+  SPAIN: "ES",
+  SWEDEN: "SE",
+  NORWAY: "NO",
+  FINLAND: "FI",
+  ANDORRA: "AD",
+  GEORGIA: "GE",
+  "UNITED STATES": "US",
+  USA: "US",
+  CANADA: "CA",
+  JAPAN: "JP",
+  "NEW ZEALAND": "NZ",
+  AUSTRALIA: "AU",
+  CHILE: "CL",
+  ARGENTINA: "AR",
+  LESOTHO: "LS",
+  "SOUTH AFRICA": "ZA"
+};
+function normalizeCountryCode(raw) {
+  if (!raw)
+    return void 0;
+  const trimmed = raw.trim().toUpperCase();
+  if (trimmed.length === 2)
+    return trimmed;
+  return COUNTRY_NAME_TO_CODE[trimmed] ?? void 0;
+}
+function inferCountryCodeFromLatLng(lat, lng) {
+  if (lat >= 30 && lat <= 46 && lng >= 129 && lng <= 146)
+    return "JP";
+  if (lat >= -47.5 && lat <= -34 && lng >= 166 && lng <= 179)
+    return "NZ";
+  if (lat >= -44 && lat <= -10 && lng >= 112 && lng <= 154)
+    return "AU";
+  if (lat >= -56 && lat <= -17 && lng >= -76 && lng <= -53) {
+    if (lat <= -38 && lng >= -71.5)
+      return "AR";
+    if (lng < -69.5)
+      return "CL";
+    return "AR";
+  }
+  if (lat >= -35 && lat <= -22 && lng >= 16 && lng <= 33)
+    return "ZA";
+  if (lat >= 41 && lat <= 43.6 && lng >= 40 && lng <= 46.8)
+    return "GE";
+  if (lat >= 55 && lat <= 71.5 && lng >= 4.5 && lng <= 25) {
+    return lng < 12.5 ? "NO" : "SE";
+  }
+  if (lat >= 24 && lat <= 72 && lng >= -170 && lng <= -52) {
+    if (lat >= 49.01 && lat <= 72 && lng >= -141 && lng <= -52)
+      return "CA";
+    return "US";
+  }
+  if (lat >= 42.3 && lat <= 42.7 && lng >= 1.4 && lng <= 1.8)
+    return "AD";
+  if (lat >= 36 && lat <= 43.8 && lng >= -9.5 && lng <= 3.5)
+    return "ES";
+  if (lat >= 45.95 && lat <= 47.81 && lng >= 6.98 && lng <= 10.49) {
+    if (lat >= 46.95 && lng >= 9.6)
+      return "AT";
+    return "CH";
+  }
+  if (lat >= 42.3 && lat <= 51.1 && lng >= -5 && lng <= 7.2)
+    return "FR";
+  if (lat >= 46.37 && lat <= 49.02 && lng >= 9.53 && lng <= 17.16)
+    return "AT";
+  if (lat >= 36.6 && lat <= 47.1 && lng >= 6.6 && lng <= 18.5)
+    return "IT";
+  if (lat >= 47.27 && lat <= 55.1 && lng >= 5.86 && lng <= 15.05)
+    return "DE";
+  return "INTL";
+}
+function resolveInternationalEmergency(lat, lng, countryCode) {
+  const code = normalizeCountryCode(countryCode) ?? inferCountryCodeFromLatLng(lat, lng);
+  switch (code) {
+    case "CH":
+      return {
+        countryCode: "CH",
+        countryName: "Switzerland",
+        medicalPhone: "144",
+        mountainRescuePhone: "1414",
+        policePhone: "117",
+        displayLabel: "CH: 144 / Rega 1414"
+      };
+    case "FR":
+      return {
+        countryCode: "FR",
+        countryName: "France",
+        medicalPhone: "112",
+        mountainRescuePhone: "112",
+        policePhone: "112",
+        displayLabel: "FR: 112"
+      };
+    case "IT":
+      return {
+        countryCode: "IT",
+        countryName: "Italy",
+        medicalPhone: "112",
+        mountainRescuePhone: "112",
+        policePhone: "112",
+        displayLabel: "IT: 112"
+      };
+    case "AT":
+      return {
+        countryCode: "AT",
+        countryName: "Austria",
+        medicalPhone: "112",
+        mountainRescuePhone: "112",
+        policePhone: "112",
+        displayLabel: "AT: 112"
+      };
+    case "DE":
+      return {
+        countryCode: "DE",
+        countryName: "Germany",
+        medicalPhone: "112",
+        mountainRescuePhone: "112",
+        policePhone: "112",
+        displayLabel: "DE: 112"
+      };
+    case "ES":
+      return {
+        countryCode: "ES",
+        countryName: "Spain",
+        medicalPhone: "112",
+        mountainRescuePhone: "112",
+        policePhone: "112",
+        displayLabel: "ES: 112"
+      };
+    case "SE":
+      return {
+        countryCode: "SE",
+        countryName: "Sweden",
+        medicalPhone: "112",
+        mountainRescuePhone: "112",
+        policePhone: "112",
+        displayLabel: "SE: 112"
+      };
+    case "NO":
+      return {
+        countryCode: "NO",
+        countryName: "Norway",
+        medicalPhone: "112",
+        mountainRescuePhone: "112",
+        policePhone: "112",
+        displayLabel: "NO: 112"
+      };
+    case "FI":
+    case "AD":
+      return {
+        countryCode: code,
+        countryName: code === "AD" ? "Andorra" : "Finland",
+        medicalPhone: "112",
+        mountainRescuePhone: "112",
+        policePhone: "112",
+        displayLabel: `${code}: 112`
+      };
+    case "GE":
+      return {
+        countryCode: "GE",
+        countryName: "Georgia",
+        medicalPhone: "112",
+        mountainRescuePhone: "112",
+        policePhone: "112",
+        displayLabel: "GE: 112"
+      };
+    case "US":
+      return {
+        countryCode: "US",
+        countryName: "United States",
+        medicalPhone: "911",
+        mountainRescuePhone: "911",
+        policePhone: "911",
+        displayLabel: "US: 911"
+      };
+    case "CA":
+      return {
+        countryCode: "CA",
+        countryName: "Canada",
+        medicalPhone: "911",
+        mountainRescuePhone: "911",
+        policePhone: "911",
+        displayLabel: "CA: 911"
+      };
+    case "JP":
+      return {
+        countryCode: "JP",
+        countryName: "Japan",
+        medicalPhone: "119",
+        mountainRescuePhone: "110",
+        policePhone: "110",
+        displayLabel: "JP: 110 / 119"
+      };
+    case "NZ":
+      return {
+        countryCode: "NZ",
+        countryName: "New Zealand",
+        medicalPhone: "111",
+        mountainRescuePhone: "111",
+        policePhone: "111",
+        displayLabel: "NZ: 111"
+      };
+    case "AU":
+      return {
+        countryCode: "AU",
+        countryName: "Australia",
+        medicalPhone: "000",
+        mountainRescuePhone: "000",
+        policePhone: "000",
+        displayLabel: "AU: 000"
+      };
+    case "CL":
+      return {
+        countryCode: "CL",
+        countryName: "Chile",
+        medicalPhone: "131",
+        mountainRescuePhone: "133",
+        policePhone: "133",
+        displayLabel: "CL: 131"
+      };
+    case "AR":
+      return {
+        countryCode: "AR",
+        countryName: "Argentina",
+        medicalPhone: "911",
+        mountainRescuePhone: "911",
+        policePhone: "911",
+        displayLabel: "AR: 911"
+      };
+    case "LS":
+    case "ZA":
+      return {
+        countryCode: code,
+        countryName: code === "LS" ? "Lesotho" : "South Africa",
+        medicalPhone: "112",
+        mountainRescuePhone: "112",
+        policePhone: "112",
+        displayLabel: `${code}: 112`
+      };
+    default:
+      return {
+        countryCode: "INTL",
+        countryName: "International",
+        medicalPhone: "112",
+        mountainRescuePhone: "911",
+        policePhone: "112",
+        displayLabel: "112 / 911"
+      };
+  }
+}
+function toDmsPart(value, posHemisphere, negHemisphere) {
+  const hemisphere = value >= 0 ? posHemisphere : negHemisphere;
+  const abs = Math.abs(value);
+  const deg = Math.floor(abs);
+  const minFloat = (abs - deg) * 60;
+  const min = Math.floor(minFloat);
+  const sec = (minFloat - min) * 60;
+  return `${deg}\xB0${String(min).padStart(2, "0")}'${sec.toFixed(1).padStart(4, "0")}"${hemisphere}`;
+}
+function formatDmsCoords(lat, lng, elevationM) {
+  const base = `${toDmsPart(lat, "N", "S")}, ${toDmsPart(lng, "E", "W")}`;
+  if (typeof elevationM === "number" && Number.isFinite(elevationM)) {
+    return `${base} @ ${Math.round(elevationM)}m`;
+  }
+  return base;
+}
 function findNearestNode(graph, lng, lat) {
   let bestId = graph.nodes[0]?.id ?? "";
   let bestName = graph.nodes[0]?.name ?? "";
@@ -28420,331 +28577,52 @@ function findNearestPisteMarker(graph, lng, lat) {
   }
   return bestLabel || "Off-Piste Sector";
 }
-function buildSosPayload(graph, lng, lat, elevationM) {
-  const nearest = findNearestNode(graph, lng, lat);
-  const nearestPisteMarker = findNearestPisteMarker(graph, lng, lat);
+function buildSosPayload(graph, lng, lat, elevationM, options = {}) {
+  const emergency = resolveInternationalEmergency(lat, lng, options.countryCode ?? graph?.summary.country);
+  const roundedElev = Math.round(elevationM);
   const latDir = lat >= 0 ? "N" : "S";
   const lngDir = lng >= 0 ? "E" : "W";
-  const formattedCoords = `${Math.abs(lat).toFixed(5)}\xB0${latDir}, ${Math.abs(lng).toFixed(5)}\xB0${lngDir} @ ${Math.round(elevationM)}m`;
+  const formattedCoords = `${Math.abs(lat).toFixed(5)}\xB0${latDir}, ${Math.abs(lng).toFixed(5)}\xB0${lngDir} @ ${roundedElev}m`;
+  const dmsCoords = formatDmsCoords(lat, lng, roundedElev);
+  if (!graph) {
+    return {
+      resortId: "global-gps",
+      resortName: options.stationName || "Global Alpine GPS",
+      patrolPhone: emergency.medicalPhone,
+      airRescuePhone: emergency.mountainRescuePhone,
+      emergencyLabel: emergency.displayLabel,
+      countryCode: emergency.countryCode,
+      lat,
+      lng,
+      elevationM: roundedElev,
+      nearestPisteMarker: options.nearestTrailName || "Off-Piste / Backcountry",
+      nearestNodeName: options.stationName || "Open Terrain",
+      formattedCoords,
+      dmsCoords
+    };
+  }
+  const nearest = findNearestNode(graph, lng, lat);
+  const nearestPisteMarker = options.nearestTrailName || findNearestPisteMarker(graph, lng, lat);
   return {
     resortId: graph.summary.id,
     resortName: graph.summary.name,
-    patrolPhone: graph.summary.patrolPhone,
-    airRescuePhone: graph.summary.airRescuePhone,
+    patrolPhone: graph.summary.patrolPhone || emergency.medicalPhone,
+    airRescuePhone: graph.summary.airRescuePhone || emergency.mountainRescuePhone,
+    emergencyLabel: emergency.displayLabel,
+    countryCode: emergency.countryCode,
     lat,
     lng,
-    elevationM: Math.round(elevationM),
+    elevationM: roundedElev,
     nearestPisteMarker,
-    nearestNodeName: nearest.name,
-    formattedCoords
+    nearestNodeName: options.stationName || nearest.name,
+    formattedCoords,
+    dmsCoords
   };
 }
 
-// server/src/simulator.ts
+// server/src/snapshot.ts
 var DEFAULT_GROUP_CODE = "ALPINE-2026";
 var DEFAULT_RESORT_ID = "zermatt-cervinia";
-var DEFAULT_SIM_TRACKS = [
-  {
-    memberId: "maya",
-    name: "Maya Chen",
-    initials: "MC",
-    color: "#1D5FA8",
-    label: "Gant-Blauherd Gondola",
-    targetName: "Blauherd",
-    state: "riding_lift",
-    speedKmh: 18,
-    bearingDeg: 62,
-    batteryPct: 86,
-    points: [
-      [7.7722, 46.0074, 2223],
-      [7.7758, 46.0086, 2310],
-      [7.7795, 46.0098, 2398],
-      [7.7832, 46.0111, 2485],
-      [7.7868, 46.0124, 2571]
-    ]
-  },
-  {
-    memberId: "liam",
-    name: "Liam Novak",
-    initials: "LN",
-    color: "#1F7A4C",
-    label: "Blue #6 toward Findlerhof",
-    targetName: "Findlerhof",
-    state: "descending",
-    speedKmh: 38,
-    bearingDeg: 238,
-    batteryPct: 79,
-    points: [
-      [7.7865, 46.0118, 2550],
-      [7.7824, 46.0095, 2420],
-      [7.7782, 46.0071, 2295],
-      [7.7741, 46.0049, 2170],
-      [7.7702, 46.0028, 2050]
-    ]
-  },
-  {
-    memberId: "elena",
-    name: "Elena Rossi",
-    initials: "ER",
-    color: "#C8352B",
-    label: "Cervinia Sector \xB7 Cross-Border Return",
-    targetName: "Plateau Rosa Return",
-    state: "descending",
-    speedKmh: 31,
-    bearingDeg: 18,
-    batteryPct: 72,
-    points: [
-      [7.7052, 45.9355, 2820],
-      [7.7078, 45.9378, 2910],
-      [7.7104, 45.9401, 2995],
-      [7.7131, 45.9422, 3070],
-      [7.7158, 45.9441, 3140]
-    ]
-  }
-];
-var MountainSimulator = class {
-  db;
-  callbacks;
-  timer = null;
-  enabled = false;
-  step = 0;
-  constructor(db, callbacks = {}) {
-    this.db = db;
-    this.callbacks = callbacks;
-  }
-  seedDefaultGroup() {
-    this.db.ensureGroup(
-      DEFAULT_GROUP_CODE,
-      DEFAULT_RESORT_ID,
-      "Zermatt-Cervinia Crew"
-    );
-    const existing = this.db.getGroupMembers(DEFAULT_GROUP_CODE);
-    if (existing.length > 0) {
-      return existing;
-    }
-    const graph = this.safeGetGraph(DEFAULT_RESORT_ID);
-    const seeded = this.buildMembersAtStep(0, graph);
-    for (const member of seeded) {
-      this.db.upsertGroupMember(DEFAULT_GROUP_CODE, member);
-    }
-    return seeded;
-  }
-  isEnabled() {
-    return this.enabled;
-  }
-  setEnabled(enabled, intervalMs = 2500) {
-    if (enabled) {
-      this.start(intervalMs);
-    } else {
-      this.stop();
-    }
-    return this.enabled;
-  }
-  start(intervalMs = 2500) {
-    this.seedDefaultGroup();
-    if (this.timer) {
-      clearInterval(this.timer);
-    }
-    this.enabled = true;
-    this.timer = setInterval(() => {
-      if (this.enabled) {
-        this.tick();
-      }
-    }, intervalMs);
-    this.timer.unref();
-  }
-  stop() {
-    this.enabled = false;
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
-  }
-  tick() {
-    this.step += 1;
-    const graph = this.safeGetGraph(DEFAULT_RESORT_ID);
-    const updated = this.buildMembersAtStep(this.step, graph);
-    const activeResult = [];
-    for (const member of updated) {
-      const existing = this.db.getGroupMember(DEFAULT_GROUP_CODE, member.id);
-      if (existing && !existing.sharingActive) {
-        activeResult.push(existing);
-        continue;
-      }
-      this.db.upsertGroupMember(DEFAULT_GROUP_CODE, member);
-      this.callbacks.onMemberUpdate?.(DEFAULT_GROUP_CODE, member);
-      activeResult.push(member);
-    }
-    return activeResult;
-  }
-  syncToWallClock(nowMs = Date.now()) {
-    this.db.ensureGroup(
-      DEFAULT_GROUP_CODE,
-      DEFAULT_RESORT_ID,
-      "Zermatt-Cervinia Crew"
-    );
-    const graph = this.safeGetGraph(DEFAULT_RESORT_ID);
-    const updated = this.buildMembersAtWallClock(nowMs, graph);
-    const activeResult = [];
-    for (const member of updated) {
-      const existing = this.db.getGroupMember(DEFAULT_GROUP_CODE, member.id);
-      if (existing && !existing.sharingActive) {
-        activeResult.push(existing);
-        continue;
-      }
-      this.db.upsertGroupMember(DEFAULT_GROUP_CODE, member);
-      activeResult.push(member);
-    }
-    return activeResult;
-  }
-  triggerOpsIncident(resortId, edgeId, status = "wind_hold") {
-    this.db.setOpsOverride(resortId, edgeId, status);
-    this.callbacks.onOpsUpdate?.(resortId, edgeId, status);
-    return { resortId, edgeId, status };
-  }
-  triggerDefaultWindHold() {
-    const graph = this.safeGetGraph(DEFAULT_RESORT_ID);
-    const crossBorderLift = graph?.edges.find((e) => e.kind === "lift" && e.isCrossBorderReturn) ?? graph?.edges.find((e) => e.kind === "lift") ?? { id: "gant-blauherd-gondola" };
-    return this.triggerOpsIncident(
-      DEFAULT_RESORT_ID,
-      crossBorderLift.id,
-      "wind_hold"
-    );
-  }
-  safeGetGraph(resortId) {
-    try {
-      return getResortGraph(resortId);
-    } catch {
-      return null;
-    }
-  }
-  buildMembersAtWallClock(nowMs, graph) {
-    const coreDemoById = this.getCoreDemoMap(graph);
-    const stepMs = 2500;
-    return DEFAULT_SIM_TRACKS.map((track) => {
-      const cycleLen = track.points.length * 2 - 2;
-      const stepFloat = (nowMs / stepMs % cycleLen + cycleLen) % cycleLen;
-      const rawIdx0 = Math.floor(stepFloat);
-      const rawIdx1 = (rawIdx0 + 1) % cycleLen;
-      const frac = stepFloat - rawIdx0;
-      const ptIdx0 = rawIdx0 < track.points.length ? rawIdx0 : cycleLen - rawIdx0;
-      const ptIdx1 = rawIdx1 < track.points.length ? rawIdx1 : cycleLen - rawIdx1;
-      const p0 = track.points[ptIdx0];
-      const p1 = track.points[ptIdx1];
-      const lng = p0[0] + (p1[0] - p0[0]) * frac;
-      const lat = p0[1] + (p1[1] - p0[1]) * frac;
-      const elevationM = Math.round(p0[2] + (p1[2] - p0[2]) * frac);
-      const nearest = graph ? this.safeNearestNode(graph, lng, lat) : `${track.memberId}-node`;
-      const heading = graph ? this.safePredictHeading(graph, lng, lat, track) : {
-        state: track.state,
-        edgeName: track.label,
-        targetName: track.targetName,
-        etaMin: Math.max(1, 5 - ptIdx0),
-        bearingDeg: track.bearingDeg,
-        speedKmh: track.speedKmh,
-        summary: `${track.label} toward ${track.targetName}`
-      };
-      const coreBase = coreDemoById.get(track.memberId);
-      const minuteDrain = Math.floor(nowMs / 6e4 % 12);
-      return {
-        id: track.memberId,
-        name: coreBase?.name ?? track.name,
-        initials: coreBase?.initials ?? track.initials,
-        color: coreBase?.color ?? track.color,
-        resortId: DEFAULT_RESORT_ID,
-        lng,
-        lat,
-        elevationM,
-        nearestNodeId: nearest,
-        runOrLiftLabel: track.label,
-        batteryPct: Math.max(15, track.batteryPct - minuteDrain),
-        sharingActive: true,
-        updatedAtMs: nowMs,
-        heading
-      };
-    });
-  }
-  getCoreDemoMap(graph) {
-    let coreDemoById = /* @__PURE__ */ new Map();
-    if (graph) {
-      try {
-        for (const m of createDemoMembersForResort(DEFAULT_RESORT_ID)) {
-          coreDemoById.set(m.id, m);
-        }
-      } catch {
-        coreDemoById = /* @__PURE__ */ new Map();
-      }
-    }
-    return coreDemoById;
-  }
-  buildMembersAtStep(step, graph) {
-    const now = Date.now();
-    const coreDemoById = this.getCoreDemoMap(graph);
-    return DEFAULT_SIM_TRACKS.map((track) => {
-      const cycleLen = track.points.length * 2 - 2;
-      const rawIdx = step % cycleLen;
-      const ptIdx = rawIdx < track.points.length ? rawIdx : cycleLen - rawIdx;
-      const [lng, lat, elevationM] = track.points[ptIdx];
-      const nearest = graph ? this.safeNearestNode(graph, lng, lat) : `${track.memberId}-node`;
-      const heading = graph ? this.safePredictHeading(graph, lng, lat, track) : {
-        state: track.state,
-        edgeName: track.label,
-        targetName: track.targetName,
-        etaMin: Math.max(1, 5 - ptIdx),
-        bearingDeg: track.bearingDeg,
-        speedKmh: track.speedKmh,
-        summary: `${track.label} toward ${track.targetName}`
-      };
-      const coreBase = coreDemoById.get(track.memberId);
-      return {
-        id: track.memberId,
-        name: coreBase?.name ?? track.name,
-        initials: coreBase?.initials ?? track.initials,
-        color: coreBase?.color ?? track.color,
-        resortId: DEFAULT_RESORT_ID,
-        lng,
-        lat,
-        elevationM,
-        nearestNodeId: nearest,
-        runOrLiftLabel: track.label,
-        batteryPct: Math.max(15, track.batteryPct - Math.floor(step / 20)),
-        sharingActive: true,
-        updatedAtMs: now,
-        heading
-      };
-    });
-  }
-  safeNearestNode(graph, lng, lat) {
-    try {
-      return findNearestNode(graph, lng, lat).nodeId;
-    } catch {
-      return graph.nodes[0]?.id ?? "base";
-    }
-  }
-  safePredictHeading(graph, lng, lat, track) {
-    try {
-      return predictHeadingIntent(
-        graph,
-        lng,
-        lat,
-        track.speedKmh,
-        track.bearingDeg
-      );
-    } catch {
-      return {
-        state: track.state,
-        edgeName: track.label,
-        targetName: track.targetName,
-        etaMin: 4,
-        bearingDeg: track.bearingDeg,
-        speedKmh: track.speedKmh,
-        summary: `${track.label} -> ${track.targetName}`
-      };
-    }
-  }
-};
-
-// server/src/snapshot.ts
 function normalizeGroupCode(raw) {
   if (typeof raw !== "string") return "";
   return raw.trim().toUpperCase().replace(/[^A-Z0-9-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 32);
@@ -28781,18 +28659,7 @@ function buildGroupSnapshot(db, rawGroupCode, requestedResortId, overrideMinutes
   if (!existingGroup) {
     db.ensureGroup(groupCode, resortId);
   }
-  let members = db.getGroupMembers(groupCode);
-  if (members.length === 0 && groupCode !== DEFAULT_GROUP_CODE) {
-    try {
-      const demo = createDemoMembersForResort(resortId);
-      for (const m of demo) {
-        db.upsertGroupMember(groupCode, m);
-      }
-      members = db.getGroupMembers(groupCode);
-    } catch {
-      members = [];
-    }
-  }
+  const members = db.getGroupMembers(groupCode);
   const meetupPins = db.getMeetupPins(groupCode);
   const opsOverrides = db.getOpsOverrides(resortId);
   const waitEstimates = computeWaitEstimates(db, resortId);
@@ -29038,20 +28905,6 @@ function parseClockOverride(query) {
   }
   return void 0;
 }
-function seedGroupMembersIfEmpty(db, groupCode, resortId) {
-  if (db.getGroupMembers(groupCode).length > 0) return;
-  if (groupCode === DEFAULT_GROUP_CODE && resortId === DEFAULT_RESORT_ID) {
-    new MountainSimulator(db).seedDefaultGroup();
-    return;
-  }
-  try {
-    const demoMembers = createDemoMembersForResort(resortId);
-    for (const demo of demoMembers) {
-      db.upsertGroupMember(groupCode, demo);
-    }
-  } catch {
-  }
-}
 function createGroupsRouter(db, wsHub) {
   const router = (0, import_express2.Router)();
   router.post("/groups", (req, res) => {
@@ -29069,7 +28922,6 @@ function createGroupsRouter(db, wsHub) {
       return;
     }
     db.setGroupResort(groupCode, resortId);
-    seedGroupMembersIfEmpty(db, groupCode, resortId);
     if (typeof body.memberName === "string" && body.memberName.trim()) {
       const { member } = upsertOptInMember(db, {
         groupCode,
@@ -29118,7 +28970,6 @@ function createGroupsRouter(db, wsHub) {
     const existingGroup = db.getGroup(groupCode);
     const resolvedResortId = typeof body.resortId === "string" && body.resortId.trim() ? body.resortId.trim() : existingGroup?.resortId ?? DEFAULT_RESORT_ID;
     db.ensureGroup(groupCode, resolvedResortId);
-    seedGroupMembersIfEmpty(db, groupCode, resolvedResortId);
     const { member, sessionExpiresAtMs } = upsertOptInMember(db, {
       groupCode,
       memberId: body.memberId,
@@ -29224,7 +29075,7 @@ var VALID_OPS_STATUSES = /* @__PURE__ */ new Set([
   "closed",
   "grooming"
 ]);
-function createOpsRouter(db, wsHub, simulator) {
+function createOpsRouter(db, wsHub) {
   const router = (0, import_express3.Router)();
   router.post("/ops/status", (req, res) => {
     const body = req.body;
@@ -29276,21 +29127,9 @@ function createOpsRouter(db, wsHub, simulator) {
       waitEstimates
     });
   });
-  router.post("/ops/simulator", (req, res) => {
-    if (!simulator) {
-      res.status(503).json({ error: "Simulator not attached" });
-      return;
-    }
-    const body = req.body ?? {};
-    if (typeof body.enabled === "boolean") {
-      simulator.setEnabled(body.enabled);
-    }
-    const members = body.tick ? simulator.tick() : void 0;
-    const incident = body.incident ? simulator.triggerDefaultWindHold() : void 0;
+  router.post("/ops/simulator", (_req, res) => {
     res.json({
-      enabled: simulator.isEnabled(),
-      ...members ? { members } : {},
-      ...incident ? { incident } : {}
+      enabled: false
     });
   });
   router.post("/sos", (req, res) => {
@@ -29547,9 +29386,6 @@ function resolveShareSession(db, token) {
   }
   if (recoveredFromToken) {
     db.createShareSession(session);
-    if (session.groupCode === DEFAULT_GROUP_CODE && db.getGroupMembers(DEFAULT_GROUP_CODE).length === 0) {
-      new MountainSimulator(db).seedDefaultGroup();
-    }
   }
   return { status: 200, session };
 }
@@ -29915,8 +29751,6 @@ function createVercelApp(options = {}) {
   const store = new MemoryStore({
     snapshotPath: options.snapshotPath
   });
-  const simulator = new MountainSimulator(store);
-  simulator.seedDefaultGroup();
   app2.use((0, import_cors.default)());
   app2.use(import_express8.default.json({ limit: "2mb" }));
   app2.get("/api/health", (_req, res) => {
@@ -29924,21 +29758,15 @@ function createVercelApp(options = {}) {
       ok: true,
       service: "alpinesync-server",
       realtimeMode: "poll",
-      simulatorEnabled: true,
+      simulatorEnabled: false,
       timestampMs: Date.now()
     });
-  });
-  app2.get("/api/groups/:code/poll", (req, _res, next) => {
-    if (normalizeGroupCode(req.params.code) === DEFAULT_GROUP_CODE) {
-      simulator.syncToWallClock(Date.now());
-    }
-    next();
   });
   app2.use("/api", createResortsRouter());
   app2.use("/api", createRoutingRouter(store));
   app2.use("/api", createGroupsRouter(store));
   app2.use("/api", createShareRouter(store));
-  app2.use("/api", createOpsRouter(store, void 0, simulator));
+  app2.use("/api", createOpsRouter(store));
   app2.use("/api", createRunsRouter(store));
   app2.use("/api", createDownloadsRouter(options.fetchImpl));
   return app2;

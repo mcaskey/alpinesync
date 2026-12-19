@@ -13,8 +13,10 @@ import type {
 export interface AlpineMapStageProps {
   graph: ResortGraph;
   theme: 'light' | 'dark';
+  basemapMode?: 'topo' | 'satellite' | 'night';
   is3D: boolean;
   showOnlineTerrain?: boolean;
+  showSlopeAngle?: boolean;
   offlineMode?: boolean;
   mapPadding?: { top: number; right: number; bottom: number; left: number };
   members: GroupMember[];

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, Clock, MapPin, Moon, Sun, Users, Utensils, X } from 'lucide-react';
-import type { LiftWaitEstimate } from '@alpinesync/core';
+import { predictHeadingIntent, type GroupMember, type LiftWaitEstimate, type MeetupPin } from '@alpinesync/core';
 import { AlpineMapStage } from '../map/AlpineMapStage';
 import { createSpectatorMeetup, fetchShareSnapshot, type ShareSnapshot } from '../lib/api';
+import { createSpectatorPinByCode, getSpectatorGroupByCode } from '../lib/socialService';
 import {
   formatElevation,
   loadUnitSystem,
@@ -50,6 +51,83 @@ export function SpectatorView({ token }: SpectatorViewProps) {
       try {
         const data = await fetchShareSnapshot(token);
         if (!active) return;
+
+        // Merge any real live Supabase squad members & meetup pins for this group code
+        try {
+          const sbGroup = await getSpectatorGroupByCode(data.session.groupCode);
+          if (sbGroup && active) {
+            const sbMembers: GroupMember[] = (sbGroup.members ?? [])
+              .filter(
+                (m) => m.sharing_location && typeof m.lng === 'number' && typeof m.lat === 'number',
+              )
+              .map((m) => {
+                const name = m.display_name || m.handle || 'Rider';
+                const initials = name
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map((s) => s[0]?.toUpperCase() ?? '')
+                  .join('');
+                const lng = m.lng as number;
+                const lat = m.lat as number;
+                const elev = m.elevation_m ?? data.graph.summary.baseElevationM;
+                return {
+                  id: m.user_id,
+                  name,
+                  initials: initials || 'R',
+                  color: m.avatar_color || '#1D5FA8',
+                  resortId: data.graph.summary.id,
+                  sharingActive: true,
+                  lng,
+                  lat,
+                  elevationM: elev,
+                  nearestNodeId: m.user_id,
+                  runOrLiftLabel: m.activity_label ?? 'On mountain',
+                  batteryPct: 100,
+                  updatedAtMs: Date.parse(m.updated_at) || Date.now(),
+                  heading: predictHeadingIntent(
+                    data.graph,
+                    lng,
+                    lat,
+                    m.speed_kmh ?? 0,
+                    m.bearing_deg ?? 0,
+                  ),
+                };
+              });
+
+            const sbPins: MeetupPin[] = (sbGroup.meetup_pins ?? []).map((p) => ({
+              id: p.id,
+              groupCode: data.session.groupCode,
+              resortId: data.graph.summary.id,
+              nodeId: p.id,
+              label: p.label,
+              note: p.note ?? undefined,
+              createdBy: p.created_by_name,
+              lng: p.lng,
+              lat: p.lat,
+              elevationM: p.elevation_m,
+              createdAtMs: Date.parse(p.created_at) || Date.now(),
+            }));
+
+            const mergedMembers = [
+              ...sbMembers,
+              ...data.members.filter((m) => !sbMembers.some((sm) => sm.id === m.id)),
+            ];
+            const mergedPins = [
+              ...sbPins,
+              ...data.meetupPins.filter((p) => !sbPins.some((sp) => sp.id === p.id)),
+            ];
+            setSnapshot({
+              ...data,
+              members: mergedMembers,
+              meetupPins: mergedPins,
+            });
+            setError(null);
+            return;
+          }
+        } catch {
+          // Ignore Supabase spectator lookup errors gracefully
+        }
+
         setSnapshot(data);
         setError(null);
       } catch (err) {
@@ -170,6 +248,15 @@ export function SpectatorView({ token }: SpectatorViewProps) {
         note: meetupNote.trim() || undefined,
         createdBy: companionName.trim() || 'Family Companion',
       });
+      void createSpectatorPinByCode({
+        code: session.groupCode,
+        createdByName: companionName.trim() || 'Family Companion',
+        label: meetupLabel.trim(),
+        note: meetupNote.trim() || null,
+        lng: pin.lng,
+        lat: pin.lat,
+        elev: pin.elevationM,
+      }).catch(() => undefined);
       setSnapshot((prev) =>
         prev
           ? {
@@ -196,6 +283,7 @@ export function SpectatorView({ token }: SpectatorViewProps) {
         <AlpineMapStage
           graph={graph}
           theme={theme}
+          basemapMode={theme === 'dark' ? 'night' : 'topo'}
           is3D={is3D}
           showOnlineTerrain={true}
           unitSystem={unitSystem}
@@ -379,7 +467,11 @@ export function SpectatorView({ token }: SpectatorViewProps) {
           </form>
         )}
 
-        {!sheetExpanded ? (
+        {members.length === 0 ? (
+          <p className="rounded-xl bg-[var(--color-bg-surface)] px-3 py-2.5 text-xs text-[var(--color-ink-muted)]">
+            No riders are currently sharing live GPS telemetry.
+          </p>
+        ) : !sheetExpanded ? (
           <div className="flex flex-wrap gap-1.5">
             {members.map((m) => (
               <button

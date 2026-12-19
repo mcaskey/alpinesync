@@ -1,56 +1,71 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  findNearestNode,
+  buildSosPayload,
   getResortGraph,
-  listResortSummaries,
-  type InterceptResult,
+  predictHeadingIntent,
+  type GroupMember,
   type MeetupPin,
-  type MountainPoi,
-  type OpsStatus,
-  type ResortGraph,
-  type ResortSummary,
   type RoutePreferences,
-  type RouteResult,
   type SosPayload,
+  type TrackPoint,
 } from '@alpinesync/core';
-import { AlpineMapStage } from './map/AlpineMapStage';
-import { packStore, type InstalledPackMeta } from './offline/packStore';
+import { AccountReferralsModal } from './components/AccountReferralsModal';
+import { AuthDialog } from './components/AuthDialog';
 import { BottomDock, type NavTab } from './components/BottomDock';
 import { DownloadAppsDialog } from './components/DownloadAppsDialog';
-import { GroupDrawer, type GpsSourceMode } from './components/GroupDrawer';
-import { LastLiftPill } from './components/LastLiftPill';
 import { MapInspectCard } from './components/MapInspectCard';
 import { MeetupToast } from './components/MeetupToast';
 import { MountainDrawer } from './components/MountainDrawer';
-import { RouteDrawer } from './components/RouteDrawer';
+import { RouteDrawer, type RoutePointSelection } from './components/RouteDrawer';
 import { SosDialog } from './components/SosDialog';
-import { TopBar } from './components/TopBar';
+import { SquadDrawer } from './components/SquadDrawer';
+import { TopBar, type ActiveMountainInfo, type BasemapMode } from './components/TopBar';
 import { TurnByTurnBanner } from './components/TurnByTurnBanner';
 import { TweaksBar } from './components/TweaksBar';
-import { useGroupSync } from './hooks/useGroupSync';
-import { useRunRecorder } from './hooks/useRunRecorder';
+import { WalkieTalkieBar } from './components/WalkieTalkieBar';
+import { useSquadRealtime } from './hooks/useSquadRealtime';
 import { useVoiceGuidance } from './hooks/useVoiceGuidance';
+import { useWalkieTalkie } from './hooks/useWalkieTalkie';
+import { createShareSession } from './lib/api';
 import {
-  computeIntercept,
-  computeRoute,
-  createMeetupPin,
-  createShareSession,
-  deleteMeetupPin,
-  fetchResortPack,
-  fetchResorts,
-  fetchSosPayload,
-  joinOrCreateGroup,
-  submitWaitSample,
-  updateLocationOptIn,
-  updateOpsStatus,
-} from './lib/api';
+  restoreSession,
+  syncOAuthSession,
+  type AlpineProfile,
+  type AuthSession,
+} from './lib/authService';
+import {
+  WORLD_SKI_DESTINATIONS,
+  type GlobalMountainSearchResult,
+  type WorldSkiDestination,
+} from './lib/openSkiMapService';
+import { supabase } from './lib/supabase';
 import { loadUnitSystem, saveUnitSystem, type UnitSystem } from './lib/units';
+import { AlpineMapStage, type OsmInspectFeature } from './map/AlpineMapStage';
+import {
+  buildLiveOsmGraph,
+  findLiveOsmIntercept,
+  findLiveOsmRoute,
+  type LiveOsmInterceptResult,
+  type LiveOsmRouteResult,
+  type OsmTopologyGraph,
+} from './map/liveOsmRouter';
 import { SpectatorView } from './pages/SpectatorView';
 
-const DEFAULT_RESORT_ID = 'zermatt-cervinia';
-const DEFAULT_GROUP_CODE = 'ALPINE-2026';
-const SELF_MEMBER_ID = 'user-self';
-const TEST_RETURN_CLOCK_MIN = 14 * 60 + 45; // 14:45 afternoon cross-border return window
+const PENDING_REFERRAL_KEY = 'alpinesync:pending_referral';
+
+function destinationToMountain(dest: WorldSkiDestination): ActiveMountainInfo {
+  return {
+    id: dest.id,
+    name: dest.name,
+    region: dest.region,
+    country: dest.country,
+    countryCode: dest.countryCode,
+    center: dest.center,
+    baseElevationM: dest.baseElevationM,
+    summitElevationM: dest.summitElevationM,
+    timezone: dest.timezone,
+  };
+}
 
 export function App() {
   const shareMatch =
@@ -63,13 +78,11 @@ export function App() {
 }
 
 function MainExperience() {
-  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [basemapMode, setBasemapMode] = useState<BasemapMode>('topo');
   const [is3D, setIs3D] = useState(true);
-  const [unitSystem, setUnitSystem] = useState<UnitSystem>(() => loadUnitSystem());
-  const [showOnlineTerrain, setShowOnlineTerrain] = useState(true);
+  const [showSlopeAngle, setShowSlopeAngle] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
-  const [clockTestActive, setClockTestActive] = useState(false);
-  const [dismissedAlertId, setDismissedAlertId] = useState<string | null>(null);
+  const [unitSystem, setUnitSystem] = useState<UnitSystem>(() => loadUnitSystem());
   const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
   );
@@ -78,83 +91,72 @@ function MainExperience() {
     return new URLSearchParams(window.location.search).get('tweaks') === '1';
   });
 
-  const [resorts, setResorts] = useState<ResortSummary[]>(() => listResortSummaries());
-  const [activeResortId, setActiveResortId] = useState(DEFAULT_RESORT_ID);
-  const [graph, setGraph] = useState<ResortGraph>(() => getResortGraph(DEFAULT_RESORT_ID));
-
-  // Group Session & Opt-In Privacy
-  const [groupCode, setGroupCode] = useState(DEFAULT_GROUP_CODE);
-  const [riderName, setRiderName] = useState('You');
-  const [sharingActive, setSharingActive] = useState(false);
-  const [gpsSource, setGpsSource] = useState<GpsSourceMode>('node');
-  const [gpsError, setGpsError] = useState<string | null>(null);
-  const [deviceCoords, setDeviceCoords] = useState<{
-    lng: number;
-    lat: number;
-    elevationM: number;
-    bearingDeg: number;
-  } | null>(null);
-
-  const [activeTab, setActiveTab] = useState<NavTab>('map');
-  const [focusTarget, setFocusTarget] = useState<{ lng: number; lat: number; zoom?: number } | null>(null);
-
-  // Map Contextual Inspection State
-  const [selectedPoiId, setSelectedPoiId] = useState<string | null>(null);
-  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
-  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
-
-  // Route, Tour & Intercept State
-  const [originNodeId, setOriginNodeId] = useState<string>(() => graph.nodes[0]?.id ?? '');
-  const [destinationNodeId, setDestinationNodeId] = useState<string>(
-    () => graph.nodes[Math.min(3, graph.nodes.length - 1)]?.id ?? graph.nodes[0]?.id ?? '',
+  // Active mountain (defaults to Zermatt-Cervinia, dynamically updates anywhere on Earth)
+  const [activeMountain, setActiveMountain] = useState<ActiveMountainInfo>(() =>
+    destinationToMountain(WORLD_SKI_DESTINATIONS[0]),
   );
-  const [preferences, setPreferences] = useState<RoutePreferences>({
-    avoidBlack: false,
-    avoidDoubleBlack: false,
-    avoidDragLifts: false,
-    pisteOnly: false,
-  });
-  const [interceptMode, setInterceptMode] = useState(false);
-  const [selectedFriendId, setSelectedFriendId] = useState('');
-  const [activeRoute, setActiveRoute] = useState<RouteResult | null>(null);
-  const [interceptResult, setInterceptResult] = useState<InterceptResult | null>(null);
-  const [activeStepIndex, setActiveStepIndex] = useState(0);
-  const [isTourPlaying, setIsTourPlaying] = useState(false);
-  const [routeLoading, setRouteLoading] = useState(false);
-
-  // Smart Meetup Notification Banner
-  const [toastMeetupPin, setToastMeetupPin] = useState<MeetupPin | null>(null);
-  const seenPinIdsRef = useRef<Set<string>>(new Set());
-  const initializedPinsRef = useRef(false);
-
-  // Top HUD Stack Height Measurement
-  const topStackRef = useRef<HTMLDivElement | null>(null);
-  const [measuredStackBottom, setMeasuredStackBottom] = useState(0);
-
-  // Offline Packs
-  const [installedPacks, setInstalledPacks] = useState<InstalledPackMeta[]>([]);
-  const [storageBytes, setStorageBytes] = useState(0);
-
-  // SOS & Mobile Downloads Dialogs
-  const [sosOpen, setSosOpen] = useState(false);
-  const [sosPayload, setSosPayload] = useState<SosPayload | null>(null);
-  const [downloadsOpen, setDownloadsOpen] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return /^\/download\/?$/.test(window.location.pathname);
-  });
-
-  const voice = useVoiceGuidance();
-
-  const handleToggleUnits = useCallback(() => {
-    setUnitSystem((prev) => {
-      const next = prev === 'metric' ? 'imperial' : 'metric';
-      saveUnitSystem(next);
-      return next;
-    });
+  const fallbackGraph = useMemo(() => {
+    try {
+      return getResortGraph('zermatt-cervinia');
+    } catch {
+      return getResortGraph('chamonix');
+    }
   }, []);
 
-  // Sync theme to document root & track responsive breakpoint for camera padding
+  // Auth & Referral Boot
+  const [session, setSession] = useState<AuthSession | null>(null);
+  const [pendingRefCode, setPendingRefCode] = useState<string | null>(null);
+  const [authDialogOpen, setAuthDialogOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [downloadsOpen, setDownloadsOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' && /^\/downloads?\/?$/i.test(window.location.pathname),
+  );
+  const [sosOpen, setSosOpen] = useState(false);
+  const [sosPayload, setSosPayload] = useState<SosPayload | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const ref = params.get('ref')?.trim();
+    if (ref) {
+      window.localStorage.setItem(PENDING_REFERRAL_KEY, ref);
+      setPendingRefCode(ref);
+    } else {
+      const stored = window.localStorage.getItem(PENDING_REFERRAL_KEY);
+      if (stored) setPendingRefCode(stored);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void restoreSession().then((restored) => {
+      if (active && restored) setSession(restored);
+    });
+
+    const { data: authSub } = supabase.auth.onAuthStateChange((event, sbSession) => {
+      if (!active) return;
+      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && sbSession) {
+        const ref = window.localStorage.getItem(PENDING_REFERRAL_KEY) ?? undefined;
+        void syncOAuthSession(ref)
+          .then((synced) => {
+            if (active && synced) {
+              setSession(synced);
+              window.localStorage.removeItem(PENDING_REFERRAL_KEY);
+              setPendingRefCode(null);
+            }
+          })
+          .catch(() => undefined);
+      }
+    });
+
+    return () => {
+      active = false;
+      authSub.subscription.unsubscribe();
+    };
+  }, []);
+
+  // Sync theme attribute for CSS tokens
+  const theme: 'light' | 'dark' = basemapMode === 'night' ? 'dark' : 'light';
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
@@ -165,219 +167,311 @@ function MainExperience() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
-  // Keyboard shortcut Shift+T for TweaksBar
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.shiftKey && (e.key === 'T' || e.key === 't')) {
-        setTweaksVisible((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  // Squad Realtime & Walkie-Talkie PTT
+  const squad = useSquadRealtime(session);
+  const walkie = useWalkieTalkie({
+    groupId: squad.activeGroupId,
+    session,
+    onPersistVoice: squad.sendVoiceMessage,
+  });
 
-  // Watch Live Device GPS when selected
-  useEffect(() => {
-    if (gpsSource !== 'device') {
-      setGpsError(null);
-      return;
-    }
-    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-      setGpsError('Device geolocation is not available in this browser. Using Mountain Node Picker.');
-      return;
-    }
+  // Live Browser Geolocation for self marker / SOS / routing
+  const [userPosition, setUserPosition] = useState<{
+    lng: number;
+    lat: number;
+    elevationM: number;
+    bearingDeg: number;
+  } | null>(null);
 
+  useEffect(() => {
+    if (!squad.sharingLocation) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
-        const lng = pos.coords.longitude;
-        const lat = pos.coords.latitude;
-        const nearest = findNearestNode(graph, lng, lat);
-        const fallbackNode = graph.nodes.find((n) => n.id === nearest.nodeId) ?? graph.nodes[0];
-        const elevationM =
+        const elev =
           typeof pos.coords.altitude === 'number' && Number.isFinite(pos.coords.altitude)
             ? Math.round(pos.coords.altitude)
-            : fallbackNode?.elevationM ?? graph.summary.baseElevationM;
-        const bearingDeg =
+            : activeMountain.baseElevationM;
+        const bearing =
           typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
-            ? pos.coords.heading
-            : 180;
-        setDeviceCoords({ lng, lat, elevationM, bearingDeg });
-        setGpsError(null);
+            ? Math.round(pos.coords.heading)
+            : 0;
+        setUserPosition({
+          lng: pos.coords.longitude,
+          lat: pos.coords.latitude,
+          elevationM: elev,
+          bearingDeg: bearing,
+        });
+        if (squad.sharingLocation && squad.activeGroupId) {
+          void squad.publishLocation({
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            elev,
+            speed:
+              typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed)
+                ? Math.round(pos.coords.speed * 3.6)
+                : 0,
+            bearing:
+              typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
+                ? Math.round(pos.coords.heading)
+                : 0,
+            radioEnabled: walkie.radioEnabled,
+          });
+        }
       },
-      (err) => {
-        setGpsError(
-          err.code === 1
-            ? 'Location permission denied. Enable browser location or use Mountain Node Picker.'
-            : 'Unable to acquire live GPS signal. Using selected mountain node fallback.',
-        );
-      },
-      { enableHighAccuracy: true, maximumAge: 10000, timeout: 10000 },
+      () => undefined,
+      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 },
     );
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [
+    squad.sharingLocation,
+    squad.activeGroupId,
+    walkie.radioEnabled,
+    activeMountain.baseElevationM,
+  ]);
 
-    return () => {
-      navigator.geolocation.clearWatch(watchId);
-    };
-  }, [gpsSource, graph]);
+  // Convert real Supabase squad members -> GroupMember[] for AlpineMapStage & RouteDrawer
+  const mapMembers = useMemo<GroupMember[]>(() => {
+    const rows = squad.groupState?.members ?? [];
+    return rows
+      .filter((m) => m.sharing_location && typeof m.lng === 'number' && typeof m.lat === 'number')
+      .map((m) => {
+        const name = m.display_name || m.handle || 'Rider';
+        const initials = name
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((s) => s[0]?.toUpperCase() ?? '')
+          .join('');
+        const lng = m.lng as number;
+        const lat = m.lat as number;
+        const elev = m.elevation_m ?? activeMountain.baseElevationM;
+        const speedKmh = m.speed_kmh ?? 0;
+        const bearingDeg = m.bearing_deg ?? 0;
+        return {
+          id: m.user_id,
+          name,
+          initials: initials || 'R',
+          color: m.avatar_color || '#1D5FA8',
+          resortId: activeMountain.id,
+          sharingActive: m.sharing_location,
+          lng,
+          lat,
+          elevationM: elev,
+          nearestNodeId: m.user_id,
+          runOrLiftLabel: m.activity_label ?? 'On mountain',
+          batteryPct: 100,
+          updatedAtMs: Date.parse(m.updated_at) || Date.now(),
+          heading: predictHeadingIntent(fallbackGraph, lng, lat, speedKmh, bearingDeg),
+        };
+      });
+  }, [squad.groupState?.members, activeMountain.id, activeMountain.baseElevationM, fallbackGraph]);
 
-  // Load 50 resorts + installed IndexedDB packs
-  useEffect(() => {
-    fetchResorts(offlineMode).then(setResorts);
-    Promise.all([
-      packStore.listInstalledPacks().catch(() => [] as InstalledPackMeta[]),
-      packStore.estimateStorageBytes().catch(() => ({ usedBytes: 0, quotaBytes: 0, packBytes: 0 })),
-    ]).then(([packs, storage]) => {
-      setInstalledPacks(packs);
-      setStorageBytes(storage.packBytes || storage.usedBytes);
-    });
-  }, [offlineMode]);
+  // Convert real Supabase meetup pins -> MeetupPin[]
+  const mapMeetupPins = useMemo<MeetupPin[]>(() => {
+    const rows = squad.groupState?.meetup_pins ?? [];
+    return rows.map((p) => ({
+      id: p.id,
+      groupCode: squad.groupState?.group.code ?? '',
+      resortId: activeMountain.id,
+      nodeId: p.id,
+      label: p.label,
+      note: p.note ?? undefined,
+      createdBy: p.created_by_name,
+      lng: p.lng,
+      lat: p.lat,
+      elevationM: p.elevation_m,
+      createdAtMs: Date.parse(p.created_at) || Date.now(),
+    }));
+  }, [squad.groupState?.meetup_pins, squad.groupState?.group.code, activeMountain.id]);
 
-  const handleSelectResort = useCallback((nextId: string) => {
-    const immediateGraph = getResortGraph(nextId);
-    setActiveResortId(nextId);
-    setGraph(immediateGraph);
-    const firstNode = immediateGraph.nodes[0]?.id ?? '';
-    const targetNode =
-      immediateGraph.nodes[Math.min(3, immediateGraph.nodes.length - 1)]?.id ?? firstNode;
-    setOriginNodeId(firstNode);
-    setDestinationNodeId(targetNode);
-    setActiveRoute(null);
-    setInterceptResult(null);
-    setActiveStepIndex(0);
-    setIsTourPlaying(false);
-    setSelectedEdgeId(null);
-    setSelectedPoiId(null);
-    setSelectedMemberId(null);
-    setSelectedNodeId(null);
-    setDismissedAlertId(null);
-    setFocusTarget(null);
-  }, []);
+  // Navigation & Map State
+  const [activeTab, setActiveTab] = useState<NavTab>('map');
+  const [focusTarget, setFocusTarget] = useState<{ lng: number; lat: number; zoom?: number } | null>(
+    null,
+  );
+  const [pickMode, setPickMode] = useState<'origin' | 'destination' | 'meetup' | null>(null);
+  const [selectedOsmFeature, setSelectedOsmFeature] = useState<OsmInspectFeature | null>(null);
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [selectedMeetupPinId, setSelectedMeetupPinId] = useState<string | null>(null);
+  const [dismissedPinId, setDismissedPinId] = useState<string | null>(null);
 
-  // Refresh active resort pack in background when online or offline pack exists
-  useEffect(() => {
-    let cancelled = false;
-    fetchResortPack(activeResortId, offlineMode).then((pack) => {
-      if (cancelled) return;
-      setGraph(pack.graph);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeResortId, offlineMode]);
-
-  const clockMinOverride = clockTestActive ? TEST_RETURN_CLOCK_MIN : null;
-
-  const {
-    members,
-    meetupPins,
-    waitEstimates,
-    waitMinutesByLift,
-    opsOverrides,
-    lastLiftAlerts,
-    hasInitialSync,
-    refresh: refreshGroup,
-    applySnapshot,
-    setMembers,
-    setOpsOverrides,
-    setMeetupPins,
-  } = useGroupSync(
-    groupCode,
-    activeResortId,
-    graph,
-    offlineMode,
-    originNodeId,
-    clockMinOverride,
+  // Live OpenSkiMap Viewport Topology Graph
+  const [osmGraph, setOsmGraph] = useState<OsmTopologyGraph>(() =>
+    buildLiveOsmGraph([], []),
   );
 
-  // Reset meetup toast baseline on group or resort switch
-  useEffect(() => {
-    initializedPinsRef.current = false;
-    seenPinIdsRef.current = new Set();
-    setToastMeetupPin(null);
-  }, [groupCode, activeResortId]);
+  const handleViewportNetworkChange = useCallback(
+    (net: {
+      runFeatures: GeoJSON.Feature[];
+      liftFeatures: GeoJSON.Feature[];
+      sampleElevationM: (lng: number, lat: number) => number;
+    }) => {
+      const built = buildLiveOsmGraph(net.runFeatures as any[], net.liftFeatures as any[], {
+        sampleElevationM: net.sampleElevationM,
+      });
+      setOsmGraph(built);
+    },
+    [],
+  );
 
-  // Detect newly arrived MeetupPins (e.g. from Spectator or fellow rider)
-  useEffect(() => {
-    if (!hasInitialSync) return;
-    if (!initializedPinsRef.current) {
-      seenPinIdsRef.current = new Set(meetupPins.map((p) => p.id));
-      initializedPinsRef.current = true;
+  // Routing State
+  const [originPoint, setOriginPoint] = useState<RoutePointSelection | null>(null);
+  const [destinationPoint, setDestinationPoint] = useState<RoutePointSelection | null>(null);
+  const [preferences, setPreferences] = useState<
+    RoutePreferences & { groomedOnly?: boolean; patrolledOnly?: boolean }
+  >({
+    avoidBlack: false,
+    avoidDoubleBlack: false,
+    avoidDragLifts: false,
+    pisteOnly: false,
+    groomedOnly: false,
+    patrolledOnly: false,
+  });
+  const [interceptMode, setInterceptMode] = useState(false);
+  const [selectedFriendId, setSelectedFriendId] = useState('');
+  const [activeRoute, setActiveRoute] = useState<LiveOsmRouteResult | null>(null);
+  const [interceptResult, setInterceptResult] = useState<LiveOsmInterceptResult | null>(null);
+  const [activeStepIndex, setActiveStepIndex] = useState(0);
+  const [routeError, setRouteError] = useState<string | null>(null);
+  const [isTourPlaying, setIsTourPlaying] = useState(false);
+  const voice = useVoiceGuidance();
+
+  // GPS Replay State (from MountainDrawer)
+  const [replayTrack, setReplayTrack] = useState<TrackPoint[] | null>(null);
+  const [replayIndex, setReplayIndex] = useState(0);
+
+  const handleToggleUnits = () => {
+    setUnitSystem((prev) => {
+      const next = prev === 'metric' ? 'imperial' : 'metric';
+      saveUnitSystem(next);
+      return next;
+    });
+  };
+
+  const handleSelectDestination = (dest: WorldSkiDestination) => {
+    setActiveMountain(destinationToMountain(dest));
+    setFocusTarget({ lng: dest.center[0], lat: dest.center[1], zoom: 13.4 });
+    setSelectedOsmFeature(null);
+    setActiveRoute(null);
+    setInterceptResult(null);
+  };
+
+  const handleSelectGlobalResult = (res: GlobalMountainSearchResult) => {
+    setActiveMountain({
+      id: res.id,
+      name: res.name,
+      region: res.region ?? '',
+      country: res.country ?? '',
+      countryCode: res.countryCode,
+      center: res.center,
+      baseElevationM: res.minElevationM ?? 1500,
+      summitElevationM: res.maxElevationM ?? 2800,
+      timezone: res.timezone,
+      websites: res.websites,
+    });
+    setFocusTarget({ lng: res.center[0], lat: res.center[1], zoom: 13.4 });
+    setSelectedOsmFeature(null);
+    setActiveRoute(null);
+    setInterceptResult(null);
+  };
+
+  const handleSelectSkiArea = useCallback((area: { name: string; lng: number; lat: number }) => {
+    setActiveMountain((prev) => ({
+      ...prev,
+      id: area.name.toLowerCase().replace(/\s+/g, '-'),
+      name: area.name,
+      center: [area.lng, area.lat],
+    }));
+  }, []);
+
+  const handleCalculateRoute = useCallback(() => {
+    setRouteError(null);
+    if (osmGraph.edges.length === 0) {
+      setRouteError('Pan or zoom into a ski area so OpenSkiMap runs and lifts load.');
       return;
     }
 
-    let newestNewPin: MeetupPin | null = null;
-    for (const pin of meetupPins) {
-      if (!seenPinIdsRef.current.has(pin.id)) {
-        seenPinIdsRef.current.add(pin.id);
-        if (!newestNewPin || pin.createdAtMs >= newestNewPin.createdAtMs) {
-          newestNewPin = pin;
-        }
+    const startLngLat: [number, number] =
+      originPoint?.lngLat ??
+      (userPosition ? [userPosition.lng, userPosition.lat] : activeMountain.center);
+
+    if (interceptMode) {
+      const friend =
+        mapMembers.find((m) => m.id === selectedFriendId) ?? mapMembers[0] ?? null;
+      if (!friend) {
+        setRouteError('No squad rider is currently sharing live GPS location.');
+        return;
       }
+      const res = findLiveOsmIntercept(osmGraph, {
+        selfLngLat: startLngLat,
+        friendLngLat: [friend.lng, friend.lat],
+        friendBearingDeg: friend.heading.bearingDeg,
+        friendSpeedKmh: friend.heading.speedKmh,
+        preferences,
+      });
+      if (!res) {
+        setRouteError('No intercept path found on the loaded trail network.');
+        return;
+      }
+      setInterceptResult(res);
+      setActiveRoute(res.route);
+      setActiveStepIndex(0);
+      return;
     }
-    if (newestNewPin) {
-      setToastMeetupPin(newestNewPin);
+
+    if (!destinationPoint) {
+      setRouteError('Pick a destination on the map or from the list.');
+      return;
     }
-  }, [meetupPins, hasInitialSync]);
 
-  useEffect(() => {
-    const firstFriend = members.find((m) => m.id !== SELF_MEMBER_ID) ?? members[0];
-    if (firstFriend && !selectedFriendId) {
-      setSelectedFriendId(firstFriend.id);
-    }
-  }, [members, selectedFriendId]);
-
-  const recorder = useRunRecorder(graph, offlineMode);
-
-  const activeResort = useMemo<ResortSummary>(() => {
-    return resorts.find((r) => r.id === activeResortId) ?? graph.summary;
-  }, [resorts, activeResortId, graph.summary]);
-
-  const userPosition = useMemo(() => {
-    if (gpsSource === 'device' && deviceCoords) {
-      return deviceCoords;
-    }
-    const origin = graph.nodes.find((n) => n.id === originNodeId) ?? graph.nodes[0];
-    if (!origin) return null;
-    return {
-      lng: origin.lng,
-      lat: origin.lat,
-      elevationM: origin.elevationM,
-      bearingDeg: 185,
-    };
-  }, [gpsSource, deviceCoords, graph.nodes, originNodeId]);
-
-  // Keep server position synced when Opt-In Live Location Sharing is active
-  useEffect(() => {
-    if (!sharingActive || offlineMode || !navigator.onLine || !userPosition) return;
-    updateLocationOptIn(groupCode, {
-      memberId: SELF_MEMBER_ID,
-      memberName: riderName || 'You',
-      resortId: graph.summary.id,
-      sharingActive: true,
-      lng: userPosition.lng,
-      lat: userPosition.lat,
-      elevationM: userPosition.elevationM,
-    }).catch(() => {
-      // Ignore transient sync failures
+    const res = findLiveOsmRoute(osmGraph, {
+      fromLngLat: startLngLat,
+      toLngLat: destinationPoint.lngLat,
+      ...preferences,
     });
-  }, [sharingActive, offlineMode, groupCode, riderName, graph.summary.id, userPosition]);
-
-  // Speak step instruction when active step changes and voice or tour is active
-  useEffect(() => {
-    if (!activeRoute || !activeRoute.found) return;
-    const step = activeRoute.steps[activeStepIndex];
-    if (!step) return;
-    if (isTourPlaying) {
-      voice.speakImmediate(step.instruction);
-    } else {
-      voice.speak(step.instruction);
+    if (!res) {
+      setRouteError('No connected lift/run route found with current filters.');
+      return;
     }
-  }, [activeRoute, activeStepIndex, isTourPlaying, voice]);
+    setInterceptResult(null);
+    setActiveRoute(res);
+    setActiveStepIndex(0);
+  }, [
+    osmGraph,
+    originPoint,
+    destinationPoint,
+    userPosition,
+    activeMountain.center,
+    interceptMode,
+    mapMembers,
+    selectedFriendId,
+    preferences,
+  ]);
 
-  // 3D Route Tour auto-advance every 3.5s
+  const handlePickMapLocation = useCallback(
+    (loc: { lng: number; lat: number; elevationM: number }) => {
+      const label = `${loc.lat.toFixed(4)}, ${loc.lng.toFixed(4)}`;
+      if (pickMode === 'origin') {
+        setOriginPoint({ label, lngLat: [loc.lng, loc.lat], elevationM: loc.elevationM });
+      } else if (pickMode === 'destination') {
+        setDestinationPoint({ label, lngLat: [loc.lng, loc.lat], elevationM: loc.elevationM });
+      } else if (pickMode === 'meetup' && squad.activeGroupId) {
+        void squad.dropMeetupPin({
+          label: 'Meetup Pin',
+          lat: loc.lat,
+          lng: loc.lng,
+          elev: loc.elevationM,
+        });
+      }
+      setPickMode(null);
+    },
+    [pickMode, squad],
+  );
+
+  // Auto-advance 3D Tour
   useEffect(() => {
-    if (!isTourPlaying || !activeRoute || !activeRoute.found) return;
+    if (!isTourPlaying || !activeRoute || activeRoute.steps.length === 0) return;
     const timer = window.setInterval(() => {
-      setFocusTarget(null);
       setActiveStepIndex((prev) => {
         if (prev + 1 >= activeRoute.steps.length) {
           setIsTourPlaying(false);
@@ -389,740 +483,411 @@ function MainExperience() {
     return () => window.clearInterval(timer);
   }, [isTourPlaying, activeRoute]);
 
-  const handleToggleTour = useCallback(() => {
-    if (!activeRoute || !activeRoute.found) return;
-    setFocusTarget(null);
-    setIsTourPlaying((prev) => {
-      const next = !prev;
-      if (next) {
-        setActiveStepIndex((idx) => (idx >= activeRoute.steps.length - 1 ? 0 : idx));
-      } else {
-        voice.stop();
-      }
-      return next;
+  const handleOpenSos = () => {
+    const lng = userPosition?.lng ?? activeMountain.center[0];
+    const lat = userPosition?.lat ?? activeMountain.center[1];
+    const elev = userPosition?.elevationM ?? activeMountain.baseElevationM;
+    const payload = buildSosPayload(null, lng, lat, elev, {
+      countryCode: activeMountain.countryCode,
+      stationName: activeMountain.name,
     });
-  }, [activeRoute, voice]);
-
-  const runRouteCalculation = useCallback(
-    async (
-      nextDestId?: string,
-      nextInterceptMode?: boolean,
-      nextFriendId?: string,
-      overrideOps?: Record<string, OpsStatus>,
-    ) => {
-      const useIntercept = nextInterceptMode ?? interceptMode;
-      const targetDest = nextDestId ?? destinationNodeId;
-      const targetFriendId = nextFriendId ?? selectedFriendId;
-      const effectiveOps = overrideOps ?? opsOverrides;
-
-      setRouteLoading(true);
-      setIsTourPlaying(false);
-      try {
-        if (useIntercept) {
-          const friend = members.find((m) => m.id === targetFriendId) ?? members[0];
-          if (!friend) return;
-          const res = await computeIntercept(
-            graph,
-            {
-              resortId: graph.summary.id,
-              selfNodeId: originNodeId,
-              friendId: friend.id,
-              friendNodeId: friend.nearestNodeId,
-              friendTargetNodeId: friend.heading.targetNodeId,
-              friendEtaSec: friend.heading.etaMin * 60,
-              preferences,
-              waitEstimates: waitMinutesByLift,
-              opsOverrides: effectiveOps,
-            },
-            offlineMode,
-          );
-          setInterceptResult(res);
-          setActiveRoute(res.route);
-          setActiveStepIndex(0);
-          setFocusTarget(null);
-        } else {
-          const res = await computeRoute(
-            graph,
-            {
-              resortId: graph.summary.id,
-              fromNodeId: originNodeId,
-              toNodeId: targetDest,
-              preferences,
-              waitEstimates: waitMinutesByLift,
-              opsOverrides: effectiveOps,
-            },
-            offlineMode,
-          );
-          setInterceptResult(null);
-          setActiveRoute(res);
-          setActiveStepIndex(0);
-          setFocusTarget(null);
-        }
-      } finally {
-        setRouteLoading(false);
-      }
-    },
-    [
-      interceptMode,
-      destinationNodeId,
-      selectedFriendId,
-      opsOverrides,
-      members,
-      graph,
-      originNodeId,
-      preferences,
-      waitMinutesByLift,
-      offlineMode,
-    ],
-  );
-
-  const clearInspection = useCallback(() => {
-    setSelectedEdgeId(null);
-    setSelectedPoiId(null);
-    setSelectedMemberId(null);
-    setSelectedNodeId(null);
-  }, []);
-
-  const handleRouteToNode = useCallback(
-    (nodeId: string) => {
-      clearInspection();
-      setInterceptMode(false);
-      setDestinationNodeId(nodeId);
-      setActiveTab('route');
-      void runRouteCalculation(nodeId, false);
-    },
-    [clearInspection, runRouteCalculation],
-  );
-
-  const handleInterceptFriend = useCallback(
-    (friendId: string) => {
-      clearInspection();
-      setInterceptMode(true);
-      setSelectedFriendId(friendId);
-      setActiveTab('route');
-      void runRouteCalculation(undefined, true, friendId);
-    },
-    [clearInspection, runRouteCalculation],
-  );
-
-  const handleOpenSos = async () => {
-    const pos = userPosition ?? {
-      lng: graph.summary.center[0],
-      lat: graph.summary.center[1],
-      elevationM: graph.summary.summitElevationM,
-    };
-    const payload = await fetchSosPayload(graph, pos.lng, pos.lat, pos.elevationM, offlineMode);
-    setSosPayload(payload);
+    setSosPayload({ ...payload, resortName: activeMountain.name });
     setSosOpen(true);
   };
 
-  const handleSimulateWindHold = async (edgeId: string, nextStatus: OpsStatus) => {
-    const nextOps = { ...opsOverrides, [edgeId]: nextStatus };
-    setOpsOverrides(nextOps);
-    if (!offlineMode && navigator.onLine) {
-      try {
-        await updateOpsStatus({ resortId: graph.summary.id, edgeId, status: nextStatus });
-        await refreshGroup();
-      } catch {
-        // Keep local override
-      }
-    }
-    if (activeRoute) {
-      await runRouteCalculation(undefined, undefined, undefined, nextOps);
-    }
-  };
-
-  const handleSubmitWaitSample = async (liftId: string, dwellSec: number) => {
-    if (!offlineMode && navigator.onLine) {
-      await submitWaitSample({ resortId: graph.summary.id, liftId, dwellSec });
-      await refreshGroup();
-    }
-  };
-
-  const handleCreateMeetupPin = useCallback(
-    async (nodeId: string, label: string, note: string) => {
-      const targetNode = graph.nodes.find((n) => n.id === nodeId) ?? graph.nodes[0];
-      if (!offlineMode && navigator.onLine) {
-        try {
-          const pin = await createMeetupPin(groupCode, {
-            resortId: graph.summary.id,
-            nodeId,
-            label,
-            note,
-            createdBy: riderName || 'You',
-          });
-          seenPinIdsRef.current.add(pin.id);
-          setMeetupPins((prev) => [pin, ...prev.filter((p) => p.id !== pin.id)]);
-          setToastMeetupPin(pin);
-          setFocusTarget({ lng: pin.lng, lat: pin.lat, zoom: 15 });
-          return;
-        } catch {
-          // Fall back to local offline pin
-        }
-      }
-      if (targetNode) {
-        const localPin: MeetupPin = {
-          id: `local-pin-${Date.now()}`,
-          groupCode,
-          resortId: graph.summary.id,
-          nodeId: targetNode.id,
-          label,
-          note,
-          createdBy: riderName || 'You',
-          lng: targetNode.lng,
-          lat: targetNode.lat,
-          elevationM: targetNode.elevationM,
-          createdAtMs: Date.now(),
-        };
-        seenPinIdsRef.current.add(localPin.id);
-        setMeetupPins((prev) => [localPin, ...prev]);
-        setToastMeetupPin(localPin);
-        setFocusTarget({ lng: localPin.lng, lat: localPin.lat, zoom: 15 });
-      }
-    },
-    [graph, offlineMode, groupCode, riderName, setMeetupPins],
-  );
-
-  const handleDeleteMeetupPin = useCallback(
-    async (pinId: string) => {
-      setMeetupPins((prev) => prev.filter((p) => p.id !== pinId));
-      if (toastMeetupPin?.id === pinId) {
-        setToastMeetupPin(null);
-      }
-      if (!offlineMode && navigator.onLine && !pinId.startsWith('local-pin-')) {
-        try {
-          await deleteMeetupPin(groupCode, pinId);
-        } catch {
-          // Ignore network delete errors
-        }
-      }
-    },
-    [offlineMode, groupCode, setMeetupPins, toastMeetupPin],
-  );
-
-  const handleToggleSharing = useCallback(
-    async (nextActive: boolean) => {
-      setSharingActive(nextActive);
-      if (!offlineMode && navigator.onLine) {
-        try {
-          const res = await updateLocationOptIn(groupCode, {
-            memberId: SELF_MEMBER_ID,
-            memberName: riderName || 'You',
-            resortId: graph.summary.id,
-            sharingActive: nextActive,
-            lng: userPosition?.lng,
-            lat: userPosition?.lat,
-            elevationM: userPosition?.elevationM,
-          });
-          if (!nextActive) {
-            setMembers((prev) => prev.filter((m) => m.id !== SELF_MEMBER_ID));
-          } else if (res.member) {
-            setMembers((prev) => [
-              res.member!,
-              ...prev.filter((m) => m.id !== SELF_MEMBER_ID),
-            ]);
-          }
-          await refreshGroup();
-        } catch {
-          // Keep local privacy preference
-        }
-      }
-    },
-    [offlineMode, groupCode, riderName, graph.summary.id, userPosition, setMembers, refreshGroup],
-  );
-
-  const handleJoinOrCreateGroup = useCallback(
-    async (nextCode: string, nextRiderName: string) => {
-      const normalized = nextCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
-      if (!normalized) return;
-      setRiderName(nextRiderName);
-      setGroupCode(normalized);
-      if (!offlineMode && navigator.onLine) {
-        try {
-          const snap = await joinOrCreateGroup({
-            groupCode: normalized,
-            resortId: graph.summary.id,
-            memberName: nextRiderName,
-            memberId: SELF_MEMBER_ID,
-            sharingActive,
-          });
-          applySnapshot(snap);
-        } catch {
-          // useGroupSync poll effect will pick up the new group code
-        }
-      }
-    },
-    [offlineMode, graph.summary.id, sharingActive, applySnapshot],
-  );
-
-  const handleCreateShareLink = async () => {
-    if (offlineMode || !navigator.onLine) return null;
-    return createShareSession({
-      groupCode,
-      resortId: graph.summary.id,
-      createdBy: riderName || 'You',
-    });
-  };
-
-  const handleDownloadPack = async (resortId: string) => {
-    const pack = await fetchResortPack(resortId, false);
-    await packStore.savePack(pack);
-    const [packs, storage] = await Promise.all([
-      packStore.listInstalledPacks(),
-      packStore.estimateStorageBytes(),
-    ]);
-    setInstalledPacks(packs);
-    setStorageBytes(storage.packBytes || storage.usedBytes);
-  };
-
-  const handleDeletePack = async (resortId: string) => {
-    await packStore.deletePack(resortId);
-    const [packs, storage] = await Promise.all([
-      packStore.listInstalledPacks(),
-      packStore.estimateStorageBytes(),
-    ]);
-    setInstalledPacks(packs);
-    setStorageBytes(storage.packBytes || storage.usedBytes);
-  };
-
-  const handleSelectPoi = useCallback((poi: MountainPoi) => {
-    setSelectedPoiId(poi.id);
-    setSelectedEdgeId(null);
-    setSelectedMemberId(null);
-    setSelectedNodeId(null);
-    setActiveTab('map');
-    setFocusTarget({ lng: poi.lng, lat: poi.lat, zoom: 14.8 });
-  }, []);
-
-  const handleSelectEdge = useCallback((edgeId: string) => {
-    setSelectedEdgeId(edgeId);
-    setSelectedPoiId(null);
-    setSelectedMemberId(null);
-    setSelectedNodeId(null);
-    setActiveTab('map');
-  }, []);
-
-  const handleInspectNode = useCallback(
-    (nodeId: string) => {
-      setSelectedNodeId(nodeId);
-      setSelectedEdgeId(null);
-      setSelectedPoiId(null);
-      setSelectedMemberId(null);
-      const n = graph.nodes.find((item) => item.id === nodeId);
-      if (n) setFocusTarget({ lng: n.lng, lat: n.lat, zoom: 14.6 });
-      setActiveTab('map');
-    },
-    [graph.nodes],
-  );
-
-  const handleSelectMember = useCallback(
-    (memberId: string) => {
-      setSelectedMemberId(memberId);
-      setSelectedEdgeId(null);
-      setSelectedPoiId(null);
-      setSelectedNodeId(null);
-      const m = members.find((item) => item.id === memberId);
-      if (m) setFocusTarget({ lng: m.lng, lat: m.lat, zoom: 14.8 });
-      setActiveTab('map');
-    },
-    [members],
-  );
-
-  const rawAlert = lastLiftAlerts[0] ?? null;
-  const primaryAlert =
-    rawAlert && (clockTestActive || rawAlert.id !== dismissedAlertId) ? rawAlert : null;
-
-  // Measure floating top HUD stack height dynamically for MapLibre marker collision clearance
-  useEffect(() => {
-    const el = topStackRef.current;
-    if (!el) {
-      setMeasuredStackBottom(0);
-      return;
-    }
-    const update = () => {
-      const rect = el.getBoundingClientRect();
-      setMeasuredStackBottom(rect.height > 4 ? Math.round(rect.bottom) : 0);
-    };
-    update();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [primaryAlert, toastMeetupPin, activeRoute, activeStepIndex]);
-
-  const topHudOffsetPx = useMemo(() => {
-    const hasRouteBanner = Boolean(activeRoute && activeRoute.found);
-    const hasAlertOrToast = Boolean(primaryAlert || toastMeetupPin);
-    const fallback = hasRouteBanner ? 196 : hasAlertOrToast ? 148 : 72;
-    return measuredStackBottom > 0 ? Math.max(fallback, measuredStackBottom + 12) : fallback;
-  }, [activeRoute, primaryAlert, toastMeetupPin, measuredStackBottom]);
-
-  const selectedEdge = useMemo(
-    () => (selectedEdgeId ? graph.edges.find((e) => e.id === selectedEdgeId) ?? null : null),
-    [selectedEdgeId, graph.edges],
-  );
-  const selectedPoi = useMemo(
-    () => (selectedPoiId ? graph.pois.find((p) => p.id === selectedPoiId) ?? null : null),
-    [selectedPoiId, graph.pois],
-  );
   const selectedMember = useMemo(
-    () => (selectedMemberId ? members.find((m) => m.id === selectedMemberId) ?? null : null),
-    [selectedMemberId, members],
+    () => mapMembers.find((m) => m.id === selectedMemberId) ?? null,
+    [mapMembers, selectedMemberId],
   );
-  const selectedNode = useMemo(
-    () => (selectedNodeId ? graph.nodes.find((n) => n.id === selectedNodeId) ?? null : null),
-    [selectedNodeId, graph.nodes],
+
+  const selectedMeetupPin = useMemo(
+    () => mapMeetupPins.find((p) => p.id === selectedMeetupPinId) ?? null,
+    [mapMeetupPins, selectedMeetupPinId],
   );
-  const hasInspectSelection = Boolean(
-    selectedEdge || selectedPoi || selectedMember || selectedNode,
-  );
+
+  const latestMeetupPin = useMemo(() => {
+    if (mapMeetupPins.length === 0) return null;
+    const latest = mapMeetupPins[0];
+    return latest.id === dismissedPinId ? null : latest;
+  }, [mapMeetupPins, dismissedPinId]);
 
   const mapPadding = useMemo(() => {
-    const drawerOpen = activeTab !== 'map';
     if (isDesktopViewport) {
       return {
-        top: 64,
+        top: 72,
         right: 24,
-        bottom: 68,
-        left: drawerOpen ? 404 : 24,
+        bottom: 84,
+        left: activeTab !== 'map' || selectedOsmFeature || selectedMember ? 404 : 24,
       };
     }
     return {
-      top: Math.min(200, topHudOffsetPx),
+      top: 68,
       right: 16,
-      bottom: drawerOpen ? 340 : hasInspectSelection ? 210 : 72,
+      bottom: activeTab !== 'map' ? 320 : 88,
       left: 16,
     };
-  }, [activeTab, isDesktopViewport, topHudOffsetPx, hasInspectSelection]);
-
-  // On mobile, hide floating top banners while a bottom drawer is open so top & bottom never squeeze the map
-  const showFloatingTopCards = isDesktopViewport || activeTab === 'map';
+  }, [isDesktopViewport, activeTab, selectedOsmFeature, selectedMember]);
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[var(--color-bg-canvas)]">
-      {/* Full-bleed >= 88% Living 3D Winter Map Stage */}
-      <main className="absolute inset-0">
+    <main className="relative h-full w-full overflow-hidden bg-[var(--color-bg-canvas)]">
+      {/* Full-Bleed Planet-Wide 3D OpenSkiMap Stage */}
+      <div className="absolute inset-0">
         <AlpineMapStage
-          graph={graph}
+          graph={fallbackGraph}
           theme={theme}
+          basemapMode={basemapMode}
           is3D={is3D}
-          unitSystem={unitSystem}
+          showOnlineTerrain={!offlineMode}
+          showSlopeAngle={showSlopeAngle}
           offlineMode={offlineMode}
+          unitSystem={unitSystem}
+          topHudOffsetPx={72}
           mapPadding={mapPadding}
-          topHudOffsetPx={topHudOffsetPx}
-          showOnlineTerrain={showOnlineTerrain}
-          members={members}
-          meetupPins={meetupPins}
-          waitEstimates={waitEstimates}
-          opsOverrides={opsOverrides}
+          members={mapMembers}
+          meetupPins={mapMeetupPins}
+          waitEstimates={{}}
+          opsOverrides={{}}
           activeRoute={activeRoute}
           activeStepIndex={activeStepIndex}
           interceptResult={interceptResult}
-          replayTrack={recorder.replayRun?.track ?? null}
-          replayIndex={recorder.replayIndex}
+          replayTrack={replayTrack}
+          replayIndex={replayIndex}
           userPosition={userPosition}
           focusTarget={focusTarget}
-          selectedPoiId={selectedPoiId}
-          selectedEdgeId={selectedEdgeId}
-          selectedNodeId={selectedNodeId}
-          onSelectNode={(nodeId) => handleRouteToNode(nodeId)}
-          onInspectNode={handleInspectNode}
-          onSelectEdge={handleSelectEdge}
-          onSelectMember={handleSelectMember}
-          onSelectPoi={handleSelectPoi}
+          pickMode={pickMode}
+          onSelectOsmFeature={(feat) => {
+            setSelectedOsmFeature(feat);
+            setSelectedMemberId(null);
+            setSelectedMeetupPinId(null);
+          }}
+          onSelectSkiArea={handleSelectSkiArea}
+          onPickMapLocation={handlePickMapLocation}
+          onViewportNetworkChange={handleViewportNetworkChange}
+          onSelectMember={(memberId) => {
+            setSelectedMemberId(memberId);
+            setSelectedOsmFeature(null);
+            setSelectedMeetupPinId(null);
+          }}
         />
-      </main>
+      </div>
 
-      {/* Compact Floating Top Bar */}
+      {/* Top Peripheral Bar */}
       <TopBar
-        resorts={resorts}
-        activeResort={activeResort}
-        graph={graph}
-        members={members}
-        theme={theme}
+        activeMountain={activeMountain}
+        basemapMode={basemapMode}
         is3D={is3D}
+        showSlopeAngle={showSlopeAngle}
         unitSystem={unitSystem}
-        onSelectResort={handleSelectResort}
-        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        profile={session?.profile ?? null}
+        onSelectDestination={handleSelectDestination}
+        onSelectGlobalResult={handleSelectGlobalResult}
+        onChangeBasemapMode={setBasemapMode}
         onToggle3D={() => setIs3D((v) => !v)}
+        onToggleSlopeAngle={() => setShowSlopeAngle((v) => !v)}
+        onToggleUnitSystem={handleToggleUnits}
         onOpenSos={handleOpenSos}
-        onOpenDownloads={() => setDownloadsOpen(true)}
-        onFocusLocation={(lng, lat, zoom) => setFocusTarget({ lng, lat, zoom })}
-        onRouteToNode={handleRouteToNode}
-        onSelectPoi={handleSelectPoi}
-        onSelectEdge={handleSelectEdge}
-        onSelectMember={handleSelectMember}
+        onOpenAuth={() => setAuthDialogOpen(true)}
+        onOpenAccount={() => setAccountModalOpen(true)}
       />
 
-      {/* Peripheral Floating Alert, Meetup Notification & Turn-by-Turn Stack (Left-Docked on Desktop) */}
-      <div
-        ref={topStackRef}
-        className="pointer-events-none fixed inset-x-0 top-[4.15rem] z-20 flex flex-col gap-1.5 px-3 md:top-[4.45rem] md:px-4 lg:items-start"
-      >
-        {showFloatingTopCards && activeTab === 'map' && primaryAlert && (
-          <LastLiftPill
-            alert={primaryAlert}
-            onRouteBack={handleRouteToNode}
-            onDismiss={() => {
-              if (clockTestActive) {
-                setClockTestActive(false);
-              } else {
-                setDismissedAlertId(primaryAlert.id);
-              }
-            }}
-          />
-        )}
-
-        {showFloatingTopCards && activeTab === 'map' && toastMeetupPin && (
-          <MeetupToast
-            pin={toastMeetupPin}
-            unitSystem={unitSystem}
-            onRouteToPin={(pin) => {
-              setToastMeetupPin(null);
-              handleRouteToNode(pin.nodeId);
-            }}
-            onDismiss={() => setToastMeetupPin(null)}
-          />
-        )}
-
-        {showFloatingTopCards && activeTab === 'map' && activeRoute && activeRoute.found && (
+      {/* Active Route Turn-By-Turn Banner + Live Meetup Toast */}
+      <div className="pointer-events-none fixed inset-x-2 top-[4.5rem] z-20 flex flex-col gap-2 lg:inset-x-auto lg:right-4 lg:w-[372px]">
+        {activeRoute && (
           <TurnByTurnBanner
             route={activeRoute}
             stepIndex={activeStepIndex}
             unitSystem={unitSystem}
             voiceEnabled={voice.enabled}
             isTourPlaying={isTourPlaying}
-            compact={!isDesktopViewport && hasInspectSelection}
-            onPrevStep={() => {
-              setIsTourPlaying(false);
-              setFocusTarget(null);
-              setActiveStepIndex((i) => Math.max(0, i - 1));
-            }}
-            onNextStep={() => {
-              setIsTourPlaying(false);
-              setFocusTarget(null);
-              setActiveStepIndex((i) => Math.min(activeRoute.steps.length - 1, i + 1));
-            }}
-            onToggleTour={handleToggleTour}
+            compact={!isDesktopViewport && (Boolean(selectedOsmFeature) || activeTab !== 'map')}
+            onPrevStep={() => setActiveStepIndex((i) => Math.max(0, i - 1))}
+            onNextStep={() =>
+              setActiveStepIndex((i) => Math.min(activeRoute.steps.length - 1, i + 1))
+            }
+            onToggleTour={() => setIsTourPlaying((v) => !v)}
             onToggleVoice={voice.toggle}
             onClearRoute={() => {
-              setIsTourPlaying(false);
               setActiveRoute(null);
               setInterceptResult(null);
-              setActiveStepIndex(0);
-              voice.stop();
+              setIsTourPlaying(false);
             }}
+          />
+        )}
+
+        {latestMeetupPin && activeTab === 'map' && (
+          <MeetupToast
+            pin={latestMeetupPin}
+            unitSystem={unitSystem}
+            onRouteToPin={(pin) => {
+              setDestinationPoint({
+                label: pin.label,
+                lngLat: [pin.lng, pin.lat],
+                elevationM: pin.elevationM,
+              });
+              setActiveTab('route');
+            }}
+            onDismiss={() => setDismissedPinId(latestMeetupPin.id)}
           />
         )}
       </div>
 
-      {/* Quiet Desktop Trail & 3D Terrain Key (Bottom-Left when no left panel/inspect card is active) */}
-      {activeTab === 'map' && !hasInspectSelection && (
-        <div
-          aria-label="Trail difficulty legend"
-          className="pointer-events-auto fixed bottom-3.5 left-4 z-20 hidden items-center gap-2.5 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 px-3 py-1.5 text-[11px] font-semibold text-[var(--color-ink-primary)] shadow-sm backdrop-blur-md xl:inline-flex"
-        >
-          <span className="inline-flex items-center gap-1">
-            <svg className="h-2 w-2 shrink-0" viewBox="0 0 8 8" aria-hidden="true">
-              <circle cx="4" cy="4" r="4" fill="#18794E" />
-            </svg>
-            Green
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <svg className="h-2 w-2 shrink-0" viewBox="0 0 8 8" aria-hidden="true">
-              <circle cx="4" cy="4" r="4" fill="#1862B8" />
-            </svg>
-            Blue
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <svg className="h-2 w-2 shrink-0" viewBox="0 0 8 8" aria-hidden="true">
-              <circle cx="4" cy="4" r="4" fill="#CE2D24" />
-            </svg>
-            Red
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <svg className="h-2 w-2 shrink-0" viewBox="0 0 8 8" aria-hidden="true">
-              <circle cx="4" cy="4" r="4" fill="currentColor" />
-            </svg>
-            Black
-          </span>
-          <span className="text-[var(--color-ink-muted)]">·</span>
-          <span className="text-[var(--color-ink-muted)]">{is3D ? '3D Relief' : '2D Topo'}</span>
-        </div>
-      )}
-
-      {/* Contextual Map Inspection Glance Card (Map Tab Only) */}
-      {activeTab === 'map' && (
-        <MapInspectCard
-          graph={graph}
-          unitSystem={unitSystem}
-          originNodeId={originNodeId}
-          selectedEdge={selectedEdge}
-          selectedPoi={selectedPoi}
-          selectedMember={selectedMember}
-          selectedNode={selectedNode}
-          waitEstimates={waitEstimates}
-          opsOverrides={opsOverrides}
-          onClose={clearInspection}
-          onRouteToNode={handleRouteToNode}
-          onSetOriginNode={(nodeId) => {
-            setGpsSource('node');
-            setOriginNodeId(nodeId);
-            clearInspection();
-          }}
-          onMeetHere={(nodeId, label, note) => {
-            clearInspection();
-            void handleCreateMeetupPin(nodeId, label, note);
-          }}
-          onInterceptFriend={handleInterceptFriend}
-        />
-      )}
-
-      {/* Progressive Disclosure Drawers */}
+      {/* Left-Rail Drawers */}
       <RouteDrawer
         open={activeTab === 'route'}
-        graph={graph}
+        osmGraph={osmGraph}
         unitSystem={unitSystem}
-        members={members}
-        waitEstimates={waitEstimates}
-        originNodeId={originNodeId}
-        destinationNodeId={destinationNodeId}
+        members={mapMembers}
+        originPoint={originPoint}
+        destinationPoint={destinationPoint}
+        pickMode={pickMode}
         preferences={preferences}
         interceptMode={interceptMode}
         selectedFriendId={selectedFriendId}
         activeRoute={activeRoute}
         interceptResult={interceptResult}
         activeStepIndex={activeStepIndex}
-        loading={routeLoading}
+        routeError={routeError}
         onClose={() => setActiveTab('map')}
-        onChangeOrigin={(nodeId) => {
-          setGpsSource('node');
-          setOriginNodeId(nodeId);
-        }}
-        onChangeDestination={setDestinationNodeId}
+        onSetPickMode={(mode) => setPickMode(mode)}
+        onChangeOriginPoint={setOriginPoint}
+        onChangeDestinationPoint={setDestinationPoint}
         onChangePreferences={setPreferences}
         onToggleInterceptMode={setInterceptMode}
         onSelectFriend={setSelectedFriendId}
-        onCalculate={() => runRouteCalculation()}
-        onSelectStep={(idx) => {
-          setIsTourPlaying(false);
-          setFocusTarget(null);
-          setActiveStepIndex(idx);
-        }}
+        onCalculate={handleCalculateRoute}
+        onSelectStep={setActiveStepIndex}
       />
 
-      <GroupDrawer
+      <SquadDrawer
         open={activeTab === 'group'}
-        graph={graph}
-        unitSystem={unitSystem}
-        groupCode={groupCode}
-        riderName={riderName}
-        sharingActive={sharingActive}
-        gpsSource={gpsSource}
-        gpsError={gpsError}
-        originNodeId={originNodeId}
-        members={members}
-        meetupPins={meetupPins}
-        activeRoute={activeRoute}
-        activeStepIndex={activeStepIndex}
-        isRecording={recorder.isRecording}
-        liveSummary={recorder.liveSummary}
-        batteryEstimate={recorder.batteryEstimate}
-        savedRuns={recorder.savedRuns}
-        replayRun={recorder.replayRun}
-        replayIndex={recorder.replayIndex}
-        isReplaying={recorder.isReplaying}
+        session={session}
+        groups={squad.groups}
+        activeGroupId={squad.activeGroupId}
+        groupState={squad.groupState}
+        friends={squad.friends}
+        sharingLocation={squad.sharingLocation}
+        currentCoords={
+          userPosition
+            ? {
+                lat: userPosition.lat,
+                lng: userPosition.lng,
+                elev: userPosition.elevationM,
+                mountainName: activeMountain.name,
+              }
+            : {
+                lat: activeMountain.center[1],
+                lng: activeMountain.center[0],
+                elev: activeMountain.baseElevationM,
+                mountainName: activeMountain.name,
+              }
+        }
+        radioEnabled={walkie.radioEnabled}
+        isTalking={walkie.isTalking}
+        micLevel={walkie.micLevel}
+        incomingSpeaker={walkie.incomingSpeaker}
+        walkieError={walkie.error}
         onClose={() => setActiveTab('map')}
-        onToggleSharing={handleToggleSharing}
-        onJoinOrCreateGroup={handleJoinOrCreateGroup}
-        onChangeGpsSource={setGpsSource}
-        onChangeOriginNode={(nodeId) => {
-          setGpsSource('node');
-          setOriginNodeId(nodeId);
-        }}
+        onOpenAuth={() => setAuthDialogOpen(true)}
+        onOpenAccount={() => setAccountModalOpen(true)}
+        onSelectGroup={squad.setActiveGroupId}
+        onCreateSquad={squad.createSquad}
+        onJoinSquad={squad.joinSquad}
+        onSendText={squad.sendTextMessage}
+        onSendPin={squad.sendPinMessage}
+        onToggleSharing={squad.toggleSharingLocation}
+        onToggleRadio={walkie.toggleRadio}
+        onStartTalking={walkie.startTalking}
+        onStopTalking={walkie.stopTalking}
         onFocusMember={(m) => {
-          setFocusTarget({ lng: m.lng, lat: m.lat, zoom: 15 });
-          setActiveTab('map');
+          if (typeof m.lng === 'number' && typeof m.lat === 'number') {
+            setFocusTarget({ lng: m.lng, lat: m.lat, zoom: 15 });
+          }
         }}
-        onRouteToNode={handleRouteToNode}
-        onInterceptFriend={handleInterceptFriend}
-        onCreateMeetupPin={handleCreateMeetupPin}
-        onDeleteMeetupPin={handleDeleteMeetupPin}
-        onCreateShareLink={handleCreateShareLink}
-        onStartRecording={recorder.startRecording}
-        onStopRecording={recorder.stopAndSave}
-        onSelectReplayRun={recorder.setReplayRun}
-        onSetReplayIndex={recorder.setReplayIndex}
-        onToggleReplayPlay={() => recorder.setIsReplaying((v) => !v)}
-        onDeleteRun={recorder.deleteRun}
-        onOpenSos={handleOpenSos}
+        onInterceptMember={(m) => {
+          setSelectedFriendId(m.user_id);
+          setInterceptMode(true);
+          setActiveTab('route');
+        }}
+        onRouteToPin={(coords) => {
+          setDestinationPoint({
+            label: coords.label,
+            lngLat: [coords.lng, coords.lat],
+          });
+          setActiveTab('route');
+        }}
+        onRemoveMeetupPin={squad.removeMeetupPin}
+        onSearchRiders={squad.searchRiders}
+        onAddFriend={squad.addFriend}
+        onRespondFriend={squad.respondToFriend}
+        onCreateShareLink={async () => {
+          const code = squad.groupState?.group.code ?? 'ALPINE-2026';
+          const created = await createShareSession({
+            groupCode: code,
+            resortId: 'zermatt-cervinia',
+            createdBy: session?.profile.display_name ?? 'Rider',
+          });
+          return { url: `${window.location.origin}${created.urlPath}`, token: created.token };
+        }}
       />
 
       <MountainDrawer
         open={activeTab === 'mountain'}
-        graph={graph}
+        activeMountain={activeMountain}
         unitSystem={unitSystem}
-        resorts={resorts}
-        waitEstimates={waitEstimates}
-        opsOverrides={opsOverrides}
-        installedPacks={installedPacks}
-        storageBytes={storageBytes}
+        profile={session?.profile ?? null}
         offlineMode={offlineMode}
-        clockTestActive={clockTestActive}
-        activeAlertsCount={lastLiftAlerts.length}
+        osmEdges={osmGraph.edges}
         onClose={() => setActiveTab('map')}
         onToggleUnits={handleToggleUnits}
-        onToggleClockTest={() => {
-          setDismissedAlertId(null);
-          setClockTestActive((v) => !v);
-        }}
-        onSimulateWindHold={handleSimulateWindHold}
-        onSubmitWaitSample={handleSubmitWaitSample}
-        onRouteToNode={handleRouteToNode}
-        onSelectPoi={handleSelectPoi}
-        onMeetAtPoi={(poi) => {
-          void handleCreateMeetupPin(
-            poi.nodeId,
-            `Meet at ${poi.name}`,
-            poi.specialtyDish ?? poi.hours,
-          );
-          setActiveTab('map');
-        }}
-        onDownloadPack={handleDownloadPack}
-        onDeletePack={handleDeletePack}
         onToggleOfflineMode={() => setOfflineMode((v) => !v)}
         onOpenDownloads={() => setDownloadsOpen(true)}
+        onOpenAuth={() => setAuthDialogOpen(true)}
+        onReplayTrackChange={(track, idx) => {
+          setReplayTrack(track);
+          setReplayIndex(idx);
+        }}
       />
 
-      {/* Hidden Tweaks Bar (?tweaks=1 or Shift+T) */}
+      {/* Map Inspection Card (OpenSkiMap Runs/Lifts/Spots, Squad Riders, Meetup Pins) */}
+      {activeTab === 'map' && (
+        <MapInspectCard
+          mountainName={activeMountain.name}
+          unitSystem={unitSystem}
+          isSignedIn={Boolean(session)}
+          selectedOsmFeature={selectedOsmFeature}
+          selectedMember={selectedMember}
+          selectedMeetupPin={selectedMeetupPin}
+          onClose={() => {
+            setSelectedOsmFeature(null);
+            setSelectedMemberId(null);
+            setSelectedMeetupPinId(null);
+          }}
+          onRouteHere={(lngLat, label, elev) => {
+            setDestinationPoint({ label, lngLat, elevationM: elev });
+            setActiveTab('route');
+            setSelectedOsmFeature(null);
+          }}
+          onSetOrigin={(lngLat, label, elev) => {
+            setOriginPoint({ label, lngLat, elevationM: elev });
+            setActiveTab('route');
+            setSelectedOsmFeature(null);
+          }}
+          onMeetHere={(lngLat, label, elev) => {
+            if (!session) {
+              setAuthDialogOpen(true);
+              return;
+            }
+            if (squad.activeGroupId) {
+              void squad.sendPinMessage({
+                label,
+                lat: lngLat[1],
+                lng: lngLat[0],
+                elev: elev ?? null,
+              });
+            }
+            setSelectedOsmFeature(null);
+          }}
+          onInterceptFriend={(friendId) => {
+            setSelectedFriendId(friendId);
+            setInterceptMode(true);
+            setActiveTab('route');
+            setSelectedMemberId(null);
+          }}
+          onOpenAuth={() => setAuthDialogOpen(true)}
+        />
+      )}
+
+      {/* Floating Walkie-Talkie PTT Pill (bottom-left when radio tuned on & on Map) */}
+      <WalkieTalkieBar
+        visible={Boolean(
+          session && squad.activeGroupId && walkie.radioEnabled && activeTab === 'map',
+        )}
+        squadName={squad.groupState?.group.name}
+        isTalking={walkie.isTalking}
+        micLevel={walkie.micLevel}
+        incomingSpeaker={walkie.incomingSpeaker}
+        onStartTalking={walkie.startTalking}
+        onStopTalking={walkie.stopTalking}
+        onToggleRadio={walkie.toggleRadio}
+      />
+
       <TweaksBar
         visible={tweaksVisible}
         theme={theme}
         is3D={is3D}
         unitSystem={unitSystem}
-        showOnlineTerrain={showOnlineTerrain}
+        showOnlineTerrain={!offlineMode}
         offlineMode={offlineMode}
-        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        onToggleTheme={() =>
+          setBasemapMode((m) => (m === 'night' ? 'topo' : 'night'))
+        }
         onToggle3D={() => setIs3D((v) => !v)}
         onToggleUnits={handleToggleUnits}
-        onToggleOnlineTerrain={() => setShowOnlineTerrain((v) => !v)}
+        onToggleOnlineTerrain={() => setOfflineMode((v) => !v)}
         onToggleOfflineMode={() => setOfflineMode((v) => !v)}
         onClose={() => setTweaksVisible(false)}
       />
 
-      {/* Native <dialog> SOS & Mobile Apps */}
+      {/* Bottom 4-Pillar Dock */}
+      <BottomDock activeTab={activeTab} onSelectTab={setActiveTab} />
+
+      {/* Native <dialog> Modals */}
+      <AuthDialog
+        open={authDialogOpen}
+        initialReferralCode={pendingRefCode}
+        onClose={() => setAuthDialogOpen(false)}
+        onAuthenticated={(newSession) => {
+          setSession(newSession);
+          setAuthDialogOpen(false);
+          window.localStorage.removeItem(PENDING_REFERRAL_KEY);
+          setPendingRefCode(null);
+        }}
+      />
+
+      {session && (
+        <AccountReferralsModal
+          open={accountModalOpen}
+          session={session}
+          onClose={() => setAccountModalOpen(false)}
+          onUpdated={(updatedProfile: AlpineProfile) => {
+            setSession((prev) => (prev ? { ...prev, profile: updatedProfile } : null));
+          }}
+          onSignedOut={() => {
+            setSession(null);
+            setAccountModalOpen(false);
+          }}
+        />
+      )}
+
       <SosDialog
         open={sosOpen}
         payload={sosPayload}
         unitSystem={unitSystem}
+        countryCode={activeMountain.countryCode}
+        emergencyContact={session?.profile.emergency_contact}
+        hasActiveSquad={Boolean(session && squad.activeGroupId)}
+        onShareToSquad={() => {
+          if (!sosPayload || !squad.activeGroupId) return;
+          void squad.sendPinMessage({
+            label: `SOS: ${sosPayload.resortName}`,
+            lat: sosPayload.lat,
+            lng: sosPayload.lng,
+            elev: sosPayload.elevationM,
+            note: `Emergency coordinates: ${sosPayload.formattedCoords}`,
+          });
+        }}
         onClose={() => setSosOpen(false)}
       />
-      <DownloadAppsDialog open={downloadsOpen} onClose={() => setDownloadsOpen(false)} />
 
-      {/* 4-Pillar Bottom Dock */}
-      <BottomDock activeTab={activeTab} onSelectTab={setActiveTab} />
-    </div>
+      <DownloadAppsDialog
+        open={downloadsOpen}
+        onClose={() => {
+          setDownloadsOpen(false);
+          if (typeof window !== 'undefined' && /^\/downloads?\/?$/i.test(window.location.pathname)) {
+            window.history.replaceState({}, '', '/');
+          }
+        }}
+      />
+    </main>
   );
 }
-
-export default App;

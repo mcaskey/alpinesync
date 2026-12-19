@@ -88,23 +88,16 @@ describe('AlpineSync Server API & WebSocket Hub', () => {
     expect(sharePageRes.text).toContain('AlpineSync SPA');
   });
 
-  it('seeds ALPINE-2026 with Maya, Liam, and Elena and supports HTTP polling', async () => {
+  it('starts ALPINE-2026 with zero fake/bot members and supports HTTP polling', async () => {
     const res = await request(baseUrl).get('/api/groups/ALPINE-2026');
     expect(res.status).toBe(200);
     expect(res.body.groupCode).toBe('ALPINE-2026');
     expect(res.body.resortId).toBe('zermatt-cervinia');
-    expect(res.body.members).toHaveLength(3);
-
-    const names = (res.body.members as Array<{ name: string }>).map(
-      (m) => m.name,
-    );
-    expect(names).toEqual(
-      expect.arrayContaining(['Maya Chen', 'Liam Novak', 'Elena Rossi']),
-    );
+    expect(res.body.members).toHaveLength(0);
 
     const pollRes = await request(baseUrl).get('/api/groups/ALPINE-2026/poll');
     expect(pollRes.status).toBe(200);
-    expect(pollRes.body.members).toHaveLength(3);
+    expect(pollRes.body.members).toHaveLength(0);
   });
 
   it('persists telemetry and meetup pins via REST', async () => {
@@ -158,7 +151,7 @@ describe('AlpineSync Server API & WebSocket Hub', () => {
     );
     expect(getRes.status).toBe(200);
     expect(getRes.body.session.token).toBe(createRes.body.token);
-    expect(getRes.body.snapshot.members).toHaveLength(3);
+    expect(getRes.body.snapshot.members).toHaveLength(1);
 
     const missingRes = await request(baseUrl).get('/api/share/nonexistent');
     expect(missingRes.status).toBe(404);
@@ -198,7 +191,7 @@ describe('AlpineSync Server API & WebSocket Hub', () => {
       tick: true,
     });
     expect(simRes.status).toBe(200);
-    expect(simRes.body.members).toHaveLength(3);
+    expect(simRes.body.enabled).toBe(false);
   });
 
   it('persists and deletes run logs with track points', async () => {
@@ -272,7 +265,7 @@ describe('AlpineSync Server API & WebSocket Hub', () => {
 
     const snapshot = await snapshotPromise;
     expect(snapshot.groupCode).toBe('ALPINE-2026');
-    expect(snapshot.members).toHaveLength(3);
+    expect(snapshot.members.length).toBeGreaterThanOrEqual(1);
 
     const compactPacket = JSON.stringify({
       t: 'tel',
@@ -391,8 +384,8 @@ describe('AlpineSync Server API & WebSocket Hub', () => {
       sharingActive: boolean;
       lng: number;
     }>;
-    // 4 seeded demo riders + caller user-self
-    expect(vailMembers.length).toBeGreaterThanOrEqual(5);
+    // Zero fake demo riders; only caller user-self
+    expect(vailMembers).toHaveLength(1);
     const selfInitial = vailMembers.find((m) => m.id === 'user-self');
     expect(selfInitial).toBeDefined();
     expect(selfInitial?.name).toBe('Alex Rivera');

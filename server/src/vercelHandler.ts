@@ -7,8 +7,6 @@ import { createResortsRouter } from './routes/resorts.js';
 import { createRoutingRouter } from './routes/routing.js';
 import { createRunsRouter } from './routes/runs.js';
 import { createShareRouter } from './routes/share.js';
-import { DEFAULT_GROUP_CODE, MountainSimulator } from './simulator.js';
-import { normalizeGroupCode } from './snapshot.js';
 import { MemoryStore, type MemoryStoreOptions } from './store.js';
 
 export interface VercelAppOptions extends MemoryStoreOptions {
@@ -20,8 +18,6 @@ export function createVercelApp(options: VercelAppOptions = {}): Express {
   const store = new MemoryStore({
     snapshotPath: options.snapshotPath,
   });
-  const simulator = new MountainSimulator(store);
-  simulator.seedDefaultGroup();
 
   app.use(cors());
   app.use(express.json({ limit: '2mb' }));
@@ -31,23 +27,16 @@ export function createVercelApp(options: VercelAppOptions = {}): Express {
       ok: true,
       service: 'alpinesync-server',
       realtimeMode: 'poll',
-      simulatorEnabled: true,
+      simulatorEnabled: false,
       timestampMs: Date.now(),
     });
-  });
-
-  app.get('/api/groups/:code/poll', (req, _res, next) => {
-    if (normalizeGroupCode(req.params.code) === DEFAULT_GROUP_CODE) {
-      simulator.syncToWallClock(Date.now());
-    }
-    next();
   });
 
   app.use('/api', createResortsRouter());
   app.use('/api', createRoutingRouter(store));
   app.use('/api', createGroupsRouter(store));
   app.use('/api', createShareRouter(store));
-  app.use('/api', createOpsRouter(store, undefined, simulator));
+  app.use('/api', createOpsRouter(store));
   app.use('/api', createRunsRouter(store));
   app.use('/api', createDownloadsRouter(options.fetchImpl));
 

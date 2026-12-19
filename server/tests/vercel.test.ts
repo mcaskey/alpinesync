@@ -5,7 +5,6 @@ import request from 'supertest';
 import { afterEach, describe, expect, it } from 'vitest';
 import { resetDownloadsCache } from '../src/routes/downloads.js';
 import { signShareToken, verifySignedShareToken } from '../src/routes/share.js';
-import { MountainSimulator } from '../src/simulator.js';
 import { MemoryStore } from '../src/store.js';
 import { createVercelApp } from '../src/vercelHandler.js';
 
@@ -105,7 +104,7 @@ describe('Vercel Serverless Handler, MemoryStore & Downloads', () => {
     expect(recoverRes.status).toBe(200);
     expect(recoverRes.body.session.token).toBe(token);
     expect(recoverRes.body.session.groupCode).toBe('ALPINE-2026');
-    expect(recoverRes.body.snapshot.members).toHaveLength(3);
+    expect(recoverRes.body.snapshot.members).toHaveLength(0);
 
     // Tampered signature -> 404
     const parts = token.split('.');
@@ -125,22 +124,29 @@ describe('Vercel Serverless Handler, MemoryStore & Downloads', () => {
     expect(expiredRes.status).toBe(410);
   });
 
-  it('advances Maya, Liam, and Elena deterministically via syncToWallClock and /poll', async () => {
-    const store = new MemoryStore({ snapshotPath: null });
-    const sim = new MountainSimulator(store);
-
-    const t1 = sim.syncToWallClock(1_700_000_000_000);
-    const t2 = sim.syncToWallClock(1_700_000_002_500);
-    expect(t1).toHaveLength(3);
-    expect(t2).toHaveLength(3);
-    const maya1 = t1.find((m) => m.id === 'maya')!;
-    const maya2 = t2.find((m) => m.id === 'maya')!;
-    expect(maya1.lng).not.toBe(maya2.lng);
-
+  it('starts groups with zero fake members and records real opt-in telemetry via /poll', async () => {
     const app = createVercelApp({ snapshotPath: null });
+    const initialPoll = await request(app).get('/api/groups/ALPINE-2026/poll');
+    expect(initialPoll.status).toBe(200);
+    expect(initialPoll.body.members).toHaveLength(0);
+
+    const optInRes = await request(app)
+      .post('/api/groups/ALPINE-2026/opt-in')
+      .send({
+        memberId: 'rider-1',
+        memberName: 'Alex Rider',
+        resortId: 'zermatt-cervinia',
+        sharingActive: true,
+        lng: 7.775,
+        lat: 46.006,
+        elevationM: 2240,
+      });
+    expect(optInRes.status).toBe(200);
+
     const pollRes = await request(app).get('/api/groups/ALPINE-2026/poll');
     expect(pollRes.status).toBe(200);
-    expect(pollRes.body.members).toHaveLength(3);
+    expect(pollRes.body.members).toHaveLength(1);
+    expect(pollRes.body.members[0].name).toBe('Alex Rider');
   });
 
   it('serves /api/downloads dynamically from GitHub /releases/latest with 302 redirects', async () => {
@@ -215,10 +221,10 @@ describe('Vercel Serverless Handler, MemoryStore & Downloads', () => {
     });
     const res = await request(app).get('/api/downloads');
     expect(res.status).toBe(200);
-    expect(res.body.version).toBe('1.1.0');
+    expect(res.body.version).toBe('1.3.0');
     expect(res.body.android.published).toBe(false);
     expect(res.body.android.url).toBe(
-      'https://github.com/mcaskey/alpinesync/releases/download/v1.1.0/AlpineSync-android.apk',
+      'https://github.com/mcaskey/alpinesync/releases/download/v1.3.0/AlpineSync-android.apk',
     );
     expect(res.body.ios.published).toBe(false);
     expect(res.body.ios.mobileconfigPath).toBe(

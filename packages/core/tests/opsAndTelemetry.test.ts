@@ -8,9 +8,11 @@ import {
   estimateAdaptiveBattery,
   evaluateLastLiftGuardrails,
   findNearestNode,
+  formatDmsCoords,
   getResortGraph,
   getResortLocalMinutesOfDay,
   predictHeadingIntent,
+  resolveInternationalEmergency,
   summarizeRunTrack,
   type RunLog,
   type TrackPoint,
@@ -65,7 +67,7 @@ describe('Ops Guardrails, Timezones, Wait Times, Telemetry, Season Stats, Batter
     expect(estimates['lift-mgp-cable'].badge).toBe('20m+');
   });
 
-  it('predicts heading intent for riding lift and descending piste, and creates demo members', () => {
+  it('predicts heading intent for riding lift and returns zero fake demo members', () => {
     const zermatt = getResortGraph('zermatt-cervinia');
     const gant = zermatt.nodes.find((n) => n.id === 'gant')!;
     const blauherd = zermatt.nodes.find((n) => n.id === 'blauherd')!;
@@ -77,12 +79,8 @@ describe('Ops Guardrails, Timezones, Wait Times, Telemetry, Season Stats, Batter
     expect(intent.edgeName).toBe('Gant-Blauherd Gondola');
     expect(intent.summary).toContain('Riding Gant-Blauherd Gondola - Arriving Blauherd in ~');
 
-    const members = createDemoMembersForResort('zermatt-cervinia');
-    expect(members.length).toBe(4);
-    expect(members[0].heading.summary).toContain('Riding');
-
-    const breckMembers = createDemoMembersForResort('breckenridge');
-    expect(breckMembers.length).toBe(4);
+    expect(createDemoMembersForResort('zermatt-cervinia')).toEqual([]);
+    expect(createDemoMembersForResort('breckenridge')).toEqual([]);
   });
 
   it('classifies activity states, proves <15% 6h battery drain, summarizes run tracks, and aggregates season stats', () => {
@@ -185,5 +183,56 @@ describe('Ops Guardrails, Timezones, Wait Times, Telemetry, Season Stats, Batter
     expect(sos.patrolPhone).toBe('+41 27 966 86 86');
     expect(sos.nearestNodeName).toBe('Findlerhof');
     expect(sos.formattedCoords).toContain('2051m');
+    expect(sos.dmsCoords).toContain('46°01');
+  });
+
+  it('resolves international emergency numbers and global SOS anywhere on Planet Earth', () => {
+    expect(resolveInternationalEmergency(46.02, 7.75, 'CH')).toMatchObject({
+      countryCode: 'CH',
+      medicalPhone: '144',
+      mountainRescuePhone: '1414',
+      displayLabel: 'CH: 144 / Rega 1414',
+    });
+    expect(resolveInternationalEmergency(45.92, 6.87, 'FR').medicalPhone).toBe('112');
+    expect(resolveInternationalEmergency(46.54, 12.13, 'IT').medicalPhone).toBe('112');
+    expect(resolveInternationalEmergency(47.13, 10.26, 'AT').medicalPhone).toBe('112');
+    expect(resolveInternationalEmergency(47.49, 11.09, 'DE').medicalPhone).toBe('112');
+    expect(resolveInternationalEmergency(42.7, 0.8, 'ES').medicalPhone).toBe('112');
+    expect(resolveInternationalEmergency(63.4, 13.08, 'SE').medicalPhone).toBe('112');
+    expect(resolveInternationalEmergency(61.1, 10.45, 'NO').medicalPhone).toBe('112');
+    expect(resolveInternationalEmergency(42.48, 44.48, 'GE').medicalPhone).toBe('112');
+    expect(resolveInternationalEmergency(39.64, -106.37, 'US').medicalPhone).toBe('911');
+    expect(resolveInternationalEmergency(50.11, -122.95, 'CA').medicalPhone).toBe('911');
+    expect(resolveInternationalEmergency(42.86, 140.65, 'JP')).toMatchObject({
+      medicalPhone: '119',
+      mountainRescuePhone: '110',
+    });
+    expect(resolveInternationalEmergency(-44.87, 168.94, 'NZ').medicalPhone).toBe('111');
+    expect(resolveInternationalEmergency(-36.4, 148.41, 'AU').medicalPhone).toBe('000');
+    expect(resolveInternationalEmergency(-33.35, -70.25, 'CL').medicalPhone).toBe('131');
+    expect(resolveInternationalEmergency(-41.16, -71.44, 'AR').medicalPhone).toBe('911');
+    expect(resolveInternationalEmergency(0, 0).displayLabel).toBe('112 / 911');
+
+    // Lat/lng inference without explicit country code
+    expect(resolveInternationalEmergency(42.8622, 140.6547).countryCode).toBe('JP');
+    expect(resolveInternationalEmergency(-44.8725, 168.9486).countryCode).toBe('NZ');
+    expect(resolveInternationalEmergency(46.0207, 7.7491).countryCode).toBe('CH');
+
+    const dms = formatDmsCoords(46.0176, 7.7662, 2051);
+    expect(dms).toContain('46°01');
+    expect(dms).toContain('7°45');
+    expect(dms).toContain('@ 2051m');
+
+    const globalSos = buildSosPayload(null, 140.6547, 42.8622, 1180, {
+      nearestTrailName: 'Super Ridge',
+      stationName: 'Hirafu Gondola Top',
+    });
+    expect(globalSos.countryCode).toBe('JP');
+    expect(globalSos.patrolPhone).toBe('119');
+    expect(globalSos.airRescuePhone).toBe('110');
+    expect(globalSos.nearestPisteMarker).toBe('Super Ridge');
+    expect(globalSos.nearestNodeName).toBe('Hirafu Gondola Top');
+    expect(globalSos.formattedCoords).toContain('1180m');
+    expect(globalSos.dmsCoords).toContain('140°39');
   });
 });

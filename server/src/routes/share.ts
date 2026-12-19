@@ -9,9 +9,9 @@ import type { AlpineStore } from '../db.js';
 import {
   DEFAULT_GROUP_CODE,
   DEFAULT_RESORT_ID,
-  MountainSimulator,
-} from '../simulator.js';
-import { buildGroupSnapshot, normalizeGroupCode } from '../snapshot.js';
+  buildGroupSnapshot,
+  normalizeGroupCode,
+} from '../snapshot.js';
 import type { AlpineWsHub } from '../ws.js';
 
 interface SignedSharePayload {
@@ -118,12 +118,6 @@ function resolveShareSession(
 
   if (recoveredFromToken) {
     db.createShareSession(session);
-    if (
-      session.groupCode === DEFAULT_GROUP_CODE &&
-      db.getGroupMembers(DEFAULT_GROUP_CODE).length === 0
-    ) {
-      new MountainSimulator(db).seedDefaultGroup();
-    }
   }
 
   return { status: 200, session };

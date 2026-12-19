@@ -12,7 +12,6 @@ import { createResortsRouter } from './routes/resorts.js';
 import { createRoutingRouter } from './routes/routing.js';
 import { createRunsRouter } from './routes/runs.js';
 import { createShareRouter } from './routes/share.js';
-import { MountainSimulator } from './simulator.js';
 import { AlpineWsHub } from './ws.js';
 
 export interface AppServerOptions {
@@ -27,7 +26,6 @@ export interface AppServerInstance {
   server: http.Server;
   db: AlpineStore;
   wsHub: AlpineWsHub;
-  simulator: MountainSimulator;
   close: () => Promise<void>;
 }
 
@@ -53,20 +51,6 @@ export function createAppServer(
   const db = createDatabase(options.dbPath);
   const wsHub = new AlpineWsHub(server, db);
 
-  const simulator = new MountainSimulator(db, {
-    onMemberUpdate: (groupCode, member) => {
-      wsHub.broadcastMemberUpdate(groupCode, member);
-    },
-    onOpsUpdate: (resortId, edgeId, status) => {
-      wsHub.broadcastOpsUpdate(resortId, edgeId, status);
-    },
-  });
-
-  simulator.seedDefaultGroup();
-  if (options.startSimulator) {
-    simulator.start(options.simulatorIntervalMs ?? 2500);
-  }
-
   app.use(cors());
   app.use(express.json({ limit: '2mb' }));
 
@@ -75,7 +59,7 @@ export function createAppServer(
       ok: true,
       service: 'alpinesync-server',
       realtimeMode: 'ws',
-      simulatorEnabled: simulator.isEnabled(),
+      simulatorEnabled: false,
       timestampMs: Date.now(),
     });
   });
@@ -84,7 +68,7 @@ export function createAppServer(
   app.use('/api', createRoutingRouter(db));
   app.use('/api', createGroupsRouter(db, wsHub));
   app.use('/api', createShareRouter(db, wsHub));
-  app.use('/api', createOpsRouter(db, wsHub, simulator));
+  app.use('/api', createOpsRouter(db, wsHub));
   app.use('/api', createRunsRouter(db));
   app.use('/api', createDownloadsRouter());
 
@@ -110,7 +94,6 @@ export function createAppServer(
   }
 
   const close = async (): Promise<void> => {
-    simulator.stop();
     await wsHub.close();
     await new Promise<void>((resolve, reject) => {
       if (!server.listening) {
@@ -125,7 +108,7 @@ export function createAppServer(
     db.close();
   };
 
-  return { app, server, db, wsHub, simulator, close };
+  return { app, server, db, wsHub, close };
 }
 
 const isMain =

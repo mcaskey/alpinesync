@@ -1,13 +1,9 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { createDemoMembersForResort, type MeetupPin } from '@alpinesync/core';
+import type { MeetupPin } from '@alpinesync/core';
 import type { AlpineStore } from '../db.js';
 import {
-  DEFAULT_GROUP_CODE,
   DEFAULT_RESORT_ID,
-  MountainSimulator,
-} from '../simulator.js';
-import {
   applyMemberTelemetry,
   buildGroupSnapshot,
   normalizeGroupCode,
@@ -40,25 +36,7 @@ function parseClockOverride(query: Record<string, unknown>): number | undefined 
   return undefined;
 }
 
-function seedGroupMembersIfEmpty(
-  db: AlpineStore,
-  groupCode: string,
-  resortId: string,
-): void {
-  if (db.getGroupMembers(groupCode).length > 0) return;
-  if (groupCode === DEFAULT_GROUP_CODE && resortId === DEFAULT_RESORT_ID) {
-    new MountainSimulator(db).seedDefaultGroup();
-    return;
-  }
-  try {
-    const demoMembers = createDemoMembersForResort(resortId);
-    for (const demo of demoMembers) {
-      db.upsertGroupMember(groupCode, demo);
-    }
-  } catch {
-    // Ignore demo seeding failure
-  }
-}
+// Groups start empty with 0 fake/bot members; only real members who opt-in/update telemetry appear.
 
 export function createGroupsRouter(
   db: AlpineStore,
@@ -97,7 +75,6 @@ export function createGroupsRouter(
     }
 
     db.setGroupResort(groupCode, resortId);
-    seedGroupMembersIfEmpty(db, groupCode, resortId);
 
     if (typeof body.memberName === 'string' && body.memberName.trim()) {
       const { member } = upsertOptInMember(db, {
@@ -173,7 +150,6 @@ export function createGroupsRouter(
         : existingGroup?.resortId ?? DEFAULT_RESORT_ID;
 
     db.ensureGroup(groupCode, resolvedResortId);
-    seedGroupMembersIfEmpty(db, groupCode, resolvedResortId);
 
     const { member, sessionExpiresAtMs } = upsertOptInMember(db, {
       groupCode,

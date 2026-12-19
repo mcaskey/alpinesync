@@ -49,5 +49,7 @@
 	<string>AlpineSync uses your GPS location for offline trail navigation, last-lift safety alerts, and live group tracking on the mountain.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>AlpineSync uses background GPS location to keep your mountain group updated and trigger last-lift safety alerts while your phone is in your pocket.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>AlpineSync uses your microphone for live Push-to-Talk squad walkie-talkie radio and voice messages on the mountain.</string>
 </dict>
 </plist>

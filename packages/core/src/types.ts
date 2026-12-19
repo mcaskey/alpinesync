@@ -326,12 +326,15 @@ export interface SosPayload {
   resortName: string;
   patrolPhone: string;
   airRescuePhone?: string;
+  emergencyLabel?: string;
+  countryCode?: string;
   lat: number;
   lng: number;
   elevationM: number;
   nearestPisteMarker: string;
   nearestNodeName: string;
   formattedCoords: string;
+  dmsCoords?: string;
 }
 
 export type WsServerEvent =

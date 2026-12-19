@@ -1,6 +1,5 @@
 import {
   aggregateLiftWaitTimes,
-  createDemoMembersForResort,
   evaluateLastLiftGuardrails,
   findNearestNode,
   getResortGraph,
@@ -15,7 +14,9 @@ import {
   type ResortGraph,
 } from '@alpinesync/core';
 import type { AlpineStore } from './db.js';
-import { DEFAULT_GROUP_CODE, DEFAULT_RESORT_ID } from './simulator.js';
+
+export const DEFAULT_GROUP_CODE = 'ALPINE-2026';
+export const DEFAULT_RESORT_ID = 'zermatt-cervinia';
 
 export interface GroupSnapshotPayload {
   groupCode: string;
@@ -115,18 +116,7 @@ export function buildGroupSnapshot(
     db.ensureGroup(groupCode, resortId);
   }
 
-  let members = db.getGroupMembers(groupCode);
-  if (members.length === 0 && groupCode !== DEFAULT_GROUP_CODE) {
-    try {
-      const demo = createDemoMembersForResort(resortId);
-      for (const m of demo) {
-        db.upsertGroupMember(groupCode, m);
-      }
-      members = db.getGroupMembers(groupCode);
-    } catch {
-      members = [];
-    }
-  }
+  const members = db.getGroupMembers(groupCode);
 
   const meetupPins = db.getMeetupPins(groupCode);
   const opsOverrides = db.getOpsOverrides(resortId);
