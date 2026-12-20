@@ -1383,6 +1383,42 @@ export function buildWinterStyle({
       },
     },
     {
+      id: 'osm-spots-park',
+      type: 'circle',
+      source: 'openskimap',
+      'source-layer': 'spots',
+      minzoom: 11.5,
+      filter: [
+        'in',
+        ['to-string', ['coalesce', ['get', 'spot_type'], ['get', 'type'], '']],
+        ['literal', ['park', 'terrain_park', 'slalom']],
+      ],
+      paint: {
+        'circle-radius': 6.5,
+        'circle-color': '#F59E0B',
+        'circle-stroke-color': '#FFFFFF',
+        'circle-stroke-width': 2,
+      },
+    },
+    {
+      id: 'osm-spots-jump',
+      type: 'circle',
+      source: 'openskimap',
+      'source-layer': 'spots',
+      minzoom: 11.5,
+      filter: [
+        'in',
+        ['to-string', ['coalesce', ['get', 'spot_type'], ['get', 'type'], '']],
+        ['literal', ['jump', 'kicker']],
+      ],
+      paint: {
+        'circle-radius': 6.5,
+        'circle-color': '#EC4899',
+        'circle-stroke-color': '#FFFFFF',
+        'circle-stroke-width': 2,
+      },
+    },
+    {
       id: 'osm-skiareas-circle',
       type: 'circle',
       source: 'openskimap',

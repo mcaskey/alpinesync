@@ -1,22 +1,39 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
   ChevronUp,
   Clock,
   Compass,
   Copy,
+  Edit3,
   ExternalLink,
   GitMerge,
+  Globe,
+  Lock,
   MapPin,
+  MessageSquare,
+  MessageSquareOff,
   Navigation,
   Plus,
   Radio,
+  Send,
+  Snowflake,
+  Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import type { GroupMember, MeetupPin, PisteDifficulty } from '@alpinesync/core';
+import {
+  ATTRACTION_CATEGORY_META,
+  CONDITION_TAG_OPTIONS,
+  type AttractionComment,
+  type MountainAttraction,
+} from '../lib/communityService';
 import { hapticSelection } from '../lib/nativeBridge';
 import { getPisteDotClass, getPisteLabel } from '../lib/pisteStyles';
+import type { PowderRunCandidate } from '../lib/powderEngine';
 import { resolveSwipeDirection } from '../lib/sheetDetents';
 import { listLiftReports, postLiftReport, type LiftReportRow } from '../lib/socialService';
 import { formatDistance, formatElevation, formatSpeed, type UnitSystem } from '../lib/units';
@@ -29,6 +46,11 @@ interface MapInspectCardProps {
   selectedOsmFeature: OsmInspectFeature | null;
   selectedMember: GroupMember | null;
   selectedMeetupPin?: MeetupPin | null;
+  selectedAttraction?: MountainAttraction | null;
+  attractionComments?: AttractionComment[];
+  commentsLoading?: boolean;
+  currentUserId?: string | null;
+  powderInfo?: PowderRunCandidate | null;
   onClose: () => void;
   onRouteHere: (lngLat: [number, number], label: string, elevationM?: number) => void;
   onSetOrigin: (lngLat: [number, number], label: string, elevationM?: number) => void;
@@ -36,6 +58,20 @@ interface MapInspectCardProps {
   onMeetHere: (lngLat: [number, number], label: string, elevationM?: number) => void;
   onInterceptFriend: (friendId: string) => void;
   onOpenAuth: () => void;
+  onPostAttractionComment?: (
+    attractionId: string,
+    body: string,
+    tag?: string | null,
+  ) => Promise<void>;
+  onEditAttraction?: (attr: MountainAttraction) => void;
+  onDeleteAttraction?: (attractionId: string) => Promise<void>;
+  onToggleAttractionChat?: (attractionId: string, nextEnabled: boolean) => Promise<void>;
+  onAddAttractionAtCoords?: (coords: {
+    lat: number;
+    lng: number;
+    elevationM: number;
+    suggestedTitle?: string;
+  }) => void;
 }
 
 const CARD_SHELL_CLASS =
@@ -119,6 +155,11 @@ export const MapInspectCard = memo(function MapInspectCard({
   selectedOsmFeature,
   selectedMember,
   selectedMeetupPin = null,
+  selectedAttraction = null,
+  attractionComments = [],
+  commentsLoading = false,
+  currentUserId = null,
+  powderInfo = null,
   onClose,
   onRouteHere,
   onSetOrigin,
@@ -126,6 +167,11 @@ export const MapInspectCard = memo(function MapInspectCard({
   onMeetHere,
   onInterceptFriend,
   onOpenAuth,
+  onPostAttractionComment,
+  onEditAttraction,
+  onDeleteAttraction,
+  onToggleAttractionChat,
+  onAddAttractionAtCoords,
 }: MapInspectCardProps) {
   const [reports, setReports] = useState<LiftReportRow[]>([]);
   const [reportOpen, setReportOpen] = useState(false);
@@ -135,12 +181,25 @@ export const MapInspectCard = memo(function MapInspectCard({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [copiedGps, setCopiedGps] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [commentBody, setCommentBody] = useState('');
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [postingComment, setPostingComment] = useState(false);
+  const [attractionBusy, setAttractionBusy] = useState(false);
+  const [attractionError, setAttractionError] = useState<string | null>(null);
   const swipeStartYRef = useRef<number | null>(null);
 
   useEffect(() => {
     setCollapsed(false);
     setCopiedGps(false);
-  }, [selectedOsmFeature?.id, selectedMember?.id, selectedMeetupPin?.id]);
+    setCommentBody('');
+    setSelectedTag(null);
+    setAttractionError(null);
+  }, [
+    selectedOsmFeature?.id,
+    selectedMember?.id,
+    selectedMeetupPin?.id,
+    selectedAttraction?.id,
+  ]);
 
   const toggleCollapsed = () => {
     hapticSelection();
@@ -215,7 +274,7 @@ export const MapInspectCard = memo(function MapInspectCard({
     };
   }, [selectedOsmFeature?.id, mountainName]);
 
-  if (!selectedOsmFeature && !selectedMember && !selectedMeetupPin) return null;
+  if (!selectedOsmFeature && !selectedMember && !selectedMeetupPin && !selectedAttraction) return null;
 
   if (selectedOsmFeature) {
     const mappedDiff = mapOsmDifficulty(selectedOsmFeature.difficulty);
@@ -319,6 +378,15 @@ export const MapInspectCard = memo(function MapInspectCard({
                   )}
                 </span>
               )}
+
+              {selectedOsmFeature.kind === 'run' && powderInfo && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-[var(--color-action-primary-bg)]/12 px-2 py-0.5 text-[11px] font-semibold text-[var(--color-action-primary-bg)]">
+                  <Snowflake className="h-3 w-3" />
+                  <span className="tabular-nums">
+                    Powder {powderInfo.score}/100 · {powderInfo.aspectCardinal}
+                  </span>
+                </span>
+              )}
             </div>
 
             <h3 className="mt-1 truncate font-[var(--font-display)] text-lg font-bold text-[var(--color-ink-primary)]">
@@ -375,6 +443,19 @@ export const MapInspectCard = memo(function MapInspectCard({
                     <ExternalLink className="h-3 w-3 shrink-0" />
                   </a>
                 )}
+              </div>
+            )}
+
+            {selectedOsmFeature.kind === 'run' && powderInfo && powderInfo.reasons.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {powderInfo.reasons.slice(0, 3).map((reason) => (
+                  <span
+                    key={reason}
+                    className="rounded-md bg-[var(--color-bg-surface)] px-2 py-0.5 text-[11px] text-[var(--color-ink-muted)]"
+                  >
+                    {reason}
+                  </span>
+                ))}
               </div>
             )}
           </div>
@@ -493,6 +574,24 @@ export const MapInspectCard = memo(function MapInspectCard({
               <span>Report</span>
             </button>
           )}
+
+          {isSpot && onAddAttractionAtCoords && (
+            <button
+              type="button"
+              onClick={() =>
+                onAddAttractionAtCoords({
+                  lat: pinLat,
+                  lng: pinLng,
+                  elevationM: spotElevM ?? 0,
+                  suggestedTitle: isDroppedPin ? undefined : selectedOsmFeature.name,
+                })
+              }
+              className="hud-press flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Attraction</span>
+            </button>
+          )}
         </div>
 
         {feedback && <p className="mt-2 text-xs text-[var(--color-ink-muted)]">{feedback}</p>}
@@ -531,6 +630,356 @@ export const MapInspectCard = memo(function MapInspectCard({
           </form>
         )}
           </>
+        )}
+      </section>
+    );
+  }
+
+  if (selectedAttraction) {
+    const catMeta = ATTRACTION_CATEGORY_META[selectedAttraction.category] ?? {
+      label: selectedAttraction.category,
+      color: '#475569',
+    };
+    const isCreator =
+      Boolean(currentUserId) && currentUserId === selectedAttraction.creator_id;
+    const visibilityLabel =
+      selectedAttraction.visibility === 'public'
+        ? 'Public'
+        : selectedAttraction.visibility === 'group'
+          ? 'Squad'
+          : 'Private';
+
+    const handleCommentSubmit = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!isSignedIn) {
+        onOpenAuth();
+        return;
+      }
+      const trimmed = commentBody.trim();
+      if (!trimmed || !onPostAttractionComment) return;
+      setPostingComment(true);
+      setAttractionError(null);
+      try {
+        await onPostAttractionComment(selectedAttraction.id, trimmed, selectedTag);
+        setCommentBody('');
+        setSelectedTag(null);
+      } catch (err) {
+        setAttractionError(err instanceof Error ? err.message : 'Unable to post comment.');
+      } finally {
+        setPostingComment(false);
+      }
+    };
+
+    return (
+      <section aria-label="Selected mountain attraction" className={CARD_SHELL_CLASS}>
+        {renderSwipeHandle()}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 rounded-md bg-[var(--color-bg-surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-ink-primary)]">
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: catMeta.color }}
+                />
+                {catMeta.label}
+              </span>
+
+              <span className="inline-flex items-center gap-1 rounded-md bg-[var(--color-bg-surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-ink-muted)]">
+                {selectedAttraction.visibility === 'public' ? (
+                  <Globe className="h-3 w-3" />
+                ) : selectedAttraction.visibility === 'group' ? (
+                  <Users className="h-3 w-3" />
+                ) : (
+                  <Lock className="h-3 w-3" />
+                )}
+                {visibilityLabel}
+              </span>
+
+              {selectedAttraction.difficulty && (
+                <span className="rounded-md bg-[var(--color-bg-surface)] px-2 py-0.5 text-[11px] font-semibold capitalize text-[var(--color-ink-muted)]">
+                  {selectedAttraction.difficulty.replace(/_/g, ' ')}
+                </span>
+              )}
+            </div>
+
+            <h3 className="mt-1 truncate font-[var(--font-display)] text-lg font-bold text-[var(--color-ink-primary)]">
+              {selectedAttraction.title}
+            </h3>
+
+            <p className="tabular-nums mt-0.5 text-xs text-[var(--color-ink-muted)]">
+              {selectedAttraction.elevation_m !== null && selectedAttraction.elevation_m !== undefined
+                ? `${formatElevation(selectedAttraction.elevation_m, unitSystem)} · `
+                : ''}
+              {selectedAttraction.aspect ? `${selectedAttraction.aspect} · ` : ''}
+              @{selectedAttraction.creator_handle || selectedAttraction.creator_name || 'rider'}
+            </p>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {renderToggleBtn()}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close attraction card"
+              className="hud-press touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {!collapsed && (
+          <div className="mt-2.5 space-y-2.5">
+            {/* Spec chips */}
+            {(selectedAttraction.kicker_size ||
+              selectedAttraction.landing_steepness ||
+              selectedAttraction.snow_condition ||
+              selectedAttraction.best_time) && (
+              <div className="flex flex-wrap gap-1.5 text-[11px]">
+                {selectedAttraction.kicker_size && (
+                  <span className="rounded-md bg-[var(--color-bg-surface)] px-2 py-0.5 font-medium text-[var(--color-ink-primary)]">
+                    Size: {selectedAttraction.kicker_size}
+                  </span>
+                )}
+                {selectedAttraction.landing_steepness && (
+                  <span className="rounded-md bg-[var(--color-bg-surface)] px-2 py-0.5 font-medium text-[var(--color-ink-primary)]">
+                    Landing: {selectedAttraction.landing_steepness}
+                  </span>
+                )}
+                {selectedAttraction.snow_condition && (
+                  <span className="rounded-md bg-[var(--color-bg-surface)] px-2 py-0.5 font-medium text-[var(--color-ink-primary)]">
+                    Snow: {selectedAttraction.snow_condition}
+                  </span>
+                )}
+                {selectedAttraction.best_time && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-[var(--color-bg-surface)] px-2 py-0.5 font-medium text-[var(--color-ink-muted)]">
+                    <Clock className="h-3 w-3" />
+                    {selectedAttraction.best_time}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {selectedAttraction.description && (
+              <p className="text-xs text-[var(--color-ink-primary)]">
+                {selectedAttraction.description}
+              </p>
+            )}
+
+            {selectedAttraction.access_hint && (
+              <p className="text-xs text-[var(--color-ink-muted)]">
+                <span className="font-semibold text-[var(--color-ink-primary)]">Access: </span>
+                {selectedAttraction.access_hint}
+              </p>
+            )}
+
+            {selectedAttraction.hazards && (
+              <div className="flex items-start gap-1.5 rounded-xl border border-[#B4690E]/30 bg-[#B4690E]/10 px-2.5 py-2 text-xs text-[var(--color-ink-primary)]">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#B4690E]" />
+                <span>{selectedAttraction.hazards}</span>
+              </div>
+            )}
+
+            {/* Primary Actions */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onRouteHere(
+                    [selectedAttraction.lng, selectedAttraction.lat],
+                    selectedAttraction.title,
+                    selectedAttraction.elevation_m ?? undefined,
+                  )
+                }
+                className="hud-press flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-2 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+              >
+                <Navigation className="h-3.5 w-3.5" />
+                <span>Route Here</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onMeetHere(
+                    [selectedAttraction.lng, selectedAttraction.lat],
+                    selectedAttraction.title,
+                    selectedAttraction.elevation_m ?? undefined,
+                  )
+                }
+                className="hud-press flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+              >
+                <MapPin className="h-3.5 w-3.5" />
+                <span>Meet Here</span>
+              </button>
+            </div>
+
+            {/* Creator Controls */}
+            {isCreator && (
+              <div className="grid grid-cols-3 gap-1.5 border-t border-[var(--color-border-whisper)] pt-2">
+                {onEditAttraction && (
+                  <button
+                    type="button"
+                    onClick={() => onEditAttraction(selectedAttraction)}
+                    className="hud-press flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    <span>Edit</span>
+                  </button>
+                )}
+                {onToggleAttractionChat && (
+                  <button
+                    type="button"
+                    disabled={attractionBusy}
+                    onClick={() => {
+                      setAttractionBusy(true);
+                      setAttractionError(null);
+                      void onToggleAttractionChat(
+                        selectedAttraction.id,
+                        !selectedAttraction.chat_enabled,
+                      )
+                        .catch((err) =>
+                          setAttractionError(
+                            err instanceof Error ? err.message : 'Unable to update chat setting.',
+                          ),
+                        )
+                        .finally(() => setAttractionBusy(false));
+                    }}
+                    className="hud-press flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50"
+                  >
+                    {selectedAttraction.chat_enabled ? (
+                      <MessageSquare className="h-3.5 w-3.5 text-[var(--color-ops-open)]" />
+                    ) : (
+                      <MessageSquareOff className="h-3.5 w-3.5 text-[var(--color-ink-muted)]" />
+                    )}
+                    <span>{selectedAttraction.chat_enabled ? 'Chat ON' : 'Chat OFF'}</span>
+                  </button>
+                )}
+                {onDeleteAttraction && (
+                  <button
+                    type="button"
+                    disabled={attractionBusy}
+                    onClick={() => {
+                      setAttractionBusy(true);
+                      setAttractionError(null);
+                      void onDeleteAttraction(selectedAttraction.id)
+                        .catch((err) =>
+                          setAttractionError(
+                            err instanceof Error ? err.message : 'Unable to delete spot.',
+                          ),
+                        )
+                        .finally(() => setAttractionBusy(false));
+                    }}
+                    className="hud-press flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[#B91C1C]/10 px-2 text-xs font-semibold text-[#B91C1C] disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {attractionError && (
+              <p role="alert" className="text-xs font-medium text-[#B91C1C]">
+                {attractionError}
+              </p>
+            )}
+
+            {/* Spot Chat & Comments */}
+            <div className="border-t border-[var(--color-border-whisper)] pt-2.5">
+              {selectedAttraction.chat_enabled ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                      Spot Chat & Comments
+                    </span>
+                    <span className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                      {attractionComments.length}
+                    </span>
+                  </div>
+
+                  {/* Comment feed */}
+                  {commentsLoading ? (
+                    <p className="text-xs text-[var(--color-ink-muted)]">Loading spot chat...</p>
+                  ) : attractionComments.length === 0 ? (
+                    <p className="text-xs text-[var(--color-ink-muted)]">
+                      No condition updates yet. Drop the first report.
+                    </p>
+                  ) : (
+                    <div className="max-h-40 space-y-1.5 overflow-y-auto pr-0.5">
+                      {attractionComments.map((c) => (
+                        <div
+                          key={c.id}
+                          className="rounded-xl bg-[var(--color-bg-surface)] px-2.5 py-2 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="font-semibold text-[var(--color-ink-primary)]">
+                              @{c.sender_handle || c.sender_name || 'rider'}
+                            </span>
+                            {c.condition_tag && (
+                              <span className="rounded-md bg-[var(--color-bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-action-primary-bg)]">
+                                {c.condition_tag}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[var(--color-ink-primary)]">{c.body}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 1-tap condition tag pills */}
+                  <div className="flex flex-wrap gap-1">
+                    {CONDITION_TAG_OPTIONS.map((tag) => {
+                      const active = selectedTag === tag;
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => setSelectedTag((prev) => (prev === tag ? null : tag))}
+                          className={`min-h-[44px] rounded-lg px-2.5 text-[11px] font-semibold transition-colors ${
+                            active
+                              ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                              : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-muted)] hover:text-[var(--color-ink-primary)]'
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Composer */}
+                  <form onSubmit={handleCommentSubmit} className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      data-testid="attraction-comment-input"
+                      value={commentBody}
+                      onChange={(e) => setCommentBody(e.target.value)}
+                      placeholder={
+                        isSignedIn ? 'Share snow or landing update...' : 'Sign in to post...'
+                      }
+                      className="min-h-[44px] flex-1 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-base text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)] sm:text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={postingComment || (isSignedIn && !commentBody.trim())}
+                      aria-label="Post spot comment"
+                      className="hud-press flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-action-primary-bg)] px-3 text-xs font-semibold text-[var(--color-action-primary-fg)] disabled:opacity-50"
+                    >
+                      <Send className="h-4 w-4" />
+                    </button>
+                  </form>
+                </div>
+              ) : (
+                <div
+                  data-testid="attraction-chat-disabled"
+                  className="flex items-center gap-2 rounded-xl bg-[var(--color-bg-surface)] px-3 py-2.5 text-xs text-[var(--color-ink-muted)]"
+                >
+                  <MessageSquareOff className="h-4 w-4 shrink-0" />
+                  <span>Comments & chat disabled for this spot</span>
+                </div>
+              )}
+            </div>
+          </div>
         )}
       </section>
     );

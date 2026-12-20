@@ -5,18 +5,27 @@ import {
   Compass,
   Download,
   ExternalLink,
+  Eye,
   Glasses,
+  Globe,
   HardDrive,
+  Lock,
+  MessageSquare,
+  MessageSquareOff,
   Mountain,
   Navigation,
   Pause,
   Play,
+  Plus,
   Radio,
   ShieldAlert,
   Smartphone,
+  Snowflake,
+  Sparkles,
   Square,
   Trash2,
   Upload,
+  Users,
   Wind,
 } from 'lucide-react';
 import {
@@ -26,6 +35,13 @@ import {
 } from '@alpinesync/core';
 import { RELEASE_VERSION } from '../lib/api';
 import type { AlpineProfile } from '../lib/authService';
+import {
+  ATTRACTION_CATEGORY_META,
+  type AttractionCategory,
+  type AttractionVisibility,
+  type MountainAttraction,
+} from '../lib/communityService';
+import type { PowderRunCandidate } from '../lib/powderEngine';
 import {
   computeTrackFocusTarget,
   densifyReplayTrack,
@@ -144,6 +160,15 @@ interface MountainDrawerProps {
   onDeleteOfflinePack?: (packId: string) => Promise<void> | void;
   onFocusLocation?: (target: { lng: number; lat: number; zoom?: number }) => void;
   onRouteToPeak?: (peak: AlpinePeakInfo) => void;
+  powderRuns?: PowderRunCandidate[];
+  showPowderRuns?: boolean;
+  onTogglePowderRuns?: () => void;
+  onRouteToPowderRun?: (run: PowderRunCandidate) => void;
+  attractions?: MountainAttraction[];
+  attractionsLoading?: boolean;
+  onOpenAddAttraction?: () => void;
+  onInspectAttraction?: (attr: MountainAttraction) => void;
+  onRouteToAttraction?: (attr: MountainAttraction) => void;
 }
 
 export function MountainDrawer({
@@ -180,8 +205,20 @@ export function MountainDrawer({
   onDeleteOfflinePack,
   onFocusLocation,
   onRouteToPeak,
+  powderRuns = [],
+  showPowderRuns = false,
+  onTogglePowderRuns,
+  onRouteToPowderRun,
+  attractions = [],
+  attractionsLoading = false,
+  onOpenAddAttraction,
+  onInspectAttraction,
+  onRouteToAttraction,
 }: MountainDrawerProps) {
   const [subTab, setSubTab] = useState<'weather' | 'peaks' | 'runs' | 'offline'>('weather');
+  const [exploreSegment, setExploreSegment] = useState<'powder' | 'attractions' | 'peaks'>('powder');
+  const [attractionCategoryFilter, setAttractionCategoryFilter] = useState<AttractionCategory | 'all'>('all');
+  const [attractionVisibilityFilter, setAttractionVisibilityFilter] = useState<AttractionVisibility | 'all'>('all');
 
   // Lazy Tile Cache stats (shown in Offline sub-tab)
   const [tileCacheStats, setTileCacheStats] = useState<{ entries: number; totalBytes: number } | null>(null);
@@ -697,7 +734,7 @@ export function MountainDrawer({
         {(
           [
             { id: 'weather', label: 'Conditions' },
-            { id: 'peaks', label: 'Peaks' },
+            { id: 'peaks', label: 'Explore' },
             { id: 'runs', label: 'Run Log' },
             { id: 'offline', label: 'Offline' },
           ] as const
@@ -1053,67 +1090,405 @@ export function MountainDrawer({
 
       {subTab === 'peaks' && (
         <div className="space-y-3">
-          <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-ink-primary)]">
-                <Compass className="h-4 w-4 text-[var(--color-ink-muted)]" />
-                <span>360° Horizon Peaks Radar</span>
-              </div>
-              <span className="tabular-nums text-[11px] font-semibold text-[var(--color-ink-muted)]">
-                {viewportPeaks.length} peaks
-              </span>
-            </div>
-            <p className="mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
-              Named summits within 35 km with compass bearing and distance from map center.
-            </p>
+          {/* 3 Explore Segments: Powder | Attractions | Peaks */}
+          <div className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--color-bg-surface)] p-1">
+            {(
+              [
+                { id: 'powder', label: `Powder (${powderRuns.length})` },
+                { id: 'attractions', label: `Attractions (${attractions.length})` },
+                { id: 'peaks', label: `Peaks (${viewportPeaks.length})` },
+              ] as const
+            ).map((seg) => {
+              const selected = exploreSegment === seg.id;
+              return (
+                <button
+                  key={seg.id}
+                  type="button"
+                  onClick={() => setExploreSegment(seg.id)}
+                  className={`min-h-[44px] rounded-lg px-2 text-xs font-semibold transition-colors duration-150 ${
+                    selected
+                      ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                      : 'text-[var(--color-ink-muted)] hover:text-[var(--color-ink-primary)]'
+                  }`}
+                >
+                  {seg.label}
+                </button>
+              );
+            })}
           </div>
 
-          {viewportPeaks.length === 0 ? (
-            <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3 text-xs text-[var(--color-ink-muted)]">
-              No named alpine peaks detected in the current map view yet. Pan or zoom out on the 3D terrain to scan the 360° horizon.
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {viewportPeaks.map((peak) => (
-                <div
-                  key={peak.id}
-                  className="alpine-lazy-row rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-bold text-[var(--color-ink-primary)]">
-                        {peak.name}
+          {exploreSegment === 'powder' && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-ink-primary)]">
+                    <Snowflake className="h-4 w-4 text-[var(--color-action-primary-bg)]" />
+                    <span>Potential Powder Runs</span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
+                    5-factor terrain, aspect, freezing level & snowfall ranking.
+                  </p>
+                </div>
+                {onTogglePowderRuns && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showPowderRuns}
+                    aria-label="Toggle powder runs overlay"
+                    onClick={onTogglePowderRuns}
+                    className={`hud-press min-h-[44px] shrink-0 rounded-xl px-3 text-xs font-semibold ${
+                      showPowderRuns
+                        ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                        : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]'
+                    }`}
+                  >
+                    {showPowderRuns ? 'Map ON' : 'Map OFF'}
+                  </button>
+                )}
+              </div>
+
+              {powderRuns.length === 0 ? (
+                <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3 text-xs text-[var(--color-ink-muted)]">
+                  No scored runs in the current terrain view yet. Zoom into a resort or backcountry face to rank powder potential.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {powderRuns.map((run) => (
+                    <div
+                      key={run.edgeId}
+                      className="alpine-lazy-row rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-sm font-bold text-[var(--color-ink-primary)]">
+                              {run.name}
+                            </span>
+                            <span className="rounded-md bg-[var(--color-bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[var(--color-action-primary-bg)]">
+                              {run.tier}
+                            </span>
+                          </div>
+                          <div className="tabular-nums mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
+                            {run.aspectCardinal} · {Math.round(run.slopeDeg)}° pitch · Top{' '}
+                            {formatElevation(run.topElevationM, unitSystem)}
+                          </div>
+                        </div>
+                        <span className="tabular-nums shrink-0 rounded-lg bg-[var(--color-action-primary-bg)]/15 px-2 py-1 text-xs font-bold text-[var(--color-action-primary-bg)]">
+                          {run.score}/100
+                        </span>
                       </div>
-                      <div className="tabular-nums mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
-                        {formatElevation(peak.elevationM, unitSystem)} · {peak.cardinal}{' '}
-                        {Math.round(peak.bearingDeg)}° ·{' '}
-                        {formatDistance(peak.distanceKm * 1000, unitSystem)}
+
+                      {run.reasons.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {run.reasons.slice(0, 3).map((reason) => (
+                            <span
+                              key={reason}
+                              className="rounded-md bg-[var(--color-bg-elevated)] px-2 py-0.5 text-[11px] text-[var(--color-ink-muted)]"
+                            >
+                              {reason}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="mt-2 grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onFocusLocation?.({ lng: run.center[0], lat: run.center[1], zoom: 14.6 })
+                          }
+                          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-elevated)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
+                        >
+                          <Compass className="h-3.5 w-3.5" />
+                          <span>Fly</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRouteToPowderRun?.(run)}
+                          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-2.5 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+                        >
+                          <Navigation className="h-3.5 w-3.5" />
+                          <span>Route</span>
+                        </button>
                       </div>
                     </div>
-                  </div>
-                  <div className="mt-2 grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onFocusLocation?.({ lng: peak.lng, lat: peak.lat, zoom: 14.4 })
-                      }
-                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-elevated)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
-                    >
-                      <Compass className="h-3.5 w-3.5" />
-                      <span>Fly to Peak</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRouteToPeak?.(peak)}
-                      className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-2.5 text-xs font-semibold text-[var(--color-action-primary-fg)]"
-                    >
-                      <Navigation className="h-3.5 w-3.5" />
-                      <span>Route</span>
-                    </button>
-                  </div>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
+          )}
+
+          {exploreSegment === 'attractions' && (
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-ink-primary)]">
+                    <Sparkles className="h-4 w-4 text-[var(--color-action-primary-bg)]" />
+                    <span>Kickers, Stashes & Spots</span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
+                    Community and squad-pinned spots on {activeMountain.name}.
+                  </p>
+                </div>
+                {onOpenAddAttraction && (
+                  <button
+                    type="button"
+                    data-testid="open-add-attraction-btn"
+                    onClick={onOpenAddAttraction}
+                    className="hud-press flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl bg-[var(--color-action-primary-bg)] px-3 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add Attraction</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Visibility filter pills */}
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: 'All Visibility' },
+                    { id: 'public', label: 'Public' },
+                    { id: 'group', label: 'Squad' },
+                    { id: 'private', label: 'Private' },
+                  ] as const
+                ).map((vis) => {
+                  const selected = attractionVisibilityFilter === vis.id;
+                  return (
+                    <button
+                      key={vis.id}
+                      type="button"
+                      onClick={() => setAttractionVisibilityFilter(vis.id)}
+                      className={`min-h-[44px] rounded-xl px-3 text-xs font-semibold transition-colors ${
+                        selected
+                          ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                          : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-muted)] hover:text-[var(--color-ink-primary)]'
+                      }`}
+                    >
+                      {vis.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Category filter pills */}
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => setAttractionCategoryFilter('all')}
+                  className={`min-h-[44px] shrink-0 rounded-xl px-3 text-xs font-semibold transition-colors ${
+                    attractionCategoryFilter === 'all'
+                      ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                      : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-muted)] hover:text-[var(--color-ink-primary)]'
+                  }`}
+                >
+                  All Types
+                </button>
+                {(Object.keys(ATTRACTION_CATEGORY_META) as AttractionCategory[]).map((cat) => {
+                  const meta = ATTRACTION_CATEGORY_META[cat];
+                  const selected = attractionCategoryFilter === cat;
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setAttractionCategoryFilter(cat)}
+                      className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors ${
+                        selected
+                          ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                          : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-muted)] hover:text-[var(--color-ink-primary)]'
+                      }`}
+                    >
+                      <span
+                        className="h-2 w-2 rounded-full"
+                        style={{ backgroundColor: meta.color }}
+                      />
+                      <span>{meta.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {attractionsLoading ? (
+                <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3 text-xs text-[var(--color-ink-muted)]">
+                  Loading mountain spots...
+                </div>
+              ) : (() => {
+                const filteredAttractions = attractions.filter((attr) => {
+                  if (
+                    attractionCategoryFilter !== 'all' &&
+                    attr.category !== attractionCategoryFilter
+                  ) {
+                    return false;
+                  }
+                  if (
+                    attractionVisibilityFilter !== 'all' &&
+                    attr.visibility !== attractionVisibilityFilter
+                  ) {
+                    return false;
+                  }
+                  return true;
+                });
+
+                if (filteredAttractions.length === 0) {
+                  return (
+                    <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3 text-xs text-[var(--color-ink-muted)]">
+                      No spots match these filters yet. Tap + Add Attraction to pin a kicker, powder stash, or cliff drop.
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-2">
+                    {filteredAttractions.map((attr) => {
+                      const meta = ATTRACTION_CATEGORY_META[attr.category] ?? {
+                        label: attr.category,
+                        color: '#475569',
+                      };
+                      return (
+                        <div
+                          key={attr.id}
+                          className="alpine-lazy-row rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded-md bg-[var(--color-bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-ink-primary)]">
+                                  <span
+                                    className="h-1.5 w-1.5 rounded-full"
+                                    style={{ backgroundColor: meta.color }}
+                                  />
+                                  {meta.label}
+                                </span>
+                                <span className="inline-flex items-center gap-1 rounded-md bg-[var(--color-bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-ink-muted)]">
+                                  {attr.visibility === 'public' ? (
+                                    <Globe className="h-2.5 w-2.5" />
+                                  ) : attr.visibility === 'group' ? (
+                                    <Users className="h-2.5 w-2.5" />
+                                  ) : (
+                                    <Lock className="h-2.5 w-2.5" />
+                                  )}
+                                  {attr.visibility === 'group'
+                                    ? 'Squad'
+                                    : attr.visibility === 'private'
+                                      ? 'Private'
+                                      : 'Public'}
+                                </span>
+                              </div>
+
+                              <div className="mt-1 truncate text-sm font-bold text-[var(--color-ink-primary)]">
+                                {attr.title}
+                              </div>
+
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--color-ink-muted)]">
+                                {attr.kicker_size && <span>Size: {attr.kicker_size}</span>}
+                                {attr.snow_condition && <span>Snow: {attr.snow_condition}</span>}
+                                {attr.chat_enabled ? (
+                                  <span className="inline-flex items-center gap-1">
+                                    <MessageSquare className="h-3 w-3" />
+                                    <span className="tabular-nums">{attr.comment_count ?? 0}</span>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1">
+                                    <MessageSquareOff className="h-3 w-3" />
+                                    <span>No Chat</span>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-2 grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onInspectAttraction?.(attr)}
+                              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-elevated)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              <span>Inspect</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onRouteToAttraction?.(attr)}
+                              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-2.5 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+                            >
+                              <Navigation className="h-3.5 w-3.5" />
+                              <span>Route</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {exploreSegment === 'peaks' && (
+            <>
+              <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-[var(--color-ink-primary)]">
+                    <Compass className="h-4 w-4 text-[var(--color-ink-muted)]" />
+                    <span>360° Horizon Peaks Radar</span>
+                  </div>
+                  <span className="tabular-nums text-[11px] font-semibold text-[var(--color-ink-muted)]">
+                    {viewportPeaks.length} peaks
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
+                  Named summits within 35 km with compass bearing and distance from map center.
+                </p>
+              </div>
+
+              {viewportPeaks.length === 0 ? (
+                <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3 text-xs text-[var(--color-ink-muted)]">
+                  No named alpine peaks detected in the current map view yet. Pan or zoom out on the 3D terrain to scan the 360° horizon.
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {viewportPeaks.map((peak) => (
+                    <div
+                      key={peak.id}
+                      className="alpine-lazy-row rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-bold text-[var(--color-ink-primary)]">
+                            {peak.name}
+                          </div>
+                          <div className="tabular-nums mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
+                            {formatElevation(peak.elevationM, unitSystem)} · {peak.cardinal}{' '}
+                            {Math.round(peak.bearingDeg)}° ·{' '}
+                            {formatDistance(peak.distanceKm * 1000, unitSystem)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-2 grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onFocusLocation?.({ lng: peak.lng, lat: peak.lat, zoom: 14.4 })
+                          }
+                          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-elevated)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
+                        >
+                          <Compass className="h-3.5 w-3.5" />
+                          <span>Fly to Peak</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRouteToPeak?.(peak)}
+                          className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-2.5 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+                        >
+                          <Navigation className="h-3.5 w-3.5" />
+                          <span>Route</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </div>
       )}

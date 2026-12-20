@@ -9,6 +9,7 @@ import {
   type SosPayload,
   type TrackPoint,
 } from '@alpinesync/core';
+import type { AddAttractionSaveInput } from './components/AddAttractionDialog';
 import { AlpineLegendBar } from './components/AlpineLegendBar';
 import { BottomDock, type NavTab } from './components/BottomDock';
 import { CompassControl } from './components/CompassControl';
@@ -17,14 +18,18 @@ import { MeetupToast } from './components/MeetupToast';
 import type { RoutePointSelection } from './components/RouteDrawer';
 import { TopBar, type ActiveMountainInfo, type BasemapMode } from './components/TopBar';
 import { TurnByTurnBanner } from './components/TurnByTurnBanner';
+import { useAttractions } from './hooks/useAttractions';
 import { useAutoEmergency } from './hooks/useAutoEmergency';
+import { useCommunityChannels } from './hooks/useCommunityChannels';
 import { useDeviceCompass } from './hooks/useDeviceCompass';
 import { useSquadRealtime } from './hooks/useSquadRealtime';
 import { useUserLocation } from './hooks/useUserLocation';
 import { useVoiceGuidance } from './hooks/useVoiceGuidance';
 import { useWalkieTalkie } from './hooks/useWalkieTalkie';
 import { createShareSession } from './lib/api';
+import { type MountainAttraction } from './lib/communityService';
 import { findNearestOsmTrailName } from './lib/emergencyEngine';
+import { rankPotentialPowderRuns, type AttractionMapItem } from './lib/powderEngine';
 import {
   restoreSession,
   syncOAuthSession,
@@ -139,10 +144,17 @@ const AutoEmergencyOverlay = lazy(() =>
     default: m.AutoEmergencyOverlay,
   })),
 );
+const AddAttractionDialog = lazy(() =>
+  import('./components/AddAttractionDialog').then((m) => ({
+    default: m.AddAttractionDialog,
+  })),
+);
 
 const PENDING_REFERRAL_KEY = 'alpinesync:pending_referral';
 const SQUAD_ROUTES_KEY = 'alpinesync:squad_auto_routes_v1';
 const SQUAD_HEATMAP_KEY = 'alpinesync:squad_heatmap_v1';
+const POWDER_RUNS_KEY = 'alpinesync:show_powder_runs';
+const ATTRACTIONS_KEY = 'alpinesync:show_attractions';
 
 function readBoolPref(key: string, fallback = false): boolean {
   if (typeof window === 'undefined') return fallback;
@@ -499,10 +511,34 @@ function MainExperience() {
   const [focusTarget, setFocusTarget] = useState<{ lng: number; lat: number; zoom?: number } | null>(
     null,
   );
-  const [pickMode, setPickMode] = useState<'origin' | 'via' | 'destination' | 'meetup' | null>(null);
+  const [pickMode, setPickMode] = useState<'origin' | 'via' | 'destination' | 'meetup' | 'attraction' | null>(null);
   const [selectedOsmFeature, setSelectedOsmFeature] = useState<OsmInspectFeature | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [selectedMeetupPinId, setSelectedMeetupPinId] = useState<string | null>(null);
+  const [selectedAttractionId, setSelectedAttractionId] = useState<string | null>(null);
+  const [addAttractionOpen, setAddAttractionOpen] = useState(false);
+  const [editingAttraction, setEditingAttraction] = useState<MountainAttraction | null>(null);
+  const [addAttractionCoords, setAddAttractionCoords] = useState<{
+    lat: number;
+    lng: number;
+    elevationM: number;
+  } | null>(null);
+  const [showPowderRuns, setShowPowderRuns] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(POWDER_RUNS_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [showAttractions, setShowAttractions] = useState<boolean>(() => {
+    try {
+      const v = window.localStorage.getItem(ATTRACTIONS_KEY);
+      return v === null ? true : v !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [mountainWeather, setMountainWeather] = useState<MountainWeatherReport | null>(null);
   const [dismissedPinId, setDismissedPinId] = useState<string | null>(null);
   const [unreadGroupCount, setUnreadGroupCount] = useState(0);
   const lastSeenMsgCountRef = useRef<number>(0);
@@ -536,10 +572,11 @@ function MainExperience() {
           setCompassPanelOpen(false);
           return;
         }
-        if (selectedOsmFeature || selectedMemberId || selectedMeetupPinId) {
+        if (selectedOsmFeature || selectedMemberId || selectedMeetupPinId || selectedAttractionId) {
           setSelectedOsmFeature(null);
           setSelectedMemberId(null);
           setSelectedMeetupPinId(null);
+          setSelectedAttractionId(null);
           return;
         }
         if (activeTab !== 'map') {
@@ -676,6 +713,83 @@ function MainExperience() {
   const [activeOfflinePack, setActiveOfflinePack] = useState<OfflineMountainPack | null>(null);
   const [savingOfflinePack, setSavingOfflinePack] = useState(false);
   const latestWeatherRef = useRef<MountainWeatherReport | null>(null);
+
+  useEffect(() => {
+    setMountainWeather(null);
+    latestWeatherRef.current = null;
+  }, [activeMountain.id]);
+
+  useEffect(() => {
+    if (!(showPowderRuns || activeTab === 'mountain') || mountainWeather) {
+      return;
+    }
+    let cancelled = false;
+    void fetchMountainWeatherWithStatus(
+      activeMountain.center[1],
+      activeMountain.center[0],
+      activeMountain.baseElevationM,
+      activeMountain.summitElevationM,
+    )
+      .then((outcome) => {
+        if (!cancelled && outcome.data) {
+          latestWeatherRef.current = outcome.data;
+          setMountainWeather(outcome.data);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    showPowderRuns,
+    activeTab,
+    mountainWeather,
+    activeMountain.center,
+    activeMountain.baseElevationM,
+    activeMountain.summitElevationM,
+  ]);
+
+  const attractionsState = useAttractions(activeMountain.name, {
+    enabled:
+      showAttractions ||
+      activeTab === 'mountain' ||
+      addAttractionOpen ||
+      Boolean(selectedAttractionId),
+    realtimeEnabled:
+      Boolean(session?.profile) ||
+      activeTab === 'mountain' ||
+      addAttractionOpen ||
+      Boolean(selectedAttractionId),
+    selectedAttractionId,
+    sessionToken: session?.token ?? null,
+  });
+
+  const channelsState = useCommunityChannels(activeMountain.name, {
+    enabled: activeTab === 'group',
+    sessionToken: session?.token ?? null,
+  });
+
+  const powderRuns = useMemo(
+    () => rankPotentialPowderRuns(osmGraph, mountainWeather, activeMountain.center[1], 25),
+    [osmGraph, mountainWeather, activeMountain.center],
+  );
+
+  const attractionMapItems = useMemo<AttractionMapItem[]>(
+    () =>
+      attractionsState.attractions.map((a) => ({
+        id: a.id,
+        title: a.title,
+        category: a.category,
+        visibility: a.visibility,
+        lat: a.lat,
+        lng: a.lng,
+        elevation_m: a.elevation_m ?? activeMountain.baseElevationM,
+        kicker_size: a.kicker_size,
+        snow_condition: a.snow_condition,
+        chat_enabled: a.chat_enabled,
+      })),
+    [attractionsState.attractions, activeMountain.baseElevationM],
+  );
 
   useEffect(() => {
     let active = true;
@@ -1021,6 +1135,9 @@ function MainExperience() {
           lng: loc.lng,
           elev: loc.elevationM,
         });
+      } else if (pickMode === 'attraction') {
+        setAddAttractionCoords({ lat: loc.lat, lng: loc.lng, elevationM: loc.elevationM });
+        setAddAttractionOpen(true);
       }
       setPickMode(null);
       setSheetSize('default');
@@ -1245,6 +1362,7 @@ function MainExperience() {
     setSelectedOsmFeature(feat);
     setSelectedMemberId(null);
     setSelectedMeetupPinId(null);
+    setSelectedAttractionId(null);
     setCompassPanelOpen(false);
   }, []);
 
@@ -1262,6 +1380,7 @@ function MainExperience() {
       });
       setSelectedMemberId(null);
       setSelectedMeetupPinId(null);
+      setSelectedAttractionId(null);
       setCompassPanelOpen(false);
     },
     [],
@@ -1271,14 +1390,80 @@ function MainExperience() {
     setSelectedMemberId(memberId);
     setSelectedOsmFeature(null);
     setSelectedMeetupPinId(null);
+    setSelectedAttractionId(null);
     setCompassPanelOpen(false);
+  }, []);
+
+  const handleSelectAttraction = useCallback(
+    (attractionId: string) => {
+      const attr = attractionsState.attractions.find((a) => a.id === attractionId);
+      setSelectedAttractionId(attractionId);
+      setSelectedOsmFeature(null);
+      setSelectedMemberId(null);
+      setSelectedMeetupPinId(null);
+      setCompassPanelOpen(false);
+      setActiveTab('map');
+      if (attr) {
+        setFocusTarget({ lng: attr.lng, lat: attr.lat, zoom: 15 });
+      }
+    },
+    [attractionsState.attractions],
+  );
+
+  const handleSelectPowderRun = useCallback(
+    (edgeId: string) => {
+      const run = powderRuns.find((r) => r.edgeId === edgeId);
+      if (!run) return;
+      setSelectedOsmFeature({
+        id: run.edgeId,
+        kind: 'run',
+        name: run.name,
+        difficulty: run.difficulty,
+        minElevationM: Math.round(run.topElevationM - run.verticalDropM),
+        maxElevationM: Math.round(run.topElevationM),
+        coordinates: run.coordinates,
+        center: run.center,
+        properties: {},
+      });
+      setSelectedMemberId(null);
+      setSelectedMeetupPinId(null);
+      setSelectedAttractionId(null);
+      setCompassPanelOpen(false);
+      setActiveTab('map');
+      setFocusTarget({ lng: run.center[0], lat: run.center[1], zoom: 14.5 });
+    },
+    [powderRuns],
+  );
+
+  const handleTogglePowderRuns = useCallback(() => {
+    setShowPowderRuns((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(POWDER_RUNS_KEY, String(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleToggleAttractions = useCallback(() => {
+    setShowAttractions((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(ATTRACTIONS_KEY, String(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
   }, []);
 
   const localMountainFeatures = useMemo(() => {
     const items: Array<{
       id: string;
       name: string;
-      kind: 'run' | 'lift' | 'peak' | 'spot';
+      kind: 'run' | 'lift' | 'peak' | 'spot' | 'attraction';
       subtitle?: string;
       difficulty?: string;
       lngLat: [number, number];
@@ -1330,14 +1515,28 @@ function MainExperience() {
         elevationM: peak.elevationM,
       });
     }
+    for (const attr of attractionsState.attractions) {
+      if (items.length >= 220) break;
+      const cleanTitle = attr.title.trim();
+      if (!cleanTitle) continue;
+      items.push({
+        id: attr.id,
+        name: cleanTitle,
+        kind: 'attraction',
+        subtitle: attr.snow_condition || attr.kicker_size || attr.category.replace(/_/g, ' '),
+        difficulty: attr.difficulty ?? undefined,
+        lngLat: [attr.lng, attr.lat],
+        elevationM: attr.elevation_m ?? undefined,
+      });
+    }
     return items;
-  }, [osmGraph, viewportPeaks]);
+  }, [osmGraph, viewportPeaks, attractionsState.attractions]);
 
   const handleSelectLocalFeature = useCallback(
     (feat: {
       id: string;
       name: string;
-      kind: 'run' | 'lift' | 'peak' | 'spot';
+      kind: 'run' | 'lift' | 'peak' | 'spot' | 'attraction';
       subtitle?: string;
       difficulty?: string;
       lngLat: [number, number];
@@ -1348,8 +1547,12 @@ function MainExperience() {
       setCompassPanelOpen(false);
       setSelectedMemberId(null);
       setSelectedMeetupPinId(null);
+      setSelectedAttractionId(null);
 
-      if (feat.kind === 'run' || feat.kind === 'lift') {
+      if (feat.kind === 'attraction') {
+        setSelectedAttractionId(feat.id);
+        setSelectedOsmFeature(null);
+      } else if (feat.kind === 'run' || feat.kind === 'lift') {
         const edge = osmGraph.edges.find(
           (e) =>
             (e.featureId || e.id) === feat.id &&
@@ -1432,6 +1635,20 @@ function MainExperience() {
     [mapMeetupPins, selectedMeetupPinId],
   );
 
+  const selectedAttraction = useMemo(
+    () => attractionsState.attractions.find((a) => a.id === selectedAttractionId) ?? null,
+    [attractionsState.attractions, selectedAttractionId],
+  );
+
+  const selectedPowderInfo = useMemo(() => {
+    if (!selectedOsmFeature || selectedOsmFeature.kind !== 'run') return null;
+    return (
+      powderRuns.find(
+        (r) => r.edgeId === selectedOsmFeature.id || r.name === selectedOsmFeature.name,
+      ) ?? null
+    );
+  }, [selectedOsmFeature, powderRuns]);
+
   const latestMeetupPin = useMemo(() => {
     if (mapMeetupPins.length === 0) return null;
     const latest = mapMeetupPins[0];
@@ -1450,7 +1667,7 @@ function MainExperience() {
   );
 
   const hasInspectCard = Boolean(
-    selectedOsmFeature || selectedMember || selectedMeetupPin,
+    selectedOsmFeature || selectedMember || selectedMeetupPin || selectedAttraction,
   );
   const hasMobileOverlay =
     (activeTab !== 'map' && sheetSize !== 'compact') || hasInspectCard;
@@ -1512,6 +1729,12 @@ function MainExperience() {
           onViewportNetworkChange={handleViewportNetworkChange}
           onViewportPeaksChange={setViewportPeaks}
           onSelectMember={handleSelectMember}
+          powderRuns={powderRuns}
+          showPowderRuns={showPowderRuns}
+          attractions={attractionMapItems}
+          showAttractions={showAttractions}
+          onSelectAttraction={handleSelectAttraction}
+          onSelectPowderRun={handleSelectPowderRun}
         />
       </div>
 
@@ -1525,6 +1748,8 @@ function MainExperience() {
         compassMode={compassMode}
         showSquadAutoRoutes={showSquadAutoRoutes}
         showSquadHeatmap={showSquadHeatmap}
+        showPowderRuns={showPowderRuns}
+        showAttractions={showAttractions}
         profile={session?.profile ?? null}
         emergencyActive={Boolean(
           autoEmergency.activeCheckIn ||
@@ -1544,6 +1769,8 @@ function MainExperience() {
         onChangeCompassMode={handleSelectCompassMode}
         onToggleSquadAutoRoutes={handleToggleSquadAutoRoutes}
         onToggleSquadHeatmap={handleToggleSquadHeatmap}
+        onTogglePowderRuns={handleTogglePowderRuns}
+        onToggleAttractions={handleToggleAttractions}
         onOpenSos={handleOpenSosDefault}
         onOpenAuth={handleOpenAuth}
         onOpenAccount={handleOpenAccount}
@@ -1678,7 +1905,7 @@ function MainExperience() {
             originPoint={originPoint}
             viaPoint={viaPoint}
             destinationPoint={destinationPoint}
-            pickMode={pickMode}
+            pickMode={pickMode === 'attraction' ? null : pickMode}
             preferences={preferences}
             interceptMode={interceptMode}
             selectedFriendId={selectedFriendId}
@@ -1847,6 +2074,13 @@ function MainExperience() {
             onToggleSquadHeatmap={handleToggleSquadHeatmap}
             onSelectHeatmapFilter={setHeatmapFilterUserId}
             onNavigateSquadRoute={handleSelectSquadRoute}
+            channels={channelsState.channels}
+            activeChannelId={channelsState.activeChannelId}
+            channelMessages={channelsState.messages}
+            channelsLoading={channelsState.loading}
+            onSelectChannel={channelsState.setActiveChannelId}
+            onCreateChannel={channelsState.addChannel}
+            onSendChannelMessage={channelsState.sendMessage}
             onCreateShareLink={async () => {
               const code = squad.groupState?.group.code ?? 'ALPINE-2026';
               const created = await createShareSession({
@@ -1920,6 +2154,7 @@ function MainExperience() {
             }}
             onWeatherChange={(w) => {
               latestWeatherRef.current = w;
+              setMountainWeather(w);
             }}
             onSaveOfflinePack={handleSaveOfflinePack}
             onActivateOfflinePack={handleActivateOfflinePack}
@@ -1933,11 +2168,51 @@ function MainExperience() {
               });
               setActiveTab('route');
             }}
+            powderRuns={powderRuns}
+            showPowderRuns={showPowderRuns}
+            onTogglePowderRuns={handleTogglePowderRuns}
+            onRouteToPowderRun={(run) => {
+              setDestinationPoint({
+                label: run.name,
+                lngLat: run.center,
+                elevationM: Math.round(run.topElevationM),
+              });
+              setActiveTab('route');
+            }}
+            attractions={attractionsState.attractions}
+            attractionsLoading={attractionsState.loading}
+            onOpenAddAttraction={() => {
+              if (!session) {
+                setAuthDialogOpen(true);
+                return;
+              }
+              setEditingAttraction(null);
+              setAddAttractionCoords({
+                lat: userPosition?.lat ?? activeMountain.center[1],
+                lng: userPosition?.lng ?? activeMountain.center[0],
+                elevationM: userPosition?.elevationM ?? activeMountain.baseElevationM,
+              });
+              setAddAttractionOpen(true);
+            }}
+            onInspectAttraction={(attr) => {
+              handleSelectAttraction(attr.id);
+            }}
+            onRouteToAttraction={(attr) => {
+              setDestinationPoint({
+                label: attr.title,
+                lngLat: [attr.lng, attr.lat],
+                elevationM: attr.elevation_m ?? undefined,
+              });
+              setActiveTab('route');
+            }}
           />
         )}
 
-        {/* Map Inspection Card (OpenSkiMap Runs/Lifts/Spots, Squad Riders, Meetup Pins) */}
-        {activeTab === 'map' && Boolean(selectedOsmFeature || selectedMember || selectedMeetupPin) && (
+        {/* Map Inspection Card (OpenSkiMap Runs/Lifts/Spots, Squad Riders, Meetup Pins, Attractions) */}
+        {activeTab === 'map' &&
+          Boolean(
+            selectedOsmFeature || selectedMember || selectedMeetupPin || selectedAttraction,
+          ) && (
           <MapInspectCard
             mountainName={activeMountain.name}
             unitSystem={unitSystem}
@@ -1945,10 +2220,48 @@ function MainExperience() {
             selectedOsmFeature={selectedOsmFeature}
             selectedMember={selectedMember}
             selectedMeetupPin={selectedMeetupPin}
+            selectedAttraction={selectedAttraction}
+            attractionComments={attractionsState.comments}
+            commentsLoading={attractionsState.commentsLoading}
+            currentUserId={session?.profile.id ?? null}
+            powderInfo={selectedPowderInfo}
             onClose={() => {
               setSelectedOsmFeature(null);
               setSelectedMemberId(null);
               setSelectedMeetupPinId(null);
+              setSelectedAttractionId(null);
+            }}
+            onPostAttractionComment={async (attractionId, body, tag) => {
+              await attractionsState.postComment(attractionId, body, tag);
+            }}
+            onEditAttraction={(attr) => {
+              setEditingAttraction(attr);
+              setAddAttractionCoords({
+                lat: attr.lat,
+                lng: attr.lng,
+                elevationM: attr.elevation_m ?? activeMountain.baseElevationM,
+              });
+              setAddAttractionOpen(true);
+            }}
+            onDeleteAttraction={async (attractionId) => {
+              await attractionsState.removeAttraction(attractionId);
+              setSelectedAttractionId(null);
+            }}
+            onToggleAttractionChat={async (attractionId, nextEnabled) => {
+              await attractionsState.toggleChatEnabled(attractionId, nextEnabled);
+            }}
+            onAddAttractionAtCoords={(coords) => {
+              if (!session) {
+                setAuthDialogOpen(true);
+                return;
+              }
+              setEditingAttraction(null);
+              setAddAttractionCoords({
+                lat: coords.lat,
+                lng: coords.lng,
+                elevationM: coords.elevationM,
+              });
+              setAddAttractionOpen(true);
             }}
             onRouteHere={(lngLat, label, elev) => {
               setDestinationPoint({ label, lngLat, elevationM: elev });
@@ -2142,6 +2455,88 @@ function MainExperience() {
               if (typeof window !== 'undefined' && /^\/downloads?\/?$/i.test(window.location.pathname)) {
                 window.history.replaceState({}, '', '/');
               }
+            }}
+          />
+        )}
+
+        {addAttractionOpen && (
+          <AddAttractionDialog
+            open
+            mountainName={activeMountain.name}
+            initialCoords={
+              addAttractionCoords ?? {
+                lat: userPosition?.lat ?? activeMountain.center[1],
+                lng: userPosition?.lng ?? activeMountain.center[0],
+                elevationM: userPosition?.elevationM ?? activeMountain.baseElevationM,
+              }
+            }
+            groups={squad.groups}
+            activeGroupId={squad.activeGroupId}
+            editingAttraction={editingAttraction}
+            onUseMyGps={async () => {
+              if (!userPosition) return null;
+              return {
+                lat: userPosition.lat,
+                lng: userPosition.lng,
+                elevationM: userPosition.elevationM,
+              };
+            }}
+            onPickOnMap={() => {
+              setAddAttractionOpen(false);
+              setPickMode('attraction');
+              setActiveTab('map');
+            }}
+            onSave={async (input: AddAttractionSaveInput) => {
+              if (input.id) {
+                const updated = await attractionsState.editAttraction(input.id, {
+                  title: input.title,
+                  category: input.category,
+                  visibility: input.visibility,
+                  group_id: input.groupId,
+                  lat: input.lat,
+                  lng: input.lng,
+                  elevation_m: input.elevationM,
+                  difficulty: input.difficulty || null,
+                  description: input.description || null,
+                  kicker_size: input.kickerSize || null,
+                  landing_steepness: input.landingSteepness || null,
+                  snow_condition: input.snowCondition || null,
+                  aspect: input.aspect || null,
+                  best_time: input.bestTime || null,
+                  access_hint: input.accessHint || null,
+                  hazards: input.hazards || null,
+                  chat_enabled: input.chatEnabled,
+                });
+                setSelectedAttractionId(updated.id);
+              } else {
+                const created = await attractionsState.addAttraction({
+                  mountainArea: input.mountainArea,
+                  title: input.title,
+                  category: input.category,
+                  visibility: input.visibility,
+                  groupId: input.groupId,
+                  lat: input.lat,
+                  lng: input.lng,
+                  elevationM: input.elevationM,
+                  difficulty: input.difficulty || null,
+                  description: input.description || null,
+                  kickerSize: input.kickerSize || null,
+                  landingSteepness: input.landingSteepness || null,
+                  snowCondition: input.snowCondition || null,
+                  aspect: input.aspect || null,
+                  bestTime: input.bestTime || null,
+                  accessHint: input.accessHint || null,
+                  hazards: input.hazards || null,
+                  chatEnabled: input.chatEnabled,
+                });
+                setSelectedAttractionId(created.id);
+              }
+              setEditingAttraction(null);
+              setAddAttractionOpen(false);
+            }}
+            onClose={() => {
+              setAddAttractionOpen(false);
+              setEditingAttraction(null);
             }}
           />
         )}

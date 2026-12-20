@@ -1592,3 +1592,846 @@ end;
 $$;
 
 grant execute on function public.alpinesync_create_spectator_pin(text, text, text, text, double precision, double precision, double precision) to anon, authenticated;
+
+
+-- ---------------------------------------------------------------------------
+-- 7. Mountain Attractions, Spot Chat & Community Channels
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.alpinesync_attractions (
+  id uuid primary key default gen_random_uuid(),
+  creator_id uuid not null references public.alpinesync_profiles(id) on delete cascade,
+  creator_name text not null,
+  creator_handle text not null,
+  mountain_area text not null,
+  title text not null,
+  category text not null default 'other'
+    check (category in (
+      'powder_stash',
+      'resort_kicker',
+      'private_kicker',
+      'rail_park',
+      'cliff_drop',
+      'scenic_spot',
+      'apres_food',
+      'other'
+    )),
+  visibility text not null default 'public'
+    check (visibility in ('public', 'group', 'private')),
+  group_id uuid references public.alpinesync_groups(id) on delete cascade,
+  lat double precision not null,
+  lng double precision not null,
+  elevation_m double precision,
+  difficulty text,
+  description text,
+  kicker_size text,
+  landing_steepness text,
+  snow_condition text,
+  aspect text,
+  best_time text,
+  access_hint text,
+  hazards text,
+  chat_enabled boolean not null default true,
+  upvotes integer not null default 0,
+  comment_count integer not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  deleted_at timestamptz
+);
+
+create table if not exists public.alpinesync_attraction_comments (
+  id uuid primary key default gen_random_uuid(),
+  attraction_id uuid not null references public.alpinesync_attractions(id) on delete cascade,
+  sender_id uuid not null references public.alpinesync_profiles(id) on delete cascade,
+  sender_name text not null,
+  sender_handle text not null,
+  avatar_color text not null default '#1D5FA8',
+  body text not null,
+  condition_tag text,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.alpinesync_channels (
+  id uuid primary key default gen_random_uuid(),
+  slug text not null,
+  mountain_area text not null,
+  name text not null,
+  topic text not null default '',
+  kind text not null default 'public'
+    check (kind in ('public', 'group')),
+  group_id uuid references public.alpinesync_groups(id) on delete cascade,
+  created_by uuid references public.alpinesync_profiles(id) on delete set null,
+  message_count integer not null default 0,
+  created_at timestamptz not null default now(),
+  unique (mountain_area, slug)
+);
+
+create table if not exists public.alpinesync_channel_messages (
+  id uuid primary key default gen_random_uuid(),
+  channel_id uuid not null references public.alpinesync_channels(id) on delete cascade,
+  sender_id uuid not null references public.alpinesync_profiles(id) on delete cascade,
+  sender_name text not null,
+  sender_handle text not null,
+  avatar_color text not null default '#1D5FA8',
+  body text not null,
+  payload jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+-- Indexes
+create index if not exists alpinesync_attractions_area_created_idx
+  on public.alpinesync_attractions (mountain_area, created_at desc);
+create index if not exists alpinesync_attractions_active_area_idx
+  on public.alpinesync_attractions (mountain_area, created_at desc)
+  where deleted_at is null;
+create index if not exists alpinesync_attractions_group_idx
+  on public.alpinesync_attractions (group_id) where group_id is not null;
+create index if not exists alpinesync_attractions_creator_idx
+  on public.alpinesync_attractions (creator_id);
+create index if not exists alpinesync_attraction_comments_attr_created_idx
+  on public.alpinesync_attraction_comments (attraction_id, created_at asc);
+create index if not exists alpinesync_channels_area_idx
+  on public.alpinesync_channels (mountain_area, created_at asc);
+create index if not exists alpinesync_channels_group_idx
+  on public.alpinesync_channels (group_id) where group_id is not null;
+create index if not exists alpinesync_channel_messages_chan_created_idx
+  on public.alpinesync_channel_messages (channel_id, created_at asc);
+
+-- Strict RLS
+alter table public.alpinesync_attractions enable row level security;
+alter table public.alpinesync_attraction_comments enable row level security;
+alter table public.alpinesync_channels enable row level security;
+alter table public.alpinesync_channel_messages enable row level security;
+
+drop policy if exists alpinesync_attractions_public_select on public.alpinesync_attractions;
+create policy alpinesync_attractions_public_select
+  on public.alpinesync_attractions for select
+  to anon, authenticated
+  using (visibility = 'public' and deleted_at is null);
+
+drop policy if exists alpinesync_attraction_comments_public_select on public.alpinesync_attraction_comments;
+create policy alpinesync_attraction_comments_public_select
+  on public.alpinesync_attraction_comments for select
+  to anon, authenticated
+  using (
+    exists (
+      select 1
+        from public.alpinesync_attractions a
+       where a.id = attraction_id
+         and a.visibility = 'public'
+         and a.chat_enabled = true
+         and a.deleted_at is null
+    )
+  );
+
+drop policy if exists alpinesync_channels_public_select on public.alpinesync_channels;
+create policy alpinesync_channels_public_select
+  on public.alpinesync_channels for select
+  to anon, authenticated
+  using (kind = 'public');
+
+drop policy if exists alpinesync_channel_messages_public_select on public.alpinesync_channel_messages;
+create policy alpinesync_channel_messages_public_select
+  on public.alpinesync_channel_messages for select
+  to anon, authenticated
+  using (
+    exists (
+      select 1
+        from public.alpinesync_channels c
+       where c.id = channel_id
+         and c.kind = 'public'
+    )
+  );
+
+-- Realtime Publication
+do $$
+begin
+  alter publication supabase_realtime add table public.alpinesync_attractions;
+exception when duplicate_object then null;
+end $$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.alpinesync_attraction_comments;
+exception when duplicate_object then null;
+end $$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.alpinesync_channels;
+exception when duplicate_object then null;
+end $$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.alpinesync_channel_messages;
+exception when duplicate_object then null;
+end $$;
+
+-- ---------------------------------------------------------------------------
+-- 8. Attractions & Channels SECURITY DEFINER RPCs
+-- ---------------------------------------------------------------------------
+
+create or replace function public.alpinesync_list_attractions(
+  p_mountain_area text,
+  p_token text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_user_id uuid := null;
+  v_area text := lower(trim(coalesce(p_mountain_area, '')));
+  v_rows jsonb;
+begin
+  if coalesce(trim(p_token), '') <> '' then
+    select s.user_id
+      into v_user_id
+      from public.alpinesync_sessions s
+     where s.token = p_token
+       and s.expires_at > now()
+     limit 1;
+  end if;
+
+  select coalesce(jsonb_agg(to_jsonb(a) order by a.created_at desc), '[]'::jsonb)
+    into v_rows
+    from public.alpinesync_attractions a
+   where lower(trim(a.mountain_area)) = v_area
+     and a.deleted_at is null
+     and (
+       a.visibility = 'public'
+       or (v_user_id is not null and a.visibility = 'private' and a.creator_id = v_user_id)
+       or (
+         v_user_id is not null
+         and a.visibility = 'group'
+         and a.group_id is not null
+         and exists (
+           select 1
+             from public.alpinesync_group_members gm
+            where gm.group_id = a.group_id
+              and gm.user_id = v_user_id
+         )
+       )
+     );
+
+  return v_rows;
+end;
+$$;
+
+create or replace function public.alpinesync_create_attraction(
+  p_token text,
+  p_mountain_area text,
+  p_title text,
+  p_category text,
+  p_visibility text,
+  p_group_id uuid,
+  p_lat double precision,
+  p_lng double precision,
+  p_elevation_m double precision,
+  p_difficulty text,
+  p_description text,
+  p_kicker_size text,
+  p_landing_steepness text,
+  p_snow_condition text,
+  p_aspect text,
+  p_best_time text,
+  p_access_hint text,
+  p_hazards text,
+  p_chat_enabled boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_profile public.alpinesync_profiles;
+  v_vis text := coalesce(nullif(trim(p_visibility), ''), 'public');
+  v_cat text := coalesce(nullif(trim(p_category), ''), 'other');
+  v_row public.alpinesync_attractions;
+begin
+  v_profile := public.alpinesync_require_session(p_token);
+
+  if trim(coalesce(p_mountain_area, '')) = '' then
+    raise exception 'Mountain area is required';
+  end if;
+  if trim(coalesce(p_title, '')) = '' then
+    raise exception 'Attraction title is required';
+  end if;
+  if v_vis not in ('public', 'group', 'private') then
+    raise exception 'Invalid visibility';
+  end if;
+  if v_vis = 'group' then
+    if p_group_id is null or not exists (
+      select 1
+        from public.alpinesync_group_members gm
+       where gm.group_id = p_group_id
+         and gm.user_id = v_profile.id
+    ) then
+      raise exception 'Squad membership required for group visibility';
+    end if;
+  end if;
+
+  insert into public.alpinesync_attractions (
+    creator_id,
+    creator_name,
+    creator_handle,
+    mountain_area,
+    title,
+    category,
+    visibility,
+    group_id,
+    lat,
+    lng,
+    elevation_m,
+    difficulty,
+    description,
+    kicker_size,
+    landing_steepness,
+    snow_condition,
+    aspect,
+    best_time,
+    access_hint,
+    hazards,
+    chat_enabled
+  ) values (
+    v_profile.id,
+    v_profile.display_name,
+    v_profile.handle,
+    trim(p_mountain_area),
+    trim(p_title),
+    v_cat,
+    v_vis,
+    case when v_vis = 'group' then p_group_id else null end,
+    p_lat,
+    p_lng,
+    p_elevation_m,
+    nullif(trim(coalesce(p_difficulty, '')), ''),
+    nullif(trim(coalesce(p_description, '')), ''),
+    nullif(trim(coalesce(p_kicker_size, '')), ''),
+    nullif(trim(coalesce(p_landing_steepness, '')), ''),
+    nullif(trim(coalesce(p_snow_condition, '')), ''),
+    nullif(trim(coalesce(p_aspect, '')), ''),
+    nullif(trim(coalesce(p_best_time, '')), ''),
+    nullif(trim(coalesce(p_access_hint, '')), ''),
+    nullif(trim(coalesce(p_hazards, '')), ''),
+    coalesce(p_chat_enabled, true)
+  )
+  returning * into v_row;
+
+  return to_jsonb(v_row);
+end;
+$$;
+
+create or replace function public.alpinesync_update_attraction(
+  p_token text,
+  p_attraction_id uuid,
+  p_patch jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_profile public.alpinesync_profiles;
+  v_existing public.alpinesync_attractions;
+  v_next_vis text;
+  v_next_group_id uuid;
+  v_row public.alpinesync_attractions;
+begin
+  v_profile := public.alpinesync_require_session(p_token);
+
+  select *
+    into v_existing
+    from public.alpinesync_attractions
+   where id = p_attraction_id
+     and deleted_at is null
+   limit 1;
+
+  if v_existing.id is null then
+    raise exception 'Attraction not found';
+  end if;
+  if v_existing.creator_id <> v_profile.id then
+    raise exception 'Only the creator can update this attraction';
+  end if;
+
+  v_next_vis := coalesce(nullif(trim(p_patch->>'visibility'), ''), v_existing.visibility);
+  if v_next_vis not in ('public', 'group', 'private') then
+    raise exception 'Invalid visibility';
+  end if;
+
+  if p_patch ? 'group_id' then
+    v_next_group_id := nullif(trim(coalesce(p_patch->>'group_id', '')), '')::uuid;
+  else
+    v_next_group_id := v_existing.group_id;
+  end if;
+
+  if v_next_vis = 'group' then
+    if v_next_group_id is null or not exists (
+      select 1
+        from public.alpinesync_group_members gm
+       where gm.group_id = v_next_group_id
+         and gm.user_id = v_profile.id
+    ) then
+      raise exception 'Squad membership required for group visibility';
+    end if;
+  else
+    v_next_group_id := null;
+  end if;
+
+  update public.alpinesync_attractions
+     set title = coalesce(nullif(trim(p_patch->>'title'), ''), title),
+         category = coalesce(nullif(trim(p_patch->>'category'), ''), category),
+         visibility = v_next_vis,
+         group_id = v_next_group_id,
+         lat = case when p_patch ? 'lat' then (p_patch->>'lat')::double precision else lat end,
+         lng = case when p_patch ? 'lng' then (p_patch->>'lng')::double precision else lng end,
+         elevation_m = case when p_patch ? 'elevation_m' then nullif(p_patch->>'elevation_m', '')::double precision else elevation_m end,
+         difficulty = case when p_patch ? 'difficulty' then nullif(trim(coalesce(p_patch->>'difficulty', '')), '') else difficulty end,
+         description = case when p_patch ? 'description' then nullif(trim(coalesce(p_patch->>'description', '')), '') else description end,
+         kicker_size = case when p_patch ? 'kicker_size' then nullif(trim(coalesce(p_patch->>'kicker_size', '')), '') else kicker_size end,
+         landing_steepness = case when p_patch ? 'landing_steepness' then nullif(trim(coalesce(p_patch->>'landing_steepness', '')), '') else landing_steepness end,
+         snow_condition = case when p_patch ? 'snow_condition' then nullif(trim(coalesce(p_patch->>'snow_condition', '')), '') else snow_condition end,
+         aspect = case when p_patch ? 'aspect' then nullif(trim(coalesce(p_patch->>'aspect', '')), '') else aspect end,
+         best_time = case when p_patch ? 'best_time' then nullif(trim(coalesce(p_patch->>'best_time', '')), '') else best_time end,
+         access_hint = case when p_patch ? 'access_hint' then nullif(trim(coalesce(p_patch->>'access_hint', '')), '') else access_hint end,
+         hazards = case when p_patch ? 'hazards' then nullif(trim(coalesce(p_patch->>'hazards', '')), '') else hazards end,
+         chat_enabled = case when p_patch ? 'chat_enabled' then (p_patch->>'chat_enabled')::boolean else chat_enabled end,
+         updated_at = now()
+   where id = p_attraction_id
+     and deleted_at is null
+   returning * into v_row;
+
+  return to_jsonb(v_row);
+end;
+$$;
+
+create or replace function public.alpinesync_delete_attraction(
+  p_token text,
+  p_attraction_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_profile public.alpinesync_profiles;
+  v_deleted_id uuid;
+begin
+  v_profile := public.alpinesync_require_session(p_token);
+
+  update public.alpinesync_attractions
+     set deleted_at = now(),
+         updated_at = now()
+   where id = p_attraction_id
+     and creator_id = v_profile.id
+     and deleted_at is null
+   returning id into v_deleted_id;
+
+  if v_deleted_id is null then
+    raise exception 'Attraction not found or not owned by you';
+  end if;
+
+  return jsonb_build_object('deleted', true, 'id', v_deleted_id);
+end;
+$$;
+
+create or replace function public.alpinesync_list_attraction_comments(
+  p_attraction_id uuid,
+  p_token text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_user_id uuid := null;
+  v_attr public.alpinesync_attractions;
+  v_rows jsonb;
+begin
+  if coalesce(trim(p_token), '') <> '' then
+    select s.user_id
+      into v_user_id
+      from public.alpinesync_sessions s
+     where s.token = p_token
+       and s.expires_at > now()
+     limit 1;
+  end if;
+
+  select *
+    into v_attr
+    from public.alpinesync_attractions a
+   where a.id = p_attraction_id
+     and a.deleted_at is null
+     and (
+       a.visibility = 'public'
+       or (v_user_id is not null and a.visibility = 'private' and a.creator_id = v_user_id)
+       or (
+         v_user_id is not null
+         and a.visibility = 'group'
+         and a.group_id is not null
+         and exists (
+           select 1
+             from public.alpinesync_group_members gm
+            where gm.group_id = a.group_id
+              and gm.user_id = v_user_id
+         )
+       )
+     )
+   limit 1;
+
+  if v_attr.id is null or not v_attr.chat_enabled then
+    return '[]'::jsonb;
+  end if;
+
+  select coalesce(jsonb_agg(to_jsonb(c) order by c.created_at asc), '[]'::jsonb)
+    into v_rows
+    from public.alpinesync_attraction_comments c
+   where c.attraction_id = p_attraction_id;
+
+  return v_rows;
+end;
+$$;
+
+create or replace function public.alpinesync_post_attraction_comment(
+  p_token text,
+  p_attraction_id uuid,
+  p_body text,
+  p_condition_tag text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_profile public.alpinesync_profiles;
+  v_attr public.alpinesync_attractions;
+  v_comment public.alpinesync_attraction_comments;
+begin
+  v_profile := public.alpinesync_require_session(p_token);
+
+  select *
+    into v_attr
+    from public.alpinesync_attractions a
+   where a.id = p_attraction_id
+     and a.deleted_at is null
+     and (
+       a.visibility = 'public'
+       or (a.visibility = 'private' and a.creator_id = v_profile.id)
+       or (
+         a.visibility = 'group'
+         and a.group_id is not null
+         and exists (
+           select 1
+             from public.alpinesync_group_members gm
+            where gm.group_id = a.group_id
+              and gm.user_id = v_profile.id
+         )
+       )
+     )
+   limit 1;
+
+  if v_attr.id is null then
+    raise exception 'Attraction not found';
+  end if;
+
+  if not v_attr.chat_enabled then
+    raise exception 'Comments are disabled for this attraction';
+  end if;
+
+  if trim(coalesce(p_body, '')) = '' then
+    raise exception 'Comment body is required';
+  end if;
+
+  insert into public.alpinesync_attraction_comments (
+    attraction_id, sender_id, sender_name, sender_handle, avatar_color, body, condition_tag
+  ) values (
+    p_attraction_id,
+    v_profile.id,
+    v_profile.display_name,
+    v_profile.handle,
+    v_profile.avatar_color,
+    trim(p_body),
+    nullif(trim(coalesce(p_condition_tag, '')), '')
+  )
+  returning * into v_comment;
+
+  update public.alpinesync_attractions
+     set comment_count = comment_count + 1
+   where id = p_attraction_id;
+
+  return to_jsonb(v_comment);
+end;
+$$;
+
+create or replace function public.alpinesync_list_channels(
+  p_mountain_area text,
+  p_token text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_user_id uuid := null;
+  v_area text := trim(coalesce(p_mountain_area, ''));
+  v_rows jsonb;
+begin
+  if coalesce(trim(p_token), '') <> '' then
+    select s.user_id
+      into v_user_id
+      from public.alpinesync_sessions s
+     where s.token = p_token
+       and s.expires_at > now()
+     limit 1;
+  end if;
+
+  if v_area <> '' then
+    insert into public.alpinesync_channels (slug, mountain_area, name, topic, kind)
+    values
+      ('general', v_area, 'general', 'All-mountain chat, conditions & meetups', 'public'),
+      ('powder-reports', v_area, 'powder-reports', 'Fresh tracks, stashes & snow quality', 'public'),
+      ('park-kickers', v_area, 'park-kickers', 'Terrain park, kickers, rails & landings', 'public'),
+      ('lifts-safety', v_area, 'lifts-safety', 'Lift lines, wind holds & hazards', 'public')
+    on conflict (mountain_area, slug) do nothing;
+  end if;
+
+  select coalesce(
+    jsonb_agg(to_jsonb(c) order by (c.kind = 'public') desc, c.created_at asc),
+    '[]'::jsonb
+  )
+    into v_rows
+    from public.alpinesync_channels c
+   where lower(trim(c.mountain_area)) = lower(v_area)
+     and (
+       c.kind = 'public'
+       or (
+         v_user_id is not null
+         and c.kind = 'group'
+         and c.group_id is not null
+         and exists (
+           select 1
+             from public.alpinesync_group_members gm
+            where gm.group_id = c.group_id
+              and gm.user_id = v_user_id
+         )
+       )
+     );
+
+  return v_rows;
+end;
+$$;
+
+create or replace function public.alpinesync_create_channel(
+  p_token text,
+  p_mountain_area text,
+  p_name text,
+  p_topic text,
+  p_kind text,
+  p_group_id uuid default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_profile public.alpinesync_profiles;
+  v_area text := trim(coalesce(p_mountain_area, ''));
+  v_name text := trim(coalesce(p_name, ''));
+  v_kind text := coalesce(nullif(trim(p_kind), ''), 'public');
+  v_slug text;
+  v_channel public.alpinesync_channels;
+begin
+  v_profile := public.alpinesync_require_session(p_token);
+
+  if v_area = '' then
+    raise exception 'Mountain area is required';
+  end if;
+  if v_name = '' then
+    raise exception 'Channel name is required';
+  end if;
+  if v_kind not in ('public', 'group') then
+    raise exception 'Invalid channel kind';
+  end if;
+
+  v_slug := lower(regexp_replace(regexp_replace(v_name, '[^a-zA-Z0-9]+', '-', 'g'), '(^-|-$)', '', 'g'));
+  if v_slug = '' then
+    v_slug := 'channel-' || substr(gen_random_uuid()::text, 1, 6);
+  end if;
+
+  if v_kind = 'group' then
+    if p_group_id is null or not exists (
+      select 1
+        from public.alpinesync_group_members gm
+       where gm.group_id = p_group_id
+         and gm.user_id = v_profile.id
+    ) then
+      raise exception 'Squad membership required for group channel';
+    end if;
+    v_slug := 'squad-' || substr(p_group_id::text, 1, 6) || '-' || v_slug;
+  end if;
+
+  insert into public.alpinesync_channels (
+    slug, mountain_area, name, topic, kind, group_id, created_by
+  ) values (
+    v_slug,
+    v_area,
+    v_name,
+    trim(coalesce(p_topic, '')),
+    v_kind,
+    case when v_kind = 'group' then p_group_id else null end,
+    v_profile.id
+  )
+  returning * into v_channel;
+
+  return to_jsonb(v_channel);
+end;
+$$;
+
+create or replace function public.alpinesync_list_channel_messages(
+  p_channel_id uuid,
+  p_token text default null,
+  p_limit integer default 60
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_user_id uuid := null;
+  v_channel public.alpinesync_channels;
+  v_limit integer := least(greatest(coalesce(p_limit, 60), 1), 200);
+  v_rows jsonb;
+begin
+  if coalesce(trim(p_token), '') <> '' then
+    select s.user_id
+      into v_user_id
+      from public.alpinesync_sessions s
+     where s.token = p_token
+       and s.expires_at > now()
+     limit 1;
+  end if;
+
+  select *
+    into v_channel
+    from public.alpinesync_channels c
+   where c.id = p_channel_id
+     and (
+       c.kind = 'public'
+       or (
+         v_user_id is not null
+         and c.kind = 'group'
+         and c.group_id is not null
+         and exists (
+           select 1
+             from public.alpinesync_group_members gm
+            where gm.group_id = c.group_id
+              and gm.user_id = v_user_id
+         )
+       )
+     )
+   limit 1;
+
+  if v_channel.id is null then
+    return '[]'::jsonb;
+  end if;
+
+  select coalesce(jsonb_agg(to_jsonb(m) order by m.created_at asc), '[]'::jsonb)
+    into v_rows
+    from (
+      select *
+        from public.alpinesync_channel_messages cm
+       where cm.channel_id = p_channel_id
+       order by cm.created_at desc
+       limit v_limit
+    ) m;
+
+  return v_rows;
+end;
+$$;
+
+create or replace function public.alpinesync_send_channel_message(
+  p_token text,
+  p_channel_id uuid,
+  p_body text,
+  p_payload jsonb default '{}'::jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_profile public.alpinesync_profiles;
+  v_channel public.alpinesync_channels;
+  v_msg public.alpinesync_channel_messages;
+begin
+  v_profile := public.alpinesync_require_session(p_token);
+
+  select *
+    into v_channel
+    from public.alpinesync_channels c
+   where c.id = p_channel_id
+     and (
+       c.kind = 'public'
+       or (
+         c.kind = 'group'
+         and c.group_id is not null
+         and exists (
+           select 1
+             from public.alpinesync_group_members gm
+            where gm.group_id = c.group_id
+              and gm.user_id = v_profile.id
+         )
+       )
+     )
+   limit 1;
+
+  if v_channel.id is null then
+    raise exception 'Channel not found or access denied';
+  end if;
+
+  if trim(coalesce(p_body, '')) = '' then
+    raise exception 'Message body is required';
+  end if;
+
+  insert into public.alpinesync_channel_messages (
+    channel_id, sender_id, sender_name, sender_handle, avatar_color, body, payload
+  ) values (
+    p_channel_id,
+    v_profile.id,
+    v_profile.display_name,
+    v_profile.handle,
+    v_profile.avatar_color,
+    trim(p_body),
+    coalesce(p_payload, '{}'::jsonb)
+  )
+  returning * into v_msg;
+
+  update public.alpinesync_channels
+     set message_count = message_count + 1
+   where id = p_channel_id;
+
+  return to_jsonb(v_msg);
+end;
+$$;
+
+grant execute on function public.alpinesync_list_attractions(text, text) to anon, authenticated;
+grant execute on function public.alpinesync_create_attraction(text, text, text, text, text, uuid, double precision, double precision, double precision, text, text, text, text, text, text, text, text, text, boolean) to anon, authenticated;
+grant execute on function public.alpinesync_update_attraction(text, uuid, jsonb) to anon, authenticated;
+grant execute on function public.alpinesync_delete_attraction(text, uuid) to anon, authenticated;
+grant execute on function public.alpinesync_list_attraction_comments(uuid, text) to anon, authenticated;
+grant execute on function public.alpinesync_post_attraction_comment(text, uuid, text, text) to anon, authenticated;
+grant execute on function public.alpinesync_list_channels(text, text) to anon, authenticated;
+grant execute on function public.alpinesync_create_channel(text, text, text, text, text, uuid) to anon, authenticated;
+grant execute on function public.alpinesync_list_channel_messages(uuid, text, integer) to anon, authenticated;
+grant execute on function public.alpinesync_send_channel_message(text, uuid, text, jsonb) to anon, authenticated;

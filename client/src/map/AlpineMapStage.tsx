@@ -32,6 +32,12 @@ import {
   buildUserAccuracyCircleGeoJson,
   type SquadMemberRoute,
 } from './squadRoutesEngine';
+import {
+  buildAttractionsGeoJson,
+  buildPowderRunsGeoJson,
+  type AttractionMapItem,
+  type PowderRunCandidate,
+} from '../lib/powderEngine';
 
 export interface OsmInspectFeature {
   id: string;
@@ -54,7 +60,7 @@ export interface ExtendedAlpineMapStageProps extends AlpineMapStageProps {
   basemapMode?: BasemapMode;
   showSlopeAngle?: boolean;
   sunHourLocal?: number | null;
-  pickMode?: 'origin' | 'destination' | 'meetup' | null;
+  pickMode?: 'origin' | 'destination' | 'meetup' | 'attraction' | null;
   offlinePack?: OfflineMountainPack | null;
   compassMode?: CompassMode;
   liveHeadingDeg?: number | null;
@@ -75,6 +81,12 @@ export interface ExtendedAlpineMapStageProps extends AlpineMapStageProps {
   onUserManualRotate?: () => void;
   onUserManualPan?: () => void;
   onSelectSquadRoute?: (memberId: string) => void;
+  powderRuns?: PowderRunCandidate[];
+  showPowderRuns?: boolean;
+  attractions?: AttractionMapItem[];
+  showAttractions?: boolean;
+  onSelectAttraction?: (attractionId: string) => void;
+  onSelectPowderRun?: (edgeId: string) => void;
   onSelectOsmFeature?: (feat: OsmInspectFeature) => void;
   onSelectSkiArea?: (area: { name: string; lng: number; lat: number }) => void;
   onPickMapLocation?: (loc: { lng: number; lat: number; elevationM: number }) => void;
@@ -170,6 +182,8 @@ const SOURCE_IDS = {
   squadRoutes: 'alpinesync-squad-routes',
   squadHeatmap: 'alpinesync-squad-heatmap',
   squadTrackLines: 'alpinesync-squad-track-lines',
+  powderRuns: 'alpinesync-powder-runs',
+  attractions: 'alpinesync-attractions',
 } as const;
 
 const DEFAULT_3D_PITCH = 60;
@@ -187,6 +201,8 @@ const OSM_FEATURE_HIT_LAYERS = [
   'osm-runs-nordic',
   'osm-spots-avalanche',
   'osm-spots-halfpipe',
+  'osm-spots-park',
+  'osm-spots-jump',
   'osm-mountain-pois-circle',
   'osm-mountain-pois-label',
 ] as const;
@@ -374,6 +390,12 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     onUserManualRotate,
     onUserManualPan,
     onSelectSquadRoute,
+    powderRuns = [],
+    showPowderRuns = false,
+    attractions = [],
+    showAttractions = false,
+    onSelectAttraction,
+    onSelectPowderRun,
     mapPadding,
     members,
     meetupPins,
@@ -463,6 +485,8 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
   const onUserManualRotateRef = useRef(onUserManualRotate);
   const onUserManualPanRef = useRef(onUserManualPan);
   const onSelectSquadRouteRef = useRef(onSelectSquadRoute);
+  const onSelectAttractionRef = useRef(onSelectAttraction);
+  const onSelectPowderRunRef = useRef(onSelectPowderRun);
   const pickModeRef = useRef(pickMode);
   const needsTopologyRef = useRef(needsTopology);
   const compassPanelOpenRef = useRef(compassPanelOpen);
@@ -495,6 +519,8 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
   onUserManualRotateRef.current = onUserManualRotate;
   onUserManualPanRef.current = onUserManualPan;
   onSelectSquadRouteRef.current = onSelectSquadRoute;
+  onSelectAttractionRef.current = onSelectAttraction;
+  onSelectPowderRunRef.current = onSelectPowderRun;
   pickModeRef.current = pickMode;
   needsTopologyRef.current = needsTopology;
   compassPanelOpenRef.current = compassPanelOpen;
@@ -624,6 +650,14 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
         : EMPTY_FC,
     [showSquadHeatmap, squadTrackCrumbs, members, heatmapFilterUserId],
   );
+  const powderRunsGeoJson = useMemo(
+    () => (showPowderRuns ? buildPowderRunsGeoJson(powderRuns) : EMPTY_FC),
+    [showPowderRuns, powderRuns],
+  );
+  const attractionsGeoJson = useMemo(
+    () => (showAttractions ? buildAttractionsGeoJson(attractions) : EMPTY_FC),
+    [showAttractions, attractions],
+  );
 
   const geojsonRef = useRef({
     ...staticGraphGeoJson,
@@ -636,6 +670,8 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     squadRoutes: squadRoutesGeoJson,
     squadHeatmap: squadHeatmapGeoJson,
     squadTrackLines: squadTrackLinesGeoJson,
+    powderRuns: powderRunsGeoJson,
+    attractions: attractionsGeoJson,
   });
   geojsonRef.current = {
     ...staticGraphGeoJson,
@@ -648,6 +684,8 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     squadRoutes: squadRoutesGeoJson,
     squadHeatmap: squadHeatmapGeoJson,
     squadTrackLines: squadTrackLinesGeoJson,
+    powderRuns: powderRunsGeoJson,
+    attractions: attractionsGeoJson,
   };
 
   const themeRef = useRef(theme);
@@ -760,6 +798,8 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     ensureSource(SOURCE_IDS.squadRoutes, data.squadRoutes);
     ensureSource(SOURCE_IDS.squadHeatmap, data.squadHeatmap);
     ensureSource(SOURCE_IDS.squadTrackLines, data.squadTrackLines);
+    ensureSource(SOURCE_IDS.powderRuns, data.powderRuns);
+    ensureSource(SOURCE_IDS.attractions, data.attractions);
 
     // Ensure 3D terrain state matches is3D toggle whenever style reloads
     if (map.getSource('terrain-dem')) {
@@ -1259,6 +1299,174 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
           'text-color': isDark ? '#F8FAFC' : '#0F172A',
           'text-halo-color': haloColor,
           'text-halo-width': 2.2,
+        },
+      });
+    }
+
+    // Powder potential runs overlay
+    if (!map.getLayer('powder-runs-glow')) {
+      map.addLayer({
+        id: 'powder-runs-glow',
+        type: 'line',
+        source: SOURCE_IDS.powderRuns,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': [
+            'match',
+            ['get', 'tier'],
+            'prime',
+            '#06B6D4',
+            'likely',
+            '#0EA5E9',
+            'stash',
+            '#8B5CF6',
+            '#64748B',
+          ],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 11, 7, 15, 11],
+          'line-opacity': 0.28,
+          'line-blur': 2.5,
+        },
+      });
+    }
+
+    if (!map.getLayer('powder-runs-line')) {
+      map.addLayer({
+        id: 'powder-runs-line',
+        type: 'line',
+        source: SOURCE_IDS.powderRuns,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': [
+            'match',
+            ['get', 'tier'],
+            'prime',
+            '#06B6D4',
+            'likely',
+            '#0EA5E9',
+            'stash',
+            '#8B5CF6',
+            '#64748B',
+          ],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 11, 3.0, 15, 4.6],
+          'line-opacity': 0.94,
+        },
+      });
+    }
+
+    if (!map.getLayer('powder-runs-hit')) {
+      map.addLayer({
+        id: 'powder-runs-hit',
+        type: 'line',
+        source: SOURCE_IDS.powderRuns,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#000000',
+          'line-width': 18,
+          'line-opacity': 0.005,
+        },
+      });
+    }
+
+    if (hasGlyphs && !map.getLayer('powder-runs-labels')) {
+      map.addLayer({
+        id: 'powder-runs-labels',
+        type: 'symbol',
+        source: SOURCE_IDS.powderRuns,
+        minzoom: 12.2,
+        layout: {
+          'symbol-placement': 'line-center',
+          'text-field': ['get', 'label'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 10.5,
+          'text-padding': 6,
+        },
+        paint: {
+          'text-color': isDark ? '#ECFEFF' : '#083344',
+          'text-halo-color': haloColor,
+          'text-halo-width': 2.2,
+        },
+      });
+    }
+
+    // Community mountain attractions (kickers, powder stashes, viewpoints)
+    if (!map.getLayer('attractions-ring')) {
+      map.addLayer({
+        id: 'attractions-ring',
+        type: 'circle',
+        source: SOURCE_IDS.attractions,
+        paint: {
+          'circle-radius': 10.5,
+          'circle-color': 'rgba(0, 0, 0, 0)',
+          'circle-stroke-color': [
+            'match',
+            ['get', 'visibility'],
+            'private',
+            '#9333EA',
+            'group',
+            '#1D5FA8',
+            ['match', ['get', 'category'], 'kicker', '#D97706', '#0D9488'],
+          ],
+          'circle-stroke-width': 2.4,
+          'circle-stroke-opacity': 0.9,
+        },
+      });
+    }
+
+    if (!map.getLayer('attractions-circle')) {
+      map.addLayer({
+        id: 'attractions-circle',
+        type: 'circle',
+        source: SOURCE_IDS.attractions,
+        paint: {
+          'circle-radius': 6.4,
+          'circle-color': [
+            'match',
+            ['get', 'visibility'],
+            'private',
+            '#9333EA',
+            'group',
+            '#1D5FA8',
+            ['match', ['get', 'category'], 'kicker', '#D97706', '#0D9488'],
+          ],
+          'circle-stroke-color': isDark ? '#0D141F' : '#FFFFFF',
+          'circle-stroke-width': 2,
+        },
+      });
+    }
+
+    if (!map.getLayer('attractions-hit')) {
+      map.addLayer({
+        id: 'attractions-hit',
+        type: 'circle',
+        source: SOURCE_IDS.attractions,
+        paint: {
+          'circle-radius': 16,
+          'circle-color': '#000000',
+          'circle-opacity': 0.005,
+        },
+      });
+    }
+
+    if (hasGlyphs && !map.getLayer('attractions-label')) {
+      map.addLayer({
+        id: 'attractions-label',
+        type: 'symbol',
+        source: SOURCE_IDS.attractions,
+        minzoom: 12,
+        layout: {
+          'symbol-sort-key': 15,
+          'text-field': ['get', 'title'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 11,
+          'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+          'text-radial-offset': 0.85,
+          'text-padding': 5,
+          'text-max-width': 10,
+        },
+        paint: {
+          'text-color': isDark ? '#F8FAFC' : '#0F172A',
+          'text-halo-color': haloColor,
+          'text-halo-width': 2,
         },
       });
     }
@@ -1983,6 +2191,30 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
         }
       }
 
+      const attractionLayers = ['attractions-hit', 'attractions-circle', 'attractions-label'].filter(
+        (id) => Boolean(map.getLayer(id)),
+      );
+      if (attractionLayers.length > 0 && onSelectAttractionRef.current) {
+        const attractionHits = map.queryRenderedFeatures(e.point, { layers: attractionLayers });
+        const attractionId = attractionHits[0]?.properties?.id as string | undefined;
+        if (attractionId) {
+          onSelectAttractionRef.current(attractionId);
+          return;
+        }
+      }
+
+      const powderRunLayers = ['powder-runs-hit', 'powder-runs-line', 'powder-runs-labels'].filter(
+        (id) => Boolean(map.getLayer(id)),
+      );
+      if (powderRunLayers.length > 0 && onSelectPowderRunRef.current) {
+        const powderHits = map.queryRenderedFeatures(e.point, { layers: powderRunLayers });
+        const edgeId = powderHits[0]?.properties?.edgeId as string | undefined;
+        if (edgeId) {
+          onSelectPowderRunRef.current(edgeId);
+          return;
+        }
+      }
+
       const osmHitLayers = OSM_FEATURE_HIT_LAYERS.filter((id) => Boolean(map.getLayer(id)));
       if (osmHitLayers.length > 0 && onSelectOsmFeatureRef.current) {
         const osmHits = map.queryRenderedFeatures(e.point, { layers: osmHitLayers });
@@ -2312,6 +2544,18 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     (map.getSource(SOURCE_IDS.squadHeatmap) as GeoJSONSource | undefined)?.setData(squadHeatmapGeoJson);
     (map.getSource(SOURCE_IDS.squadTrackLines) as GeoJSONSource | undefined)?.setData(squadTrackLinesGeoJson);
   }, [squadHeatmapGeoJson, squadTrackLinesGeoJson]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    (map.getSource(SOURCE_IDS.powderRuns) as GeoJSONSource | undefined)?.setData(powderRunsGeoJson);
+  }, [powderRunsGeoJson]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    (map.getSource(SOURCE_IDS.attractions) as GeoJSONSource | undefined)?.setData(attractionsGeoJson);
+  }, [attractionsGeoJson]);
 
   // Re-run marker decluttering whenever top HUD clearance offset changes
   useEffect(() => {

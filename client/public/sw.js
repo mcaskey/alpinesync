@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'alpinesync-v10';
+const CACHE_VERSION = 'alpinesync-v11';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 const API_CACHE = `${CACHE_VERSION}-api`;

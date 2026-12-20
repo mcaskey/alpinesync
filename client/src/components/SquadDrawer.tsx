@@ -35,6 +35,7 @@ import type {
   MeetupPinRow,
   UserSearchHit,
 } from '../lib/socialService';
+import type { ChannelMessage, MountainChannel } from '../lib/communityService';
 import type { IncomingSpeaker } from '../hooks/useWalkieTalkie';
 import type { SheetSize } from '../lib/sheetDetents';
 import type { SquadMemberRoute } from '../map/squadRoutesEngine';
@@ -116,6 +117,18 @@ export interface SquadDrawerProps {
   onToggleSquadHeatmap?: () => void;
   onSelectHeatmapFilter?: (userId: string | null) => void;
   onNavigateSquadRoute?: (memberId: string) => void;
+  channels?: MountainChannel[];
+  activeChannelId?: string | null;
+  channelMessages?: ChannelMessage[];
+  channelsLoading?: boolean;
+  onSelectChannel?: (channelId: string) => void;
+  onCreateChannel?: (params: {
+    name: string;
+    topic: string;
+    kind: 'public' | 'group';
+    groupId?: string | null;
+  }) => Promise<unknown>;
+  onSendChannelMessage?: (channelId: string, body: string) => Promise<unknown>;
 }
 
 function extractSharedRoute(payload: unknown): SharedSquadRoutePayload | null {
@@ -207,8 +220,16 @@ export function SquadDrawer({
   onToggleSquadHeatmap,
   onSelectHeatmapFilter,
   onNavigateSquadRoute,
+  channels = [],
+  activeChannelId = null,
+  channelMessages = [],
+  channelsLoading = false,
+  onSelectChannel,
+  onCreateChannel,
+  onSendChannelMessage,
 }: SquadDrawerProps) {
   const [activeTab, setActiveTab] = useState<SquadDrawerTab>('chat');
+  const [chatMode, setChatMode] = useState<'squad' | 'channels'>('squad');
   const [squadPanel, setSquadPanel] = useState<'none' | 'create' | 'join'>('none');
   const [newSquadName, setNewSquadName] = useState('');
   const [joinCodeInput, setJoinCodeInput] = useState('');
@@ -216,6 +237,14 @@ export function SquadDrawer({
   const [sending, setSending] = useState(false);
   const [squadBusy, setSquadBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+
+  const [showNewChannelForm, setShowNewChannelForm] = useState(false);
+  const [newChannelName, setNewChannelName] = useState('');
+  const [newChannelTopic, setNewChannelTopic] = useState('');
+  const [newChannelKind, setNewChannelKind] = useState<'public' | 'group'>('public');
+  const [creatingChannel, setCreatingChannel] = useState(false);
+  const [channelMessageInput, setChannelMessageInput] = useState('');
+  const [sendingChannelMsg, setSendingChannelMsg] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<UserSearchHit[]>([]);
@@ -233,6 +262,11 @@ export function SquadDrawer({
   const activeGroup = useMemo(
     () => groupState?.group ?? groups.find((g) => g.id === activeGroupId) ?? null,
     [groupState?.group, groups, activeGroupId],
+  );
+
+  const activeChannel = useMemo(
+    () => channels.find((c) => c.id === activeChannelId) ?? channels[0] ?? null,
+    [channels, activeChannelId],
   );
 
   const pendingIncoming = useMemo(
@@ -295,6 +329,53 @@ export function SquadDrawer({
       setLocalError(err instanceof Error ? err.message : 'Unable to send message.');
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleCreateChannelSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newChannelName.trim() || !onCreateChannel) return;
+    if (newChannelKind === 'group' && !activeGroup) {
+      setLocalError('Select or join a squad first to create a private squad channel.');
+      return;
+    }
+    setCreatingChannel(true);
+    setLocalError(null);
+    try {
+      await onCreateChannel({
+        name: newChannelName.trim(),
+        topic: newChannelTopic.trim(),
+        kind: newChannelKind,
+        groupId: newChannelKind === 'group' ? (activeGroup?.id ?? null) : null,
+      });
+      setNewChannelName('');
+      setNewChannelTopic('');
+      setNewChannelKind('public');
+      setShowNewChannelForm(false);
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Unable to create channel.');
+    } finally {
+      setCreatingChannel(false);
+    }
+  };
+
+  const handleSendChannelMessageSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!channelMessageInput.trim() || !activeChannel) return;
+    if (!session) {
+      onOpenAuth();
+      return;
+    }
+    if (!onSendChannelMessage) return;
+    setSendingChannelMsg(true);
+    setLocalError(null);
+    try {
+      await onSendChannelMessage(activeChannel.id, channelMessageInput.trim());
+      setChannelMessageInput('');
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : 'Unable to send channel message.');
+    } finally {
+      setSendingChannelMsg(false);
     }
   };
 
@@ -446,28 +527,31 @@ export function SquadDrawer({
       sheetTestId="squad-drawer-sheet"
     >
 
-      {!session ? (
-        <div className="rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-5 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]">
-            <Radio className="h-6 w-6" />
+      {(() => {
+        const signInPromptCard = (
+          <div className="rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-5 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]">
+              <Radio className="h-6 w-6" />
+            </div>
+            <h3 className="mt-3 font-[var(--font-display)] text-xl font-bold text-[var(--color-ink-primary)]">
+              Ride Together in Real Time
+            </h3>
+            <p className="mt-1.5 text-sm text-[var(--color-ink-muted)]">
+              Sign in to unlock push-to-talk walkie-talkie radio, live squad chat, meetup pins, and
+              opt-in GPS sharing. All features are free.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="touch-target mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-action-primary-bg)] px-4 py-3 text-sm font-semibold text-[var(--color-action-primary-fg)] transition-opacity duration-150 hover:opacity-90"
+            >
+              <UserPlus className="h-4 w-4" />
+              <span>Sign In or Create Account</span>
+            </button>
           </div>
-          <h3 className="mt-3 font-[var(--font-display)] text-xl font-bold text-[var(--color-ink-primary)]">
-            Ride Together in Real Time
-          </h3>
-          <p className="mt-1.5 text-sm text-[var(--color-ink-muted)]">
-            Sign in to unlock push-to-talk walkie-talkie radio, live squad chat, meetup pins, and
-            opt-in GPS sharing. All features are free.
-          </p>
-          <button
-            type="button"
-            onClick={onOpenAuth}
-            className="touch-target mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-action-primary-bg)] px-4 py-3 text-sm font-semibold text-[var(--color-action-primary-fg)] transition-opacity duration-150 hover:opacity-90"
-          >
-            <UserPlus className="h-4 w-4" />
-            <span>Sign In or Create Account</span>
-          </button>
-        </div>
-      ) : (
+        );
+
+        return (
         <>
           <div
             role="tablist"
@@ -514,6 +598,291 @@ export function SquadDrawer({
 
           {activeTab === 'chat' && (
             <div className="space-y-3">
+              {/* 2-pill switcher: Squad | Channels */}
+              <div
+                role="tablist"
+                aria-label="Chat mode"
+                className="grid grid-cols-2 gap-1 rounded-xl bg-[var(--color-bg-surface)] p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={chatMode === 'squad'}
+                  data-testid="chat-mode-squad"
+                  onClick={() => setChatMode('squad')}
+                  className={`touch-target flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition-colors duration-150 ${
+                    chatMode === 'squad'
+                      ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                      : 'text-[var(--color-ink-muted)]'
+                  }`}
+                >
+                  <Radio className="h-3.5 w-3.5 shrink-0" />
+                  <span>Squad</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={chatMode === 'channels'}
+                  data-testid="chat-mode-channels"
+                  onClick={() => setChatMode('channels')}
+                  className={`touch-target flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition-colors duration-150 ${
+                    chatMode === 'channels'
+                      ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                      : 'text-[var(--color-ink-muted)]'
+                  }`}
+                >
+                  <MessageSquare className="h-3.5 w-3.5 shrink-0" />
+                  <span>Channels</span>
+                </button>
+              </div>
+
+              {chatMode === 'channels' && (
+                <div className="space-y-2.5">
+                  {/* Horizontal scrollable channel pills + New button */}
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                    {channels.map((ch) => {
+                      const isSelected = activeChannel?.id === ch.id;
+                      return (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          onClick={() => onSelectChannel?.(ch.id)}
+                          aria-pressed={isSelected}
+                          className={`touch-target flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors duration-150 ${
+                            isSelected
+                              ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                              : 'border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
+                          }`}
+                        >
+                          {ch.kind === 'group' && <Lock className="h-3 w-3 shrink-0" />}
+                          <span>#{ch.name}</span>
+                          {ch.message_count > 0 && (
+                            <span
+                              className={`tabular-nums rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                                isSelected
+                                  ? 'bg-white/20 text-[var(--color-control-selected-fg)]'
+                                  : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-muted)]'
+                              }`}
+                            >
+                              {ch.message_count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+
+                    {session && onCreateChannel && (
+                      <button
+                        type="button"
+                        onClick={() => setShowNewChannelForm((v) => !v)}
+                        aria-label="Create new channel"
+                        className={`touch-target flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold ${
+                          showNewChannelForm
+                            ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                            : 'border border-dashed border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
+                        }`}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>New</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {/* New Channel Creator Form */}
+                  {showNewChannelForm && session && onCreateChannel && (
+                    <form
+                      onSubmit={handleCreateChannelSubmit}
+                      className="space-y-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[var(--color-ink-primary)]">
+                          New Channel
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowNewChannelForm(false)}
+                          aria-label="Cancel new channel"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--color-ink-muted)]"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={newChannelName}
+                        onChange={(e) => setNewChannelName(e.target.value)}
+                        placeholder="Channel name (e.g. backcountry-east)"
+                        maxLength={32}
+                        className="touch-target w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-3 py-2 text-base text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)] sm:text-sm"
+                      />
+
+                      <input
+                        type="text"
+                        value={newChannelTopic}
+                        onChange={(e) => setNewChannelTopic(e.target.value)}
+                        placeholder="Topic or conditions focus (optional)"
+                        maxLength={120}
+                        className="touch-target w-full rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-3 py-2 text-base text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)] sm:text-sm"
+                      />
+
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setNewChannelKind('public')}
+                          className={`touch-target rounded-xl px-2.5 py-2 text-xs font-semibold ${
+                            newChannelKind === 'public'
+                              ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                              : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]'
+                          }`}
+                        >
+                          Public Mountain
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!activeGroup}
+                          onClick={() => setNewChannelKind('group')}
+                          className={`touch-target flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold disabled:opacity-45 ${
+                            newChannelKind === 'group'
+                              ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                              : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]'
+                          }`}
+                        >
+                          <Lock className="h-3 w-3 shrink-0" />
+                          <span>Private Squad</span>
+                        </button>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={creatingChannel || !newChannelName.trim()}
+                        className="touch-target w-full rounded-xl bg-[var(--color-action-primary-bg)] px-4 py-2 text-xs font-semibold text-[var(--color-action-primary-fg)] disabled:opacity-45"
+                      >
+                        {creatingChannel ? 'Creating...' : 'Create Channel'}
+                      </button>
+                    </form>
+                  )}
+
+                  {/* Active Channel Topic Header */}
+                  {activeChannel && (
+                    <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          {activeChannel.kind === 'group' && (
+                            <Lock className="h-3.5 w-3.5 shrink-0 text-[var(--color-ink-muted)]" />
+                          )}
+                          <span className="truncate text-xs font-bold text-[var(--color-ink-primary)]">
+                            #{activeChannel.name}
+                          </span>
+                        </div>
+                        <span className="shrink-0 rounded-md bg-[var(--color-bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-ink-muted)]">
+                          {activeChannel.kind === 'group'
+                            ? 'Private Squad'
+                            : activeChannel.mountain_area}
+                        </span>
+                      </div>
+                      {activeChannel.topic && (
+                        <p className="mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
+                          {activeChannel.topic}
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Channel Message Feed */}
+                  <div className="max-h-56 space-y-2 overflow-y-auto rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
+                    {channelsLoading ? (
+                      <p className="py-4 text-center text-xs text-[var(--color-ink-muted)]">
+                        Loading channel messages...
+                      </p>
+                    ) : channels.length === 0 ? (
+                      <p className="py-4 text-center text-xs text-[var(--color-ink-muted)]">
+                        No channels available for this mountain yet.
+                      </p>
+                    ) : channelMessages.length === 0 ? (
+                      <p className="py-4 text-center text-xs text-[var(--color-ink-muted)]">
+                        No messages in #{activeChannel?.name ?? 'channel'} yet. Start the thread!
+                      </p>
+                    ) : (
+                      channelMessages.map((msg) => {
+                        const isMine = session?.profile.id === msg.sender_id;
+                        return (
+                          <div
+                            key={msg.id}
+                            className={`alpine-lazy-row rounded-xl p-2.5 text-xs ${
+                              isMine
+                                ? 'ml-6 bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]'
+                                : 'mr-6 bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--color-ink-muted)]">
+                              <span className="truncate font-semibold text-[var(--color-ink-primary)]">
+                                {msg.sender_name}{' '}
+                                <span className="font-normal text-[var(--color-ink-muted)]">
+                                  @{msg.sender_handle}
+                                </span>
+                              </span>
+                              <span className="tabular-nums shrink-0">
+                                {formatMessageTime(msg.created_at)}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-sm text-[var(--color-ink-primary)]">
+                              {msg.body}
+                            </p>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Channel Composer or Sign-in Prompt */}
+                  {session ? (
+                    <form onSubmit={handleSendChannelMessageSubmit} className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        data-testid="channel-message-input"
+                        value={channelMessageInput}
+                        onChange={(e) => setChannelMessageInput(e.target.value)}
+                        placeholder={
+                          activeChannel
+                            ? `Message #${activeChannel.name}...`
+                            : 'Select a channel...'
+                        }
+                        disabled={!activeChannel}
+                        className="touch-target min-w-0 flex-1 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2 text-base text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)] sm:text-sm"
+                      />
+                      <button
+                        type="submit"
+                        disabled={
+                          sendingChannelMsg || !channelMessageInput.trim() || !activeChannel
+                        }
+                        aria-label="Send channel message"
+                        className="touch-target flex shrink-0 items-center justify-center rounded-xl bg-[var(--color-action-primary-bg)] px-3.5 text-[var(--color-action-primary-fg)] disabled:opacity-45"
+                      >
+                        <Send className="h-4 w-4" />
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2">
+                      <span className="text-xs text-[var(--color-ink-muted)]">
+                        Sign in to post in #{activeChannel?.name ?? 'channels'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onOpenAuth}
+                        className="touch-target shrink-0 rounded-lg bg-[var(--color-action-primary-bg)] px-3 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+                      >
+                        Sign in to post
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {chatMode === 'squad' && !session && signInPromptCard}
+
+              {chatMode === 'squad' && session && (
+                <>
               {/* Squad selector + Create/Join quick bar */}
               <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5">
                 <div className="flex items-center gap-1.5">
@@ -836,10 +1205,14 @@ export function SquadDrawer({
                   Create a squad or enter a 6-character code above to start chatting.
                 </div>
               )}
+                </>
+              )}
             </div>
           )}
 
-          {activeTab === 'squad' && (
+          {activeTab === 'squad' && !session && signInPromptCard}
+
+          {activeTab === 'squad' && session && (
             <div className="space-y-3">
               {/* Opt-In Live GPS Sharing */}
               <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
@@ -1246,7 +1619,9 @@ export function SquadDrawer({
             </div>
           )}
 
-          {activeTab === 'invite' && (
+          {activeTab === 'invite' && !session && signInPromptCard}
+
+          {activeTab === 'invite' && session && (
             <div className="space-y-3">
               {activeGroup && (
                 <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3.5">
@@ -1320,7 +1695,8 @@ export function SquadDrawer({
             </div>
           )}
         </>
-      )}
+        );
+      })()}
     </ExpandableSheet>
   );
 }

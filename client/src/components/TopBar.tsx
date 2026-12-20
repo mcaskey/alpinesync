@@ -48,12 +48,14 @@ export interface TopBarProps {
   compassMode?: CompassMode;
   showSquadAutoRoutes?: boolean;
   showSquadHeatmap?: boolean;
+  showPowderRuns?: boolean;
+  showAttractions?: boolean;
   profile: AlpineProfile | null;
   emergencyActive?: boolean;
   localFeatures?: Array<{
     id: string;
     name: string;
-    kind: 'run' | 'lift' | 'peak' | 'spot';
+    kind: 'run' | 'lift' | 'peak' | 'spot' | 'attraction';
     subtitle?: string;
     difficulty?: string;
     lngLat: [number, number];
@@ -69,6 +71,8 @@ export interface TopBarProps {
   onChangeCompassMode?: (mode: CompassMode) => void;
   onToggleSquadAutoRoutes?: () => void;
   onToggleSquadHeatmap?: () => void;
+  onTogglePowderRuns?: () => void;
+  onToggleAttractions?: () => void;
   onOpenSos: () => void;
   onOpenAuth: () => void;
   onOpenAccount: () => void;
@@ -85,10 +89,11 @@ const LOCAL_CATEGORY_TABS: Array<{ id: LocalCategoryFilter; label: string }> = [
 ];
 
 function getLocalFeatureDotClass(
-  kind: 'run' | 'lift' | 'peak' | 'spot',
+  kind: 'run' | 'lift' | 'peak' | 'spot' | 'attraction',
   difficulty?: string,
 ): string {
   if (kind === 'lift') return 'bg-[#334155]';
+  if (kind === 'attraction') return 'bg-[#D97706]';
   if (kind === 'peak' || kind === 'spot') return 'bg-[var(--color-ink-muted)]';
   switch (difficulty?.toLowerCase()) {
     case 'novice':
@@ -140,6 +145,8 @@ export const TopBar = memo(function TopBar({
   compassMode,
   showSquadAutoRoutes = false,
   showSquadHeatmap = false,
+  showPowderRuns = false,
+  showAttractions = false,
   profile,
   emergencyActive = false,
   localFeatures,
@@ -153,6 +160,8 @@ export const TopBar = memo(function TopBar({
   onChangeCompassMode,
   onToggleSquadAutoRoutes,
   onToggleSquadHeatmap,
+  onTogglePowderRuns,
+  onToggleAttractions,
   onOpenSos,
   onOpenAuth,
   onOpenAccount,
@@ -518,6 +527,50 @@ export const TopBar = memo(function TopBar({
                   </button>
                 )}
 
+                {onTogglePowderRuns && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showPowderRuns}
+                    data-testid="layers-powder-runs-toggle"
+                    onClick={onTogglePowderRuns}
+                    className="flex min-h-[44px] w-full items-center justify-between rounded-xl bg-[var(--color-bg-surface)] px-3 py-2 text-left text-xs font-semibold text-[var(--color-ink-primary)]"
+                  >
+                    <span>Potential Powder Runs</span>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                        showPowderRuns
+                          ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                          : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-muted)]'
+                      }`}
+                    >
+                      {showPowderRuns ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                )}
+
+                {onToggleAttractions && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showAttractions}
+                    data-testid="layers-attractions-toggle"
+                    onClick={onToggleAttractions}
+                    className="flex min-h-[44px] w-full items-center justify-between rounded-xl bg-[var(--color-bg-surface)] px-3 py-2 text-left text-xs font-semibold text-[var(--color-ink-primary)]"
+                  >
+                    <span>Kickers &amp; Attractions</span>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                        showAttractions
+                          ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                          : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-muted)]'
+                      }`}
+                    >
+                      {showAttractions ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                )}
+
                 {compassMode && onChangeCompassMode && (
                   <div className="border-t border-[var(--color-border-whisper)] pt-2.5">
                     <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
@@ -662,8 +715,15 @@ export const TopBar = memo(function TopBar({
                           className={`h-2 w-2 shrink-0 rounded-full ${getLocalFeatureDotClass(feat.kind, feat.difficulty)}`}
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="truncate font-semibold text-[var(--color-ink-primary)]">
-                            {feat.name}
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-semibold text-[var(--color-ink-primary)]">
+                              {feat.name}
+                            </span>
+                            {feat.kind === 'attraction' && (
+                              <span className="shrink-0 rounded-md bg-[var(--color-bg-surface)] px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-[var(--color-ink-muted)]">
+                                Spot
+                              </span>
+                            )}
                           </div>
                           {feat.subtitle && (
                             <div className="truncate text-xs text-[var(--color-ink-muted)]">
