@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Compass } from 'lucide-react';
 import {
   buildSosPayload,
   getResortGraph,
@@ -14,6 +13,7 @@ import { AccountReferralsModal } from './components/AccountReferralsModal';
 import { AlpineLegendBar } from './components/AlpineLegendBar';
 import { AuthDialog } from './components/AuthDialog';
 import { BottomDock, type NavTab } from './components/BottomDock';
+import { CompassControl } from './components/CompassControl';
 import { DownloadAppsDialog } from './components/DownloadAppsDialog';
 import { MapInspectCard } from './components/MapInspectCard';
 import { MeetupToast } from './components/MeetupToast';
@@ -25,6 +25,7 @@ import { TopBar, type ActiveMountainInfo, type BasemapMode } from './components/
 import { TurnByTurnBanner } from './components/TurnByTurnBanner';
 import { TweaksBar } from './components/TweaksBar';
 import { WalkieTalkieBar } from './components/WalkieTalkieBar';
+import { useDeviceCompass } from './hooks/useDeviceCompass';
 import { useSquadRealtime } from './hooks/useSquadRealtime';
 import { useVoiceGuidance } from './hooks/useVoiceGuidance';
 import { useWalkieTalkie } from './hooks/useWalkieTalkie';
@@ -36,7 +37,14 @@ import {
   type AuthSession,
 } from './lib/authService';
 import {
+  cycleCompassMode,
+  loadCompassMode,
+  saveCompassMode,
+  type CompassMode,
+} from './lib/compassService';
+import {
   buildOfflineMountainPack,
+  computeCompassBearing,
   deleteOfflineMountainPack,
   listOfflineMountainPacks,
   loadOfflineMountainPack,
@@ -101,6 +109,9 @@ function MainExperience() {
   const [is3D, setIs3D] = useState(true);
   const [showSlopeAngle, setShowSlopeAngle] = useState(false);
   const [sunHourLocal, setSunHourLocal] = useState<number | null>(null);
+  const [compassMode, setCompassMode] = useState<CompassMode>(() => loadCompassMode());
+  const [mapBearingDeg, setMapBearingDeg] = useState(0);
+  const [compassPanelOpen, setCompassPanelOpen] = useState(false);
   const [searchTrigger, setSearchTrigger] = useState(0);
   const [offlineMode, setOfflineMode] = useState(false);
   const [unitSystem, setUnitSystem] = useState<UnitSystem>(() => loadUnitSystem());
@@ -363,6 +374,7 @@ function MainExperience() {
       }
       if (e.key === 'Escape') {
         setActiveTab('map');
+        setCompassPanelOpen(false);
         setSelectedOsmFeature(null);
         setSelectedMemberId(null);
         setSelectedMeetupPinId(null);
@@ -376,6 +388,18 @@ function MainExperience() {
         setBasemapMode((m) => (m === 'topo' ? 'satellite' : m === 'satellite' ? 'night' : 'topo'));
       } else if (lower === 's') {
         setShowSlopeAngle((v) => !v);
+      } else if (lower === 'c') {
+        setCompassMode((prev) => {
+          const next = cycleCompassMode(prev);
+          saveCompassMode(next);
+          return next;
+        });
+      } else if (lower === 'n') {
+        setCompassMode((prev) => {
+          const next: CompassMode = prev === 'north-up' ? 'up-mountain' : 'north-up';
+          saveCompassMode(next);
+          return next;
+        });
       } else if (lower === 'r') {
         setFocusTarget({
           lng: activeMountain.center[0],
@@ -457,6 +481,45 @@ function MainExperience() {
   // GPS Replay State (from MountainDrawer)
   const [replayTrack, setReplayTrack] = useState<TrackPoint[] | null>(null);
   const [replayIndex, setReplayIndex] = useState(0);
+
+  const fallbackBearingDeg = useMemo(() => {
+    if (replayTrack && replayTrack.length > 0) {
+      const clampedIdx = Math.max(0, Math.min(replayIndex, replayTrack.length - 1));
+      const pt = replayTrack[clampedIdx];
+      if (pt && Number.isFinite(pt.bearingDeg)) return pt.bearingDeg;
+    }
+    if (activeRoute?.found && activeRoute.steps.length > 0) {
+      const clampedStep = Math.max(0, Math.min(activeStepIndex, activeRoute.steps.length - 1));
+      const coords = activeRoute.steps[clampedStep]?.coordinates;
+      if (coords && coords.length >= 2) {
+        const first = coords[0];
+        const last = coords[coords.length - 1];
+        return computeCompassBearing(first[0], first[1], last[0], last[1]);
+      }
+    }
+    return null;
+  }, [replayTrack, replayIndex, activeRoute, activeStepIndex]);
+
+  const compass = useDeviceCompass({
+    enabled: compassMode === 'heading-up' || compassPanelOpen,
+    gpsHeadingDeg: userPosition?.bearingDeg ?? null,
+    fallbackBearingDeg,
+  });
+
+  const handleSelectCompassMode = useCallback(
+    (next: CompassMode) => {
+      if (next === 'heading-up') {
+        void compass.requestCompassAccess();
+      }
+      setCompassMode(next);
+      saveCompassMode(next);
+    },
+    [compass],
+  );
+
+  const handleCycleCompassMode = useCallback(() => {
+    handleSelectCompassMode(cycleCompassMode(compassMode));
+  }, [compassMode, handleSelectCompassMode]);
 
   const handleToggleUnits = () => {
     setUnitSystem((prev) => {
@@ -774,6 +837,13 @@ function MainExperience() {
           focusTarget={focusTarget}
           pickMode={pickMode === 'via' ? 'destination' : pickMode}
           offlinePack={activeOfflinePack}
+          compassMode={compassMode}
+          liveHeadingDeg={compass.effectiveHeadingDeg}
+          onMapBearingChange={setMapBearingDeg}
+          onUserManualRotate={() => {
+            setCompassMode('free');
+            saveCompassMode('free');
+          }}
           onSelectOsmFeature={(feat) => {
             setSelectedOsmFeature(feat);
             setSelectedMemberId(null);
@@ -798,6 +868,7 @@ function MainExperience() {
         is3D={is3D}
         showSlopeAngle={showSlopeAngle}
         unitSystem={unitSystem}
+        compassMode={compassMode}
         profile={session?.profile ?? null}
         searchOpenExternal={searchTrigger}
         onSelectDestination={handleSelectDestination}
@@ -806,27 +877,32 @@ function MainExperience() {
         onToggle3D={() => setIs3D((v) => !v)}
         onToggleSlopeAngle={() => setShowSlopeAngle((v) => !v)}
         onToggleUnitSystem={handleToggleUnits}
+        onChangeCompassMode={handleSelectCompassMode}
         onOpenSos={handleOpenSos}
         onOpenAuth={() => setAuthDialogOpen(true)}
         onOpenAccount={() => setAccountModalOpen(true)}
       />
 
-      {/* Recenter Mountain Camera Floating Control */}
-      <button
-        type="button"
-        onClick={() =>
+      {/* Swiss Precision Compass Modes & Dial Control */}
+      <CompassControl
+        compassMode={compassMode}
+        mapBearingDeg={mapBearingDeg}
+        liveHeadingDeg={compass.effectiveHeadingDeg}
+        sensorSource={compass.sensorSource}
+        permissionState={compass.permissionState}
+        open={compassPanelOpen}
+        onToggleOpen={() => setCompassPanelOpen((v) => !v)}
+        onCycleMode={handleCycleCompassMode}
+        onSelectMode={handleSelectCompassMode}
+        onResetNorth={() => handleSelectCompassMode('north-up')}
+        onRecenterMountain={() =>
           setFocusTarget({
             lng: activeMountain.center[0],
             lat: activeMountain.center[1],
             zoom: 13.3,
           })
         }
-        aria-label="Recenter mountain camera"
-        title="Recenter mountain camera (R)"
-        className="fixed right-2 bottom-[12.25rem] z-15 flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 text-[var(--color-ink-primary)] shadow-md backdrop-blur-md transition-colors duration-150 hover:bg-[var(--color-bg-surface)] md:right-3.5 md:bottom-[8.75rem]"
-      >
-        <Compass className="h-4 w-4" />
-      </button>
+      />
 
       {/* Desktop Trail Key & Solar Aspect Pill */}
       <AlpineLegendBar

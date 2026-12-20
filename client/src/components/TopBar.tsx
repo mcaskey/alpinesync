@@ -11,6 +11,11 @@ import {
 } from 'lucide-react';
 import type { AlpineProfile } from '../lib/authService';
 import {
+  COMPASS_MODE_META,
+  COMPASS_MODE_ORDER,
+  type CompassMode,
+} from '../lib/compassService';
+import {
   WORLD_SKI_DESTINATIONS,
   findNearestWorldDestination,
   searchGlobalMountains,
@@ -40,6 +45,7 @@ interface TopBarProps {
   is3D: boolean;
   showSlopeAngle: boolean;
   unitSystem: UnitSystem;
+  compassMode?: CompassMode;
   profile: AlpineProfile | null;
   onSelectDestination: (dest: WorldSkiDestination) => void;
   onSelectGlobalResult: (result: GlobalMountainSearchResult) => void;
@@ -47,6 +53,7 @@ interface TopBarProps {
   onToggle3D: () => void;
   onToggleSlopeAngle: () => void;
   onToggleUnitSystem: () => void;
+  onChangeCompassMode?: (mode: CompassMode) => void;
   onOpenSos: () => void;
   onOpenAuth: () => void;
   onOpenAccount: () => void;
@@ -76,6 +83,7 @@ export function TopBar({
   is3D,
   showSlopeAngle,
   unitSystem,
+  compassMode,
   profile,
   onSelectDestination,
   onSelectGlobalResult,
@@ -83,6 +91,7 @@ export function TopBar({
   onToggle3D,
   onToggleSlopeAngle,
   onToggleUnitSystem,
+  onChangeCompassMode,
   onOpenSos,
   onOpenAuth,
   onOpenAccount,
@@ -376,6 +385,34 @@ export function TopBar({
                     {unitSystem === 'metric' ? 'Metric (m, km/h)' : 'Imperial (ft, mph)'}
                   </span>
                 </button>
+
+                {compassMode && onChangeCompassMode && (
+                  <div className="border-t border-[var(--color-border-whisper)] pt-2.5">
+                    <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                      Compass Mode
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {COMPASS_MODE_ORDER.map((mode) => {
+                        const selected = compassMode === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() => onChangeCompassMode(mode)}
+                            aria-pressed={selected}
+                            className={`min-h-[44px] rounded-xl px-1.5 text-[11px] font-semibold transition-colors duration-150 ${
+                              selected
+                                ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                                : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
+                            }`}
+                          >
+                            {COMPASS_MODE_META[mode].shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

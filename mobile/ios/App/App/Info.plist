@@ -51,5 +51,7 @@
 	<string>AlpineSync uses background GPS location to keep your mountain group updated and trigger last-lift safety alerts while your phone is in your pocket.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>AlpineSync uses your microphone for live Push-to-Talk squad walkie-talkie radio and voice messages on the mountain.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>AlpineSync uses your device compass and motion sensors for live Heading Up mountain orientation.</string>
 </dict>
 </plist>

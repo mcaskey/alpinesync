@@ -6,6 +6,11 @@ import type { AlpineMapStageProps } from '@alpinesync/core';
 import { buildWinterStyle, type BasemapMode } from './winterStyle';
 import { computeSolarPosition } from './solarPosition';
 import {
+  normalizeHeadingDeg,
+  shortestAngleDeltaDeg,
+  type CompassMode,
+} from '../lib/compassService';
+import {
   bearingToCardinal,
   computeCompassBearing,
   createOfflineElevationSampler,
@@ -36,6 +41,11 @@ export interface ExtendedAlpineMapStageProps extends AlpineMapStageProps {
   sunHourLocal?: number | null;
   pickMode?: 'origin' | 'destination' | 'meetup' | null;
   offlinePack?: OfflineMountainPack | null;
+  compassMode?: CompassMode;
+  liveHeadingDeg?: number | null;
+  upMountainBearingOverride?: number | null;
+  onMapBearingChange?: (bearingDeg: number) => void;
+  onUserManualRotate?: () => void;
   onSelectOsmFeature?: (feat: OsmInspectFeature) => void;
   onSelectSkiArea?: (area: { name: string; lng: number; lat: number }) => void;
   onPickMapLocation?: (loc: { lng: number; lat: number; elevationM: number }) => void;
@@ -306,6 +316,11 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     offlineMode = false,
     offlinePack = null,
     pickMode = null,
+    compassMode,
+    liveHeadingDeg = null,
+    upMountainBearingOverride = null,
+    onMapBearingChange,
+    onUserManualRotate,
     mapPadding,
     members,
     meetupPins,
@@ -348,6 +363,8 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   const lastStyleSigRef = useRef<string>('');
   const focusOverrideAtRef = useRef<number>(0);
   const lastFramedStepKeyRef = useRef<string | null>(null);
+  const lastEmittedBearingRef = useRef<number | null>(null);
+  const lastHeadingAppliedRef = useRef<number | null>(null);
 
   const onSelectNodeRef = useRef(onSelectNode);
   const onInspectNodeRef = useRef(onInspectNode);
@@ -359,6 +376,8 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   const onViewportNetworkChangeRef = useRef(onViewportNetworkChange);
   const onViewportPeaksChangeRef = useRef(onViewportPeaksChange);
   const onMapReadyRef = useRef(onMapReady);
+  const onMapBearingChangeRef = useRef(onMapBearingChange);
+  const onUserManualRotateRef = useRef(onUserManualRotate);
   const pickModeRef = useRef(pickMode);
   const topHudOffsetPxRef = useRef(topHudOffsetPx);
   const mapPaddingRef = useRef(mapPadding);
@@ -366,6 +385,9 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   const graphRef = useRef(graph);
   const useOnlineCartographyRef = useRef(useOnlineCartography);
   const offlinePackRef = useRef(offlinePack);
+  const compassModeRef = useRef(compassMode);
+  const liveHeadingDegRef = useRef(liveHeadingDeg);
+  const upMountainBearingOverrideRef = useRef(upMountainBearingOverride);
 
   onSelectNodeRef.current = onSelectNode;
   onInspectNodeRef.current = onInspectNode;
@@ -377,6 +399,8 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   onViewportNetworkChangeRef.current = onViewportNetworkChange;
   onViewportPeaksChangeRef.current = onViewportPeaksChange;
   onMapReadyRef.current = onMapReady;
+  onMapBearingChangeRef.current = onMapBearingChange;
+  onUserManualRotateRef.current = onUserManualRotate;
   pickModeRef.current = pickMode;
   topHudOffsetPxRef.current = topHudOffsetPx;
   mapPaddingRef.current = mapPadding;
@@ -384,6 +408,9 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   graphRef.current = graph;
   useOnlineCartographyRef.current = useOnlineCartography;
   offlinePackRef.current = offlinePack;
+  compassModeRef.current = compassMode;
+  liveHeadingDegRef.current = liveHeadingDeg;
+  upMountainBearingOverrideRef.current = upMountainBearingOverride;
 
   const resortBearing3D = useMemo(() => computeUpMountainBearing(graph), [graph]);
   const resortBearing3DRef = useRef(resortBearing3D);
@@ -1127,7 +1154,34 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     mapRef.current = map;
     lastStyleSigRef.current = `${theme}|${basemapMode}|${showSlopeAngle ? 'slope1' : 'slope0'}|${unitSystem}|${useOnlineCartography ? 'online' : `${graph.summary.id}|${offlinePack?.id ?? 'nopack'}`}`;
 
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), 'bottom-right');
+    map.addControl(
+      new maplibregl.NavigationControl({
+        visualizePitch: true,
+        showCompass: !compassModeRef.current,
+      }),
+      'bottom-right',
+    );
+
+    const syncBearing = () => {
+      if (!onMapBearingChangeRef.current) return;
+      const rounded = Math.round(normalizeHeadingDeg(map.getBearing())) % 360;
+      if (lastEmittedBearingRef.current !== rounded) {
+        lastEmittedBearingRef.current = rounded;
+        onMapBearingChangeRef.current(rounded);
+      }
+    };
+
+    map.on('rotate', syncBearing);
+    map.on('rotatestart', (e) => {
+      if (
+        (e as { originalEvent?: unknown }).originalEvent &&
+        compassModeRef.current &&
+        compassModeRef.current !== 'north-up' &&
+        compassModeRef.current !== 'free'
+      ) {
+        onUserManualRotateRef.current?.();
+      }
+    });
 
     // Silent error handler so optional online tiles never crash when offline
     map.on('error', () => {
@@ -1154,6 +1208,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
       styleReadyRef.current = true;
       attachOverlayLayers(map);
       scheduleDeclutter();
+      syncBearing();
       onMapReadyRef.current?.();
     });
 
@@ -1242,7 +1297,10 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     map.on('move', scheduleDeclutter);
     map.on('zoom', scheduleDeclutter);
     map.on('resize', scheduleDeclutter);
-    map.on('moveend', emitViewportNetwork);
+    map.on('moveend', () => {
+      syncBearing();
+      emitViewportNetwork();
+    });
     map.on('idle', emitViewportNetwork);
 
     // Unified glove-friendly hit resolution: pickMode -> OSM ski areas -> OSM runs/lifts/spots -> offline POIs/nodes/edges
@@ -1525,11 +1583,61 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     }
     map.easeTo({
       pitch: is3D ? DEFAULT_3D_PITCH : 0,
-      bearing: is3D ? resortBearing3DRef.current : 0,
+      bearing:
+        compassModeRef.current === 'north-up'
+          ? 0
+          : is3D
+            ? (upMountainBearingOverrideRef.current ?? resortBearing3DRef.current)
+            : 0,
       duration: 600,
       essential: true,
     });
   }, [is3D]);
+
+  // Apply Compass Mode bearing & rotation locks
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !compassMode) return;
+
+    if (compassMode === 'north-up') {
+      map.dragRotate.disable();
+      map.touchZoomRotate.disableRotation();
+      lastHeadingAppliedRef.current = null;
+      map.easeTo({ bearing: 0, duration: 420, essential: true });
+      return;
+    }
+
+    map.dragRotate.enable();
+    map.touchZoomRotate.enableRotation();
+
+    if (compassMode === 'up-mountain') {
+      lastHeadingAppliedRef.current = null;
+      const targetBearing = upMountainBearingOverride ?? resortBearing3D;
+      map.easeTo({ bearing: targetBearing, duration: 500, essential: true });
+    } else if (compassMode === 'heading-up') {
+      const heading = liveHeadingDegRef.current;
+      if (typeof heading === 'number' && Number.isFinite(heading)) {
+        lastHeadingAppliedRef.current = heading;
+        map.easeTo({ bearing: heading, duration: 360, essential: true });
+      }
+    }
+  }, [compassMode, upMountainBearingOverride, resortBearing3D]);
+
+  // Live Heading Up tracking when sensor/GPS/route bearing updates
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || compassMode !== 'heading-up') return;
+    if (typeof liveHeadingDeg !== 'number' || !Number.isFinite(liveHeadingDeg)) return;
+
+    if (
+      lastHeadingAppliedRef.current !== null &&
+      Math.abs(shortestAngleDeltaDeg(lastHeadingAppliedRef.current, liveHeadingDeg)) < 1.5
+    ) {
+      return;
+    }
+    lastHeadingAppliedRef.current = liveHeadingDeg;
+    map.easeTo({ bearing: liveHeadingDeg, duration: 220, essential: true });
+  }, [compassMode, liveHeadingDeg]);
 
   // FlyTo explicit focusTarget
   useEffect(() => {
