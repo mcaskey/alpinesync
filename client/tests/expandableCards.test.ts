@@ -30,8 +30,9 @@ describe('sheetDetents', () => {
     const expandedCls = getSheetContainerClasses('expanded');
 
     expect(compactCls).toContain('max-h-[84px]');
-    expect(defaultCls).toContain('max-h-[46vh]');
-    expect(expandedCls).toContain('max-h-[82vh]');
+    expect(compactCls).toContain('bottom-[var(--dock-clearance)]');
+    expect(defaultCls).toContain('min(46dvh,calc(100dvh-var(--hud-top-clearance)-var(--dock-clearance)-0.5rem))');
+    expect(expandedCls).toContain('max-h-[calc(100dvh-var(--hud-top-clearance)-var(--dock-clearance)-0.5rem)]');
     expect(expandedCls).toContain('lg:w-[460px]');
 
     expect(computeSheetMapPadding(true, true, false, 'compact').left).toBe(24);

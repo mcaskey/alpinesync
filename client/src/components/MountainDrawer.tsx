@@ -12,6 +12,7 @@ import {
   Pause,
   Play,
   Radio,
+  ShieldAlert,
   Smartphone,
   Square,
   Trash2,
@@ -123,6 +124,12 @@ interface MountainDrawerProps {
   savingOfflinePack?: boolean;
   renderProfile?: RenderQualityProfile;
   sheetSize?: SheetSize;
+  autoSafetyArmedCount?: number;
+  crashDetectionEnabled?: boolean;
+  lastLiftGuardEnabled?: boolean;
+  onToggleCrashDetection?: () => void;
+  onToggleLastLiftGuard?: () => void;
+  onOpenAutoSafety?: () => void;
   onChangeSheetSize?: (next: SheetSize) => void;
   onChangeRenderProfile?: (profile: RenderQualityProfile) => void;
   onClose: () => void;
@@ -153,6 +160,12 @@ export function MountainDrawer({
   savingOfflinePack = false,
   renderProfile = 'auto',
   sheetSize = 'default',
+  autoSafetyArmedCount = 5,
+  crashDetectionEnabled = true,
+  lastLiftGuardEnabled = true,
+  onToggleCrashDetection,
+  onToggleLastLiftGuard,
+  onOpenAutoSafety,
   onChangeSheetSize,
   onChangeRenderProfile,
   onClose,
@@ -1567,6 +1580,76 @@ export function MountainDrawer({
               </div>
             )}
           </div>
+
+          {onOpenAutoSafety && (
+            <div
+              data-testid="mountain-auto-safety-card"
+              className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldAlert className="h-4 w-4 text-[#B91C1C]" />
+                  <div>
+                    <div className="text-xs font-bold text-[var(--color-ink-primary)]">
+                      Automatic Safety Guards
+                    </div>
+                    <div className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                      {autoSafetyArmedCount}/5 guards armed (Fall, Last-Lift, Battery, Squad)
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenAutoSafety}
+                  className="min-h-[44px] rounded-xl bg-[var(--color-bg-elevated)] px-3 text-xs font-semibold text-[var(--color-ink-primary)]"
+                >
+                  Configure &amp; Test
+                </button>
+              </div>
+              <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                {onToggleCrashDetection && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={crashDetectionEnabled}
+                    onClick={onToggleCrashDetection}
+                    className="flex min-h-[44px] items-center justify-between rounded-xl bg-[var(--color-bg-elevated)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
+                  >
+                    <span>Fall Detect</span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        crashDetectionEnabled
+                          ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                          : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-muted)]'
+                      }`}
+                    >
+                      {crashDetectionEnabled ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                )}
+                {onToggleLastLiftGuard && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={lastLiftGuardEnabled}
+                    onClick={onToggleLastLiftGuard}
+                    className="flex min-h-[44px] items-center justify-between rounded-xl bg-[var(--color-bg-elevated)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
+                  >
+                    <span>Last-Lift</span>
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        lastLiftGuardEnabled
+                          ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                          : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-muted)]'
+                      }`}
+                    >
+                      {lastLiftGuardEnabled ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           <button
             type="button"

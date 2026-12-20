@@ -20,6 +20,8 @@
 :root {
   color-scheme: light dark;
   --target-size: 48px;
+  --hud-top-clearance: calc(4.75rem + max(0.5rem, env(safe-area-inset-top, 0px)));
+  --dock-clearance: calc(4.5rem + max(0.5rem, env(safe-area-inset-bottom, 0px)));
 
   /* Daylight Glare Mode (Default) */
   --color-bg-canvas: #F4F5F7;
@@ -56,6 +58,11 @@
   --color-control-selected-fg: #101418;
   --color-action-primary-bg: #4A8FE7;
   --color-action-primary-fg: #0F1318;
+}
+
+html {
+  scroll-padding-top: var(--hud-top-clearance);
+  scroll-padding-bottom: var(--dock-clearance);
 }
 
 html,
@@ -109,13 +116,14 @@ dialog:modal {
 }
 
 dialog::backdrop {
+  overflow: hidden;
   overscroll-behavior: contain;
   background-color: oklch(0 0 0 / 0.55);
   backdrop-filter: blur(4px);
 }
 
 .maplibregl-ctrl-bottom-right {
-  bottom: calc(4.65rem + env(safe-area-inset-bottom)) !important;
+  bottom: var(--dock-clearance) !important;
   right: 0.5rem !important;
   z-index: 15;
 }
@@ -125,9 +133,21 @@ dialog::backdrop {
 }
 
 @media (min-width: 768px) {
+  :root {
+    --hud-top-clearance: 4.85rem;
+    --dock-clearance: calc(4.5rem + max(0.75rem, env(safe-area-inset-bottom, 0px)));
+  }
+
   .maplibregl-ctrl-bottom-right {
     bottom: 0.85rem !important;
     right: 0.85rem !important;
+  }
+}
+
+@media (max-width: 1023px) {
+  [data-mobile-overlay="true"] .maplibregl-ctrl-bottom-right {
+    opacity: 0;
+    pointer-events: none;
   }
 }
 

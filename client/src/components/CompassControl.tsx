@@ -20,6 +20,7 @@ interface CompassControlProps {
   gpsStatus?: UserLocationStatus;
   isFollowingGps?: boolean;
   open: boolean;
+  hiddenOnMobile?: boolean;
   onToggleOpen: () => void;
   onCycleMode: () => void;
   onSelectMode: (mode: CompassMode) => void;
@@ -44,6 +45,7 @@ export function CompassControl({
   gpsStatus = 'idle',
   isFollowingGps = false,
   open,
+  hiddenOnMobile = false,
   onToggleOpen,
   onCycleMode,
   onSelectMode,
@@ -62,7 +64,11 @@ export function CompassControl({
     compassMode === 'free' ? `${readout.degrees}°` : activeMeta.badge;
 
   return (
-    <div className="pointer-events-auto fixed right-2 bottom-[calc(10.5rem+env(safe-area-inset-bottom))] z-20 flex flex-col items-end md:right-[0.85rem] md:bottom-[6.75rem]">
+    <div
+      className={`pointer-events-auto fixed right-2 bottom-[calc(var(--dock-clearance)+5.9rem)] z-20 flex-col items-end md:right-[0.85rem] md:bottom-[6.75rem] ${
+        hiddenOnMobile ? 'hidden lg:flex' : 'flex'
+      }`}
+    >
       {open && (
         <section
           aria-label="Compass modes and dial"

@@ -68,7 +68,7 @@ export function AlpineLegendBar({
       ) : (
         <section
           aria-label="Trail key and sun aspect"
-          className="w-[310px] rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-lg backdrop-blur-md"
+          className="w-[260px] rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-lg backdrop-blur-md xl:w-[310px]"
         >
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">

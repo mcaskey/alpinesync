@@ -30,7 +30,7 @@ export function WalkieTalkieBar({
     <div
       role="region"
       aria-label="Squad walkie-talkie radio"
-      className="pointer-events-auto fixed bottom-[4.55rem] left-2 right-14 z-20 flex max-w-[320px] items-center gap-2 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 p-1.5 shadow-lg backdrop-blur-md lg:bottom-16 lg:left-4 lg:right-auto"
+      className="pointer-events-auto fixed bottom-[var(--dock-clearance)] left-2 right-[3.75rem] z-20 flex max-w-[300px] items-center gap-2 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 p-1.5 shadow-lg backdrop-blur-md lg:bottom-4 lg:left-4 lg:right-auto lg:w-[260px] lg:max-w-[260px]"
     >
       <button
         type="button"

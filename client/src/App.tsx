@@ -17,12 +17,14 @@ import { MeetupToast } from './components/MeetupToast';
 import type { RoutePointSelection } from './components/RouteDrawer';
 import { TopBar, type ActiveMountainInfo, type BasemapMode } from './components/TopBar';
 import { TurnByTurnBanner } from './components/TurnByTurnBanner';
+import { useAutoEmergency } from './hooks/useAutoEmergency';
 import { useDeviceCompass } from './hooks/useDeviceCompass';
 import { useSquadRealtime } from './hooks/useSquadRealtime';
 import { useUserLocation } from './hooks/useUserLocation';
 import { useVoiceGuidance } from './hooks/useVoiceGuidance';
 import { useWalkieTalkie } from './hooks/useWalkieTalkie';
 import { createShareSession } from './lib/api';
+import { findNearestOsmTrailName } from './lib/emergencyEngine';
 import {
   restoreSession,
   syncOAuthSession,
@@ -126,6 +128,16 @@ const TweaksBar = lazy(() =>
 );
 const WalkieTalkieBar = lazy(() =>
   import('./components/WalkieTalkieBar').then((m) => ({ default: m.WalkieTalkieBar })),
+);
+const AutoEmergencyBannerCard = lazy(() =>
+  import('./components/AutoEmergencyBanner').then((m) => ({
+    default: m.AutoEmergencyBannerCard,
+  })),
+);
+const AutoEmergencyOverlay = lazy(() =>
+  import('./components/AutoEmergencyBanner').then((m) => ({
+    default: m.AutoEmergencyOverlay,
+  })),
 );
 
 const PENDING_REFERRAL_KEY = 'alpinesync:pending_referral';
@@ -256,6 +268,7 @@ function MainExperience() {
     typeof window !== 'undefined' && /^\/downloads?\/?$/i.test(window.location.pathname),
   );
   const [sosOpen, setSosOpen] = useState(false);
+  const [sosSafetyFocusOpen, setSosSafetyFocusOpen] = useState(false);
   const [sosPayload, setSosPayload] = useState<SosPayload | null>(null);
 
   useEffect(() => {
@@ -364,6 +377,7 @@ function MainExperience() {
   const handleSelectTab = useCallback((nextTab: NavTab) => {
     setActiveTab(nextTab);
     setSheetSize('default');
+    setCompassPanelOpen(false);
   }, []);
 
   // Squad Realtime & Walkie-Talkie PTT
@@ -492,12 +506,16 @@ function MainExperience() {
   const [dismissedPinId, setDismissedPinId] = useState<string | null>(null);
   const [unreadGroupCount, setUnreadGroupCount] = useState(0);
   const lastSeenMsgCountRef = useRef<number>(0);
+  const backSafetyActionRef = useRef<(() => boolean) | null>(null);
 
   // Native App Lifecycle, Android Back Button & alpinesync:// Deep Links
   useEffect(() => {
     return subscribeNativeAppLifecycle({
       onStateChange: setIsAppActive,
       onBackButton: () => {
+        if (backSafetyActionRef.current?.()) {
+          return;
+        }
         if (sosOpen) {
           setSosOpen(false);
           return;
@@ -1112,24 +1130,75 @@ function MainExperience() {
     return () => window.clearInterval(timer);
   }, [isTourPlaying, activeRoute]);
 
-  const handleOpenSos = () => {
-    hapticNotification('warning');
-    const lng = userPosition?.lng ?? activeMountain.center[0];
-    const lat = userPosition?.lat ?? activeMountain.center[1];
-    const elev = userPosition?.elevationM ?? activeMountain.baseElevationM;
-    const payload = buildSosPayload(null, lng, lat, elev, {
-      countryCode: activeMountain.countryCode,
-      stationName: activeMountain.name,
-    });
-    setSosPayload({ ...payload, resortName: activeMountain.name });
-    setSosOpen(true);
-  };
-
   const handleChangeRenderProfile = useCallback((next: RenderQualityProfile) => {
     hapticSelection();
     setRenderProfile(next);
     saveRenderProfile(next);
   }, []);
+
+  const autoEmergency = useAutoEmergency({
+    activeMountain,
+    userPosition,
+    osmGraph,
+    squadGroupState: squad.groupState,
+    selfUserId: session?.profile.id ?? null,
+    hasActiveSquad: Boolean(session && squad.activeGroupId),
+    renderProfile,
+    onChangeRenderProfile: handleChangeRenderProfile,
+    onOpenSosWithPayload: (payload) => {
+      setSosPayload(payload);
+      setSosSafetyFocusOpen(false);
+      setSosOpen(true);
+    },
+    onShareSosPinToSquad: (payload) => {
+      if (!squad.activeGroupId) return;
+      void squad.sendPinMessage({
+        label: `SOS: ${payload.resortName}`,
+        lat: payload.lat,
+        lng: payload.lng,
+        elev: payload.elevationM,
+        note: `Automatic SOS check-in expired: ${payload.formattedCoords}`,
+      });
+    },
+    onShareLowBatteryPinToSquad: (lat, lng, elev, levelPct) => {
+      if (!squad.activeGroupId) return;
+      void squad.sendPinMessage({
+        label: `Low Battery (${levelPct}%): ${activeMountain.name}`,
+        lat,
+        lng,
+        elev,
+        note: 'Automated last-known position beacon before power reserve.',
+      });
+    },
+  });
+
+  backSafetyActionRef.current = () => {
+    if (autoEmergency.strobeActive) {
+      autoEmergency.stopStrobe();
+      return true;
+    }
+    if (autoEmergency.activeCheckIn) {
+      autoEmergency.acknowledgeOk();
+      return true;
+    }
+    return false;
+  };
+
+  const handleOpenSos = (focusSafety = false) => {
+    hapticNotification('warning');
+    const lng = userPosition?.lng ?? activeMountain.center[0];
+    const lat = userPosition?.lat ?? activeMountain.center[1];
+    const elev = userPosition?.elevationM ?? activeMountain.baseElevationM;
+    const nearestTrailName = findNearestOsmTrailName(osmGraph, lng, lat);
+    const payload = buildSosPayload(null, lng, lat, elev, {
+      countryCode: activeMountain.countryCode,
+      stationName: activeMountain.name,
+      nearestTrailName,
+    });
+    setSosPayload({ ...payload, resortName: activeMountain.name });
+    setSosSafetyFocusOpen(focusSafety);
+    setSosOpen(true);
+  };
 
   const selectedMember = useMemo(
     () => mapMembers.find((m) => m.id === selectedMemberId) ?? null,
@@ -1158,8 +1227,17 @@ function MainExperience() {
     [isDesktopViewport, activeTab, selectedOsmFeature, selectedMember, sheetSize],
   );
 
+  const hasInspectCard = Boolean(
+    selectedOsmFeature || selectedMember || selectedMeetupPin,
+  );
+  const hasMobileOverlay =
+    (activeTab !== 'map' && sheetSize !== 'compact') || hasInspectCard;
+
   return (
-    <main className="relative h-full w-full overflow-hidden bg-[var(--color-bg-canvas)]">
+    <main
+      data-mobile-overlay={hasMobileOverlay ? 'true' : undefined}
+      className="relative h-full w-full overflow-hidden bg-[var(--color-bg-canvas)]"
+    >
       {/* Full-Bleed Planet-Wide 3D OpenSkiMap Stage */}
       <div className="absolute inset-0">
         <AlpineMapStage
@@ -1209,6 +1287,7 @@ function MainExperience() {
             setSelectedOsmFeature(feat);
             setSelectedMemberId(null);
             setSelectedMeetupPinId(null);
+            setCompassPanelOpen(false);
           }}
           onSelectSkiArea={handleSelectSkiArea}
           onPickMapLocation={handlePickMapLocation}
@@ -1218,6 +1297,7 @@ function MainExperience() {
             setSelectedMemberId(memberId);
             setSelectedOsmFeature(null);
             setSelectedMeetupPinId(null);
+            setCompassPanelOpen(false);
           }}
         />
       </div>
@@ -1233,6 +1313,12 @@ function MainExperience() {
         showSquadAutoRoutes={showSquadAutoRoutes}
         showSquadHeatmap={showSquadHeatmap}
         profile={session?.profile ?? null}
+        emergencyActive={Boolean(
+          autoEmergency.activeCheckIn ||
+            autoEmergency.whistleActive ||
+            autoEmergency.strobeActive ||
+            autoEmergency.bannerAlert?.severity === 'urgent',
+        )}
         searchOpenExternal={searchTrigger}
         onSelectDestination={handleSelectDestination}
         onSelectGlobalResult={handleSelectGlobalResult}
@@ -1243,7 +1329,7 @@ function MainExperience() {
         onChangeCompassMode={handleSelectCompassMode}
         onToggleSquadAutoRoutes={handleToggleSquadAutoRoutes}
         onToggleSquadHeatmap={handleToggleSquadHeatmap}
-        onOpenSos={handleOpenSos}
+        onOpenSos={() => handleOpenSos(false)}
         onOpenAuth={() => setAuthDialogOpen(true)}
         onOpenAccount={() => setAccountModalOpen(true)}
       />
@@ -1258,6 +1344,7 @@ function MainExperience() {
         gpsStatus={userLocation.status}
         isFollowingGps={userLocation.following}
         open={compassPanelOpen}
+        hiddenOnMobile={hasMobileOverlay}
         onToggleOpen={() => setCompassPanelOpen((v) => !v)}
         onCycleMode={() => {
           hapticSelection();
@@ -1294,8 +1381,43 @@ function MainExperience() {
         onChangeSunHour={setSunHourLocal}
       />
 
-      {/* Active Route Turn-By-Turn Banner + Live Meetup Toast */}
-      <div className="pointer-events-none fixed inset-x-2 top-[4.5rem] z-20 flex flex-col gap-2 lg:inset-x-auto lg:right-4 lg:w-[372px]">
+      {/* Active Safety Alert + Turn-By-Turn Banner + Live Meetup Toast */}
+      <div className="pointer-events-none fixed inset-x-2 top-[var(--hud-top-clearance)] z-20 flex flex-col gap-2 lg:inset-x-auto lg:right-4 lg:w-[372px]">
+        {autoEmergency.bannerAlert && (
+          <Suspense fallback={null}>
+            <AutoEmergencyBannerCard
+              alert={autoEmergency.bannerAlert}
+              onAction={(alert) => {
+                if (alert.kind === 'teammate_sos' && alert.coords) {
+                  setDestinationPoint({
+                    label: alert.memberName ? `SOS: ${alert.memberName}` : 'Teammate SOS',
+                    lngLat: alert.coords,
+                    elevationM: alert.elevationM,
+                  });
+                  setFocusTarget({ lng: alert.coords[0], lat: alert.coords[1], zoom: 15.2 });
+                  setActiveTab('route');
+                  return;
+                }
+                if (alert.kind === 'stale_teammate' && alert.coords) {
+                  setFocusTarget({ lng: alert.coords[0], lat: alert.coords[1], zoom: 15 });
+                  return;
+                }
+                if (alert.kind === 'last_lift') {
+                  setDestinationPoint({
+                    label: `${activeMountain.name} Base`,
+                    lngLat: activeMountain.center,
+                    elevationM: activeMountain.baseElevationM,
+                  });
+                  setActiveTab('route');
+                  return;
+                }
+                handleOpenSos(false);
+              }}
+              onDismiss={autoEmergency.dismissBannerAlert}
+            />
+          </Suspense>
+        )}
+
         {activeRoute && (
           <TurnByTurnBanner
             route={activeRoute}
@@ -1303,7 +1425,12 @@ function MainExperience() {
             unitSystem={unitSystem}
             voiceEnabled={voice.enabled}
             isTourPlaying={isTourPlaying}
-            compact={!isDesktopViewport && (Boolean(selectedOsmFeature) || activeTab !== 'map')}
+            compact={
+              !isDesktopViewport &&
+              (Boolean(selectedOsmFeature) ||
+                activeTab !== 'map' ||
+                Boolean(autoEmergency.bannerAlert))
+            }
             onPrevStep={() => setActiveStepIndex((i) => Math.max(0, i - 1))}
             onNextStep={() =>
               setActiveStepIndex((i) => Math.min(activeRoute.steps.length - 1, i + 1))
@@ -1318,7 +1445,7 @@ function MainExperience() {
           />
         )}
 
-        {latestMeetupPin && activeTab === 'map' && (
+        {latestMeetupPin && activeTab === 'map' && !autoEmergency.bannerAlert && (
           <MeetupToast
             pin={latestMeetupPin}
             unitSystem={unitSystem}
@@ -1564,6 +1691,20 @@ function MainExperience() {
             canSaveOfflinePack={osmGraph.edges.length > 0}
             savingOfflinePack={savingOfflinePack}
             renderProfile={renderProfile}
+            autoSafetyArmedCount={autoEmergency.armedCount}
+            crashDetectionEnabled={autoEmergency.settings.crashDetection}
+            lastLiftGuardEnabled={autoEmergency.settings.lastLiftGuard}
+            onToggleCrashDetection={() =>
+              autoEmergency.updateSettings({
+                crashDetection: !autoEmergency.settings.crashDetection,
+              })
+            }
+            onToggleLastLiftGuard={() =>
+              autoEmergency.updateSettings({
+                lastLiftGuard: !autoEmergency.settings.lastLiftGuard,
+              })
+            }
+            onOpenAutoSafety={() => handleOpenSos(true)}
             onChangeRenderProfile={handleChangeRenderProfile}
             onClose={() => setActiveTab('map')}
             onToggleUnits={handleToggleUnits}
@@ -1647,7 +1788,14 @@ function MainExperience() {
         )}
 
         {/* Floating Walkie-Talkie PTT Pill (bottom-left when radio tuned on & on Map) */}
-        {Boolean(session && squad.activeGroupId && walkie.radioEnabled && activeTab === 'map') && (
+        {Boolean(
+          session &&
+            squad.activeGroupId &&
+            walkie.radioEnabled &&
+            activeTab === 'map' &&
+            !hasInspectCard &&
+            !autoEmergency.activeCheckIn,
+        ) && (
           <WalkieTalkieBar
             visible
             squadName={squad.groupState?.group.name}
@@ -1735,6 +1883,16 @@ function MainExperience() {
             countryCode={activeMountain.countryCode}
             emergencyContact={session?.profile.emergency_contact}
             hasActiveSquad={Boolean(session && squad.activeGroupId)}
+            autoSafetySettings={autoEmergency.settings}
+            onUpdateAutoSafety={autoEmergency.updateSettings}
+            motionPermission={autoEmergency.motionPermission}
+            onRequestMotionAccess={() => void autoEmergency.requestMotionAccess()}
+            batteryState={autoEmergency.batteryState}
+            whistleActive={autoEmergency.whistleActive}
+            onToggleWhistle={autoEmergency.toggleWhistle}
+            onActivateStrobe={autoEmergency.toggleStrobe}
+            onTriggerTestFallCheckIn={autoEmergency.triggerTestFallCheckIn}
+            initialShowSafetySettings={sosSafetyFocusOpen}
             onShareToSquad={() => {
               if (!sosPayload || !squad.activeGroupId) return;
               void squad.sendPinMessage({
@@ -1745,7 +1903,32 @@ function MainExperience() {
                 note: `Emergency coordinates: ${sosPayload.formattedCoords}`,
               });
             }}
-            onClose={() => setSosOpen(false)}
+            onClose={() => {
+              setSosOpen(false);
+              setSosSafetyFocusOpen(false);
+            }}
+          />
+        )}
+
+        {(autoEmergency.activeCheckIn ||
+          autoEmergency.strobeActive ||
+          autoEmergency.testCompletedNotice) && (
+          <AutoEmergencyOverlay
+            activeCheckIn={autoEmergency.activeCheckIn}
+            strobeActive={autoEmergency.strobeActive}
+            testCompletedNotice={autoEmergency.testCompletedNotice}
+            resortName={activeMountain.name}
+            coords={{
+              lat: userPosition?.lat ?? activeMountain.center[1],
+              lng: userPosition?.lng ?? activeMountain.center[0],
+              elevationM: userPosition?.elevationM ?? activeMountain.baseElevationM,
+            }}
+            unitSystem={unitSystem}
+            onAcknowledgeOk={autoEmergency.acknowledgeOk}
+            onSnoozeImmobility={autoEmergency.snoozeImmobility}
+            onEscalateNow={autoEmergency.escalateNow}
+            onStopStrobe={autoEmergency.stopStrobe}
+            onClearTestNotice={autoEmergency.clearTestCompletedNotice}
           />
         )}
 

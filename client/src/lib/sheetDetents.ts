@@ -26,16 +26,19 @@ export function getSheetContainerClasses(
   variant: 'standard' | 'tall' = 'standard',
 ): string {
   const base =
-    'alpine-contain-panel pointer-events-auto fixed inset-x-2 bottom-[4.55rem] z-30 mx-auto max-w-lg rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 shadow-xl backdrop-blur-md transition-[max-height,width] duration-200 ease-out lg:inset-x-auto lg:left-4 lg:top-[4.5rem] lg:mx-0';
+    'alpine-contain-panel pointer-events-auto fixed inset-x-2 bottom-[var(--dock-clearance)] z-30 mx-auto max-w-lg rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 shadow-xl backdrop-blur-md transition-[max-height,width] duration-200 ease-out lg:inset-x-auto lg:left-4 lg:top-[var(--hud-top-clearance)] lg:mx-0';
 
   if (size === 'compact') {
     return `${base} max-h-[84px] overflow-hidden px-3.5 py-2 lg:bottom-auto lg:w-[372px]`;
   }
   if (size === 'expanded') {
-    return `${base} max-h-[82vh] overflow-y-auto px-3.5 pb-3.5 pt-2 lg:bottom-[4.75rem] lg:max-h-none lg:w-[460px]`;
+    return `${base} max-h-[calc(100dvh-var(--hud-top-clearance)-var(--dock-clearance)-0.5rem)] overflow-y-auto px-3.5 pb-3.5 pt-2 lg:bottom-[var(--dock-clearance)] lg:max-h-none lg:w-[460px]`;
   }
-  const defaultMaxH = variant === 'tall' ? 'max-h-[48vh]' : 'max-h-[46vh]';
-  return `${base} ${defaultMaxH} overflow-y-auto px-3.5 pb-3.5 pt-2 lg:bottom-[4.75rem] lg:max-h-none lg:w-[372px]`;
+  const defaultMaxH =
+    variant === 'tall'
+      ? 'max-h-[min(48dvh,calc(100dvh-var(--hud-top-clearance)-var(--dock-clearance)-0.5rem))]'
+      : 'max-h-[min(46dvh,calc(100dvh-var(--hud-top-clearance)-var(--dock-clearance)-0.5rem))]';
+  return `${base} ${defaultMaxH} overflow-y-auto px-3.5 pb-3.5 pt-2 lg:bottom-[var(--dock-clearance)] lg:max-h-none lg:w-[372px]`;
 }
 
 export function computeSheetMapPadding(

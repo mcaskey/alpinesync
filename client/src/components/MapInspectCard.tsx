@@ -37,7 +37,7 @@ interface MapInspectCardProps {
 }
 
 const CARD_SHELL_CLASS =
-  'alpine-contain-panel pointer-events-auto fixed inset-x-2 bottom-[4.55rem] z-20 mx-auto max-w-md rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 p-3 shadow-md backdrop-blur-md transition-[max-height] duration-200 lg:inset-x-auto lg:bottom-[4.75rem] lg:left-4 lg:mx-0 lg:w-[372px]';
+  'alpine-contain-panel pointer-events-auto fixed inset-x-2 bottom-[var(--dock-clearance)] z-20 mx-auto max-h-[calc(100dvh-var(--hud-top-clearance)-var(--dock-clearance)-0.5rem)] max-w-md overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 p-3 shadow-md backdrop-blur-md transition-[max-height] duration-200 lg:inset-x-auto lg:bottom-[var(--dock-clearance)] lg:left-4 lg:mx-0 lg:w-[372px]';
 
 function mapOsmDifficulty(diff?: string): PisteDifficulty | undefined {
   if (!diff) return undefined;

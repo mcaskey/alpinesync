@@ -49,6 +49,7 @@ interface TopBarProps {
   showSquadAutoRoutes?: boolean;
   showSquadHeatmap?: boolean;
   profile: AlpineProfile | null;
+  emergencyActive?: boolean;
   onSelectDestination: (dest: WorldSkiDestination) => void;
   onSelectGlobalResult: (result: GlobalMountainSearchResult) => void;
   onChangeBasemapMode: (mode: BasemapMode) => void;
@@ -91,6 +92,7 @@ export function TopBar({
   showSquadAutoRoutes = false,
   showSquadHeatmap = false,
   profile,
+  emergencyActive = false,
   onSelectDestination,
   onSelectGlobalResult,
   onChangeBasemapMode,
@@ -287,9 +289,15 @@ export function TopBar({
             type="button"
             onClick={onOpenSos}
             aria-label="Emergency SOS"
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-1.5 font-[var(--font-display)] text-xs font-bold tracking-wider text-[var(--color-ink-primary)] transition-colors duration-150 hover:bg-[var(--color-bg-canvas)] md:min-h-[46px] md:px-3"
+            className={`flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-xl border px-1.5 font-[var(--font-display)] text-xs font-bold tracking-wider transition-colors duration-150 md:min-h-[46px] md:px-3 ${
+              emergencyActive
+                ? 'border-[#B91C1C] bg-[#B91C1C] text-white hover:opacity-90'
+                : 'border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-canvas)]'
+            }`}
           >
-            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#B91C1C]" />
+            <ShieldAlert
+              className={`h-3.5 w-3.5 shrink-0 ${emergencyActive ? 'text-white' : 'text-[#B91C1C]'}`}
+            />
             <span className="hidden min-[360px]:inline">SOS</span>
           </button>
 
@@ -322,7 +330,7 @@ export function TopBar({
 
           {/* Layers Popover */}
           {layersOpen && (
-            <div className="absolute right-0 top-full z-40 mt-2 w-[min(92vw,300px)] rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-3 shadow-xl">
+            <div className="absolute right-0 top-full z-40 mt-2 max-h-[calc(100dvh-var(--hud-top-clearance)-var(--dock-clearance))] w-[min(92vw,300px)] overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-3 shadow-xl">
               <div className="mb-2 flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
                   Basemap &amp; Layers
@@ -473,7 +481,7 @@ export function TopBar({
 
       {/* Global Search & 6-Continent Destination Popover */}
       {searchOpen && (
-        <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-3 shadow-xl">
+        <div className="pointer-events-auto max-h-[calc(100dvh-var(--hud-top-clearance)-var(--dock-clearance))] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-3 shadow-xl">
           <div className="flex items-center gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2">
               <Search className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
