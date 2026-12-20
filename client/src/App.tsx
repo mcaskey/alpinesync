@@ -13,6 +13,7 @@ import type { AddAttractionSaveInput } from './components/AddAttractionDialog';
 import { AlpineLegendBar } from './components/AlpineLegendBar';
 import { BottomDock, type NavTab } from './components/BottomDock';
 import { CompassControl } from './components/CompassControl';
+import { CopilotLauncherButton } from './components/CopilotLauncherButton';
 import type { BeforeInstallPromptEvent } from './components/DownloadAppsDialog';
 import { MeetupToast } from './components/MeetupToast';
 import type { RoutePointSelection } from './components/RouteDrawer';
@@ -26,8 +27,13 @@ import { useSquadRealtime } from './hooks/useSquadRealtime';
 import { useUserLocation } from './hooks/useUserLocation';
 import { useVoiceGuidance } from './hooks/useVoiceGuidance';
 import { useWalkieTalkie } from './hooks/useWalkieTalkie';
+import { useAlpineCopilot } from './hooks/useAlpineCopilot';
 import { createShareSession } from './lib/api';
 import { type MountainAttraction } from './lib/communityService';
+import type {
+  CopilotAction as CopilotToolAction,
+  CopilotContextSnapshot,
+} from './lib/copilotTools';
 import { findNearestOsmTrailName } from './lib/emergencyEngine';
 import { rankPotentialPowderRuns, type AttractionMapItem } from './lib/powderEngine';
 import {
@@ -68,6 +74,7 @@ import {
   type MountainWeatherReport,
 } from './lib/openMeteoService';
 import {
+  searchGlobalMountains,
   WORLD_SKI_DESTINATIONS,
   type GlobalMountainSearchResult,
   type WorldSkiDestination,
@@ -147,6 +154,11 @@ const AutoEmergencyOverlay = lazy(() =>
 const AddAttractionDialog = lazy(() =>
   import('./components/AddAttractionDialog').then((m) => ({
     default: m.AddAttractionDialog,
+  })),
+);
+const AlpineCopilotPanel = lazy(() =>
+  import('./components/AlpineCopilotPanel').then((m) => ({
+    default: m.AlpineCopilotPanel,
   })),
 );
 
@@ -390,6 +402,9 @@ function MainExperience() {
     setActiveTab(nextTab);
     setSheetSize('default');
     setCompassPanelOpen(false);
+    if (nextTab !== 'map') {
+      setCopilotOpen(false);
+    }
   }, []);
 
   // Squad Realtime & Walkie-Talkie PTT
@@ -538,6 +553,11 @@ function MainExperience() {
       return true;
     }
   });
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  const [copilotAutoStartVoice, setCopilotAutoStartVoice] = useState(false);
+  const [copilotSheetSize, setCopilotSheetSize] = useState<SheetSize>('default');
+  const pendingCopilotRouteRef = useRef(false);
+
   const [mountainWeather, setMountainWeather] = useState<MountainWeatherReport | null>(null);
   const [dismissedPinId, setDismissedPinId] = useState<string | null>(null);
   const [unreadGroupCount, setUnreadGroupCount] = useState(0);
@@ -1671,6 +1691,309 @@ function MainExperience() {
   );
   const hasMobileOverlay =
     (activeTab !== 'map' && sheetSize !== 'compact') || hasInspectCard;
+  const walkieBarVisible = Boolean(
+    session &&
+      squad.activeGroupId &&
+      walkie.radioEnabled &&
+      activeTab === 'map' &&
+      !hasInspectCard &&
+      !autoEmergency.activeCheckIn,
+  );
+
+  useEffect(() => {
+    if (!pendingCopilotRouteRef.current || !destinationPoint) return;
+    pendingCopilotRouteRef.current = false;
+    if (osmGraph.edges.length > 0) {
+      handleCalculateRoute();
+    } else {
+      setCopilotOpen(false);
+      setActiveTab('route');
+    }
+  }, [destinationPoint, osmGraph.edges.length, handleCalculateRoute]);
+
+  const copilotContext = useMemo<CopilotContextSnapshot | null>(() => {
+    if (!copilotOpen) return null;
+    return {
+      activeMountain: {
+        id: activeMountain.id,
+        name: activeMountain.name,
+        center: activeMountain.center,
+        baseElevationM: activeMountain.baseElevationM,
+        summitElevationM: activeMountain.summitElevationM,
+      },
+      weather: mountainWeather
+        ? {
+            snowfall24hCm: mountainWeather.snowfall24hCm,
+            snowfall7dCm: mountainWeather.snowfall7dCm,
+            summitTempC: mountainWeather.summit.temperatureC,
+            baseTempC: mountainWeather.base.temperatureC,
+            windSpeedKmh: mountainWeather.summit.windSpeedKmh,
+            windDirectionDeg: mountainWeather.summit.windDirectionDeg,
+            freezingLevelM: mountainWeather.freezingLevelM,
+            condition: mountainWeather.summit.condition,
+          }
+        : null,
+      activeLayers: {
+        showPowderRuns,
+        showAvalancheLayers: showSlopeAngle,
+        showAttractions,
+        is3D,
+        basemapMode,
+        compassMode,
+        squadHeatmap: showSquadHeatmap,
+        autoRoutes: showSquadAutoRoutes,
+      },
+      powderRuns: powderRuns.slice(0, 12).map((r) => ({
+        edgeId: r.edgeId,
+        name: r.name,
+        difficulty: String(r.difficulty),
+        score: r.score,
+        tier: r.tier,
+        aspectCardinal: r.aspectCardinal,
+        slopeDeg: r.slopeDeg,
+        topElevationM: r.topElevationM,
+        center: r.center,
+        reasons: r.reasons,
+      })),
+      localFeatures: localMountainFeatures.slice(0, 60).map((f) => ({
+        id: f.id,
+        name: f.name,
+        kind: f.kind,
+        subtitle: f.subtitle,
+        difficulty: f.difficulty,
+        lat: f.lngLat[1],
+        lng: f.lngLat[0],
+        elevationM: f.elevationM,
+      })),
+      attractions: attractionsState.attractions.slice(0, 30).map((a) => ({
+        id: a.id,
+        title: a.title,
+        category: a.category,
+        lat: a.lat,
+        lng: a.lng,
+        elevation_m: a.elevation_m,
+        snow_condition: a.snow_condition,
+      })),
+      userPosition: fusedUserPosition
+        ? {
+            lat: fusedUserPosition.lat,
+            lng: fusedUserPosition.lng,
+            elevationM: fusedUserPosition.elevationM,
+          }
+        : null,
+      squadMembersCount: mapMembers.length,
+    };
+  }, [
+    copilotOpen,
+    activeMountain,
+    mountainWeather,
+    showPowderRuns,
+    showSlopeAngle,
+    showAttractions,
+    is3D,
+    basemapMode,
+    compassMode,
+    showSquadHeatmap,
+    showSquadAutoRoutes,
+    powderRuns,
+    localMountainFeatures,
+    attractionsState.attractions,
+    fusedUserPosition,
+    mapMembers.length,
+  ]);
+
+  const executeCopilotAction = useCallback(
+    async (action: CopilotToolAction) => {
+      switch (action.type) {
+        case 'set_map_layers': {
+          if (typeof action.showPowderRuns === 'boolean') {
+            setShowPowderRuns(action.showPowderRuns);
+            try {
+              window.localStorage.setItem(POWDER_RUNS_KEY, String(action.showPowderRuns));
+            } catch {
+              // Ignore storage quota errors
+            }
+          }
+          if (typeof action.showAvalancheLayers === 'boolean') {
+            setShowSlopeAngle(action.showAvalancheLayers);
+          }
+          if (typeof action.showAttractions === 'boolean') {
+            setShowAttractions(action.showAttractions);
+            try {
+              window.localStorage.setItem(ATTRACTIONS_KEY, String(action.showAttractions));
+            } catch {
+              // Ignore storage quota errors
+            }
+          }
+          if (typeof action.squadHeatmap === 'boolean') {
+            setShowSquadHeatmap(action.squadHeatmap);
+            writeBoolPref(SQUAD_HEATMAP_KEY, action.squadHeatmap);
+          }
+          if (typeof action.autoRoutes === 'boolean') {
+            setShowSquadAutoRoutes(action.autoRoutes);
+            writeBoolPref(SQUAD_ROUTES_KEY, action.autoRoutes);
+          }
+          if (typeof action.is3D === 'boolean') {
+            setIs3D(action.is3D);
+          }
+          if (action.basemapMode) {
+            const mappedBasemap: BasemapMode =
+              action.basemapMode === 'winter' ? 'topo' : action.basemapMode;
+            setBasemapMode(mappedBasemap);
+          }
+          if (action.compassMode) {
+            const mapped: CompassMode =
+              action.compassMode === 'heading'
+                ? 'heading-up'
+                : action.compassMode === 'north'
+                  ? 'north-up'
+                  : 'up-mountain';
+            handleSelectCompassMode(mapped);
+          }
+          if (
+            (action.showPowderRuns === true || action.showAvalancheLayers === true) &&
+            !mountainWeather
+          ) {
+            void fetchMountainWeatherWithStatus(
+              activeMountain.center[1],
+              activeMountain.center[0],
+              activeMountain.baseElevationM,
+              activeMountain.summitElevationM,
+            )
+              .then((outcome) => {
+                if (outcome.data) {
+                  latestWeatherRef.current = outcome.data;
+                  setMountainWeather(outcome.data);
+                }
+              })
+              .catch(() => undefined);
+          }
+          break;
+        }
+        case 'navigate_to': {
+          const destElev = activeMountain.baseElevationM;
+          setOriginPoint((prev) =>
+            prev ?? {
+              label: userPosition ? 'My Location' : activeMountain.name,
+              lngLat: userPosition
+                ? [userPosition.lng, userPosition.lat]
+                : activeMountain.center,
+              elevationM: userPosition?.elevationM ?? activeMountain.baseElevationM,
+            },
+          );
+          setDestinationPoint({
+            label: action.targetName,
+            lngLat: [action.lng, action.lat],
+            elevationM: destElev,
+          });
+          setFocusTarget({ lng: action.lng, lat: action.lat, zoom: 14.5 });
+          pendingCopilotRouteRef.current = true;
+          break;
+        }
+        case 'fly_to': {
+          setFocusTarget({
+            lng: action.lng,
+            lat: action.lat,
+            zoom: action.zoom ?? 14.6,
+          });
+          break;
+        }
+        case 'switch_mountain': {
+          const q = action.mountainQuery.trim().toLowerCase();
+          const localMatch = WORLD_SKI_DESTINATIONS.find(
+            (d) =>
+              d.id.toLowerCase() === q ||
+              d.name.toLowerCase().includes(q) ||
+              (d.region && d.region.toLowerCase().includes(q)),
+          );
+          if (localMatch) {
+            handleSelectDestination(localMatch);
+          } else {
+            const results = await searchGlobalMountains(action.mountainQuery).catch(
+              () => [],
+            );
+            if (results[0]) {
+              handleSelectGlobalResult(results[0]);
+            }
+          }
+          break;
+        }
+        case 'open_panel': {
+          if (action.panel === 'sos') {
+            handleOpenSos(false);
+          } else if (action.panel === 'channels') {
+            setCopilotOpen(false);
+            setActiveTab('group');
+          } else if (action.panel === 'add_attraction') {
+            setAddAttractionCoords({
+              lat: userPosition?.lat ?? activeMountain.center[1],
+              lng: userPosition?.lng ?? activeMountain.center[0],
+              elevationM: userPosition?.elevationM ?? activeMountain.baseElevationM,
+            });
+            setAddAttractionOpen(true);
+          } else if (action.panel === 'downloads') {
+            setDownloadsOpen(true);
+          } else if (action.panel === 'explore' || action.panel === 'weather') {
+            setCopilotOpen(false);
+            setActiveTab('mountain');
+          }
+          break;
+        }
+        case 'clear_route': {
+          setActiveRoute(null);
+          setInterceptResult(null);
+          setIsTourPlaying(false);
+          break;
+        }
+        case 'highlight_powder': {
+          setShowPowderRuns(true);
+          try {
+            window.localStorage.setItem(POWDER_RUNS_KEY, 'true');
+          } catch {
+            // Ignore storage quota errors
+          }
+          const targetRun = powderRuns.find((r) => action.runIds.includes(r.edgeId));
+          if (targetRun) {
+            setFocusTarget({
+              lng: targetRun.center[0],
+              lat: targetRun.center[1],
+              zoom: 14.4,
+            });
+          }
+          break;
+        }
+      }
+    },
+    [
+      activeMountain,
+      handleOpenSos,
+      handleSelectCompassMode,
+      handleSelectDestination,
+      handleSelectGlobalResult,
+      mountainWeather,
+      powderRuns,
+      userPosition,
+    ],
+  );
+
+  const copilot = useAlpineCopilot({
+    open: copilotOpen,
+    online: networkState.connected && !offlineMode,
+    context: copilotContext,
+    onExecuteAction: executeCopilotAction,
+  });
+
+  const handleOpenCopilotChat = useCallback(() => {
+    setActiveTab('map');
+    setCopilotAutoStartVoice(false);
+    setCopilotOpen(true);
+  }, []);
+
+  const handleStartCopilotVoice = useCallback(() => {
+    setActiveTab('map');
+    setCopilotAutoStartVoice(true);
+    setCopilotOpen(true);
+  }, []);
 
   return (
     <main
@@ -1799,6 +2122,7 @@ function MainExperience() {
       <AlpineLegendBar
         visible={Boolean(
           activeTab === 'map' &&
+            !copilotOpen &&
             !selectedOsmFeature &&
             !selectedMember &&
             !selectedMeetupPin &&
@@ -2304,14 +2628,7 @@ function MainExperience() {
         )}
 
         {/* Floating Walkie-Talkie PTT Pill (bottom-left when radio tuned on & on Map) */}
-        {Boolean(
-          session &&
-            squad.activeGroupId &&
-            walkie.radioEnabled &&
-            activeTab === 'map' &&
-            !hasInspectCard &&
-            !autoEmergency.activeCheckIn,
-        ) && (
+        {walkieBarVisible && (
           <WalkieTalkieBar
             visible
             squadName={squad.groupState?.group.name}
@@ -2348,7 +2665,56 @@ function MainExperience() {
             onClose={() => setTweaksVisible(false)}
           />
         )}
+
+        {copilotOpen && (
+          <AlpineCopilotPanel
+            context={{
+              mountainName: activeMountain.name,
+              mountainId: activeMountain.id,
+              is3d: is3D,
+              powderOverlay: showPowderRuns,
+              avalancheOverlay: showSlopeAngle,
+              summitWindKmh: mountainWeather?.summit.windSpeedKmh ?? null,
+              snowfall24hCm: mountainWeather?.snowfall24hCm ?? null,
+              online: networkState.connected && !offlineMode,
+            }}
+            messages={copilot.messages}
+            isSending={copilot.isSending}
+            engineMode={copilot.engineMode}
+            voiceState={copilot.voiceState}
+            metalUrl={copilot.metalUrl}
+            sheetSize={copilotSheetSize}
+            initialAutoStartVoice={copilotAutoStartVoice}
+            onChangeSheetSize={setCopilotSheetSize}
+            onClose={() => {
+              setCopilotOpen(false);
+              setCopilotAutoStartVoice(false);
+            }}
+            onSendMessage={(text) => void copilot.sendMessage(text)}
+            onClearMessages={copilot.clearMessages}
+            onExecuteActions={copilot.executePanelActions}
+            onStartVoice={copilot.startVoice}
+            onStopVoice={copilot.stopVoice}
+            onToggleMute={copilot.toggleMute}
+            onVoiceNameChange={copilot.setVoiceName}
+            onMetalUrlChange={copilot.setMetalUrl}
+            onVoiceStateChange={copilot.setVoiceState}
+          />
+        )}
       </Suspense>
+
+      <CopilotLauncherButton
+        visible={
+          activeTab === 'map' &&
+          !hasInspectCard &&
+          !copilotOpen &&
+          !walkieBarVisible &&
+          !autoEmergency.activeCheckIn
+        }
+        voiceActive={copilot.voiceState.active}
+        onOpenChat={handleOpenCopilotChat}
+        onStartVoice={handleStartCopilotVoice}
+      />
 
       {/* Bottom 4-Pillar Dock */}
       <BottomDock

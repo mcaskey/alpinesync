@@ -457,10 +457,11 @@ export const TopBar = memo(function TopBar({
                   type="button"
                   role="switch"
                   aria-checked={showSlopeAngle}
+                  data-testid="layers-avalanche-toggle"
                   onClick={onToggleSlopeAngle}
                   className="flex min-h-[44px] w-full items-center justify-between rounded-xl bg-[var(--color-bg-surface)] px-3 py-2 text-left text-xs font-semibold text-[var(--color-ink-primary)]"
                 >
-                  <span>Avalanche Slope 27°-45°+</span>
+                  <span>Avalanche Slope (30–45°+)</span>
                   <span
                     className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
                       showSlopeAngle

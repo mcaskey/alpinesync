@@ -6,6 +6,7 @@ import cors from 'cors';
 import express, { type Express } from 'express';
 import { createDatabase, type AlpineStore } from './db.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createCopilotRouter } from './routes/copilot.js';
 import { createDownloadsRouter } from './routes/downloads.js';
 import { createGroupsRouter } from './routes/groups.js';
 import { createOpsRouter } from './routes/ops.js';
@@ -20,6 +21,7 @@ export interface AppServerOptions {
   startSimulator?: boolean;
   simulatorIntervalMs?: number;
   clientDistPath?: string;
+  fetchImpl?: typeof fetch;
 }
 
 export interface AppServerInstance {
@@ -73,6 +75,7 @@ export function createAppServer(
   app.use('/api', createOpsRouter(db, wsHub));
   app.use('/api', createRunsRouter(db));
   app.use('/api', createDownloadsRouter());
+  app.use('/api/copilot', createCopilotRouter({ fetchImpl: options.fetchImpl }));
 
   const clientDistPath = options.clientDistPath ?? resolveDefaultClientDist();
   if (fs.existsSync(clientDistPath)) {

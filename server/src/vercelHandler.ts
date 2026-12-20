@@ -1,6 +1,7 @@
 import cors from 'cors';
 import express, { type Express } from 'express';
 import { createAuthRouter } from './routes/auth.js';
+import { createCopilotRouter } from './routes/copilot.js';
 import { createDownloadsRouter } from './routes/downloads.js';
 import { createGroupsRouter } from './routes/groups.js';
 import { createOpsRouter } from './routes/ops.js';
@@ -41,6 +42,7 @@ export function createVercelApp(options: VercelAppOptions = {}): Express {
   app.use('/api', createOpsRouter(store));
   app.use('/api', createRunsRouter(store));
   app.use('/api', createDownloadsRouter(options.fetchImpl));
+  app.use('/api/copilot', createCopilotRouter({ fetchImpl: options.fetchImpl }));
 
   return app;
 }
