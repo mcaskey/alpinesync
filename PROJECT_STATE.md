@@ -281,3 +281,23 @@
   - `audit_components.py`: `0` issues across 21 files; `contrast_checker.py`: `PASS` (`WCAG AAA`, `APCA |Lc| 101.18 / 98.97`).
   - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --mode experience --simplicity calm --eight-widths`: **100 A** (`0` fail, `0` warn) across all 8 viewports (`w320`..`w1920`).
   - Live Playwright E2E (`e2e_v170_live.py` on `https://alpinesync.vercel.app`): **0 overlaps, 0 console errors, 0 page errors, 0 HTTP >= 400 responses** across `1024x768` expanded Legend vs BottomDock, `390x844` with simulated `34px` bottom / `44px` top safe-area insets, `RouteDrawer` detents + `Pick Start` auto-contract, `320x740` reflow, `tel:1414` + `sms:1414` + Rescue Whistle + Auto-Safety persistence + 10s Test Fall Check-In + Strobe Beacon + `Mountain -> Offline` (`v1.7.0`).
+
+---
+
+## Milestone v10: AlpineSync v1.8.0 — 120Hz Fluidity, Native iOS/Android Tuning & Cartographic Clarity (`checkpoint/milestone-v180`)
+- **Implementation Commit:** `3717007` (`feat(perf,ux,native): 120Hz zero-jank engine, cartographic clarity & native iOS/Android tuning (v1.8.0)`)
+- **120Hz Zero-Jank Engine, Cartographic Clarity & UX (`client/src/**`):**
+  - Added `client/src/lib/frameMonitor.ts` and `client/src/map/gestureEngine.ts` for adaptive 120Hz frame-budget monitoring and fluid map gesture responsiveness.
+  - Updated `AlpineMapStage.tsx` and `CompassControl.tsx` to drive `--alpine-map-bearing` CSS custom property updates directly during map rotation and set/clear `data-map-moving` cleanly on `movestart`/`moveend`, eliminating React re-renders during 120fps camera motion.
+  - Enhanced `winterStyle.ts` cartographic clarity, `lazyTileCache.ts` + `client/public/sw.js` caching, `ExpandableSheet.tsx` + `MapInspectCard.tsx` fluid sheet detents, `TopBar.tsx` `On This Mountain` local mountain search chips alongside global resort filtering, and `tokens.css` HUD glass/motion tokens.
+  - Added `client/tests/fluidPerfClarity.test.ts` (6 tests) covering 120Hz fluidity, gesture engine, and cartographic clarity invariants.
+- **Native iOS & Android Tuning (`v1.8.0`):**
+  - Tuned `mobile/android/app/src/main/java/dev/alpinesync/app/MainActivity.java`, `AndroidManifest.xml`, and `build.gradle` plus `mobile/ios/App/App/AppDelegate.swift` and `project.pbxproj` for 120Hz display fluidity and native WebView performance.
+- **GitHub Release `v1.8.0` (`https://github.com/mcaskey/alpinesync/releases/tag/v1.8.0`):**
+  - **Android APK (`AlpineSync-android.apk`):** `2,316,974` bytes (`2.21 MiB`), signed R8 release APK, `sha256:da113f846a5e63d13477339ee82d2f9d5bd0242631277571e348ebbaa2ced022`.
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,562,041` bytes (`1.49 MiB`), compiled `arm64` IPA, `sha256:0c231fc46e8cdb8b02938c1b55acdf5fe5496e81ff4b4dd65c39c1ae5c1c9253`.
+  - Live `/api/downloads` verified: `"version":"1.8.0"`, `"tag":"v1.8.0"`, `android.available: true`, `ios.available: true`.
+- **Verification (`https://alpinesync.vercel.app` & `v1.8.0`):**
+  - `npm run test`: **81/81** Vitest tests passing across 15 suites (`fluidPerfClarity.test.ts`, `autoEmergency.test.ts`, `expandableCards.test.ts`, `nativePerfLazy.test.ts`, `vercel.test.ts`, etc.).
+  - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --mode experience --simplicity calm --eight-widths`: **100 A** (`0` fail, `0` warn) across all 8 viewports (`w320`, `w375`, `w390`, `w768`, `w1024`, `w1280`, `w1440`, `w1920`).
+  - Live Playwright E2E (`e2e_v180_fluid.py` on `https://alpinesync.vercel.app`): **0 console errors, 0 page errors, 0 HTTP >= 400 responses**; verified cold-hero pre-paint JS (`index-*.js` + `vendor-maplibre-*.js` only), `--alpine-map-bearing` rotation & `data-map-moving` cleanup, `Avalanche Slope 27°-45°+` toggle, `TopBar` Zermatt/Chamonix/Niseko + `On This Mountain` local search chips, `RouteDrawer` detents (`default -> expanded -> Pick Start -> compact`), and `0` HUD bounding-box overlaps across `1024x768`, `390x844` (with simulated `34px` bottom / `44px` top safe-area insets), and `320x740`.
