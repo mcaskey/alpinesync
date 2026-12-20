@@ -202,3 +202,12 @@
   - `audit_components.py`: **25 files, 0 errors, 0 warnings**; `contrast_checker.py`: `PASS`; `wiring_guard.py verify`: `PASS`
   - `ui_diff_fidelity.py` on **live `https://alpinesync.vercel.app`**: **100 A** (`0` fail, `0` warn) across all 8 viewports.
   - Live Metal Playwright E2E on `https://alpinesync.vercel.app`: **0 console errors, 0 bad HTTP responses, 0 overlaps** on desktop & mobile.
+
+---
+
+## Verified Google Sign-In Bridge (`89ccaa2`)
+- **Zero-Interaction Fix (`project-dbd5fd84-04a5-4334-a68` -> `POST /api/auth/google` -> `alpinesync_sync_verified_google`):**
+  - Authorized `alpinesync.vercel.app` on existing Firebase Auth project `project-dbd5fd84-04a5-4334-a68` via official Identity Toolkit Admin v2 API.
+  - Added RS256 Google ID token verification (`server/src/routes/auth.ts`, `server/tests/googleAuth.test.ts`), mounted on `index.ts` and `vercelHandler.ts`, exchanging verified tokens via SHA-256-gated `SECURITY DEFINER` RPC `alpinesync_sync_verified_google` (`izpuakeqwhvwqoatjjxg`, `alpinesync_bridge_config` with RLS & zero policies) and Vercel encrypted secret `ALPINESYNC_AUTH_BRIDGE_SECRET`.
+  - Wired `client/src/lib/firebaseAuth.ts` (`signInWithPopup` + `signInWithRedirect` fallback), `client/src/lib/authService.ts`, `client/src/components/AuthDialog.tsx`, and `vendor-firebase` chunk splitting in `client/vite.config.ts`.
+- **Verification:** `npm run typecheck` (`0` errors), `npm run test` (**57/57** passing across 10 suites), `npm run build` (`0` errors, `0` chunk warnings), `audit_components.py` (`25` files, `0` errors/warnings), live `POST https://alpinesync.vercel.app/api/auth/google` (`401` on invalid JWT), and live Playwright popup test on `https://alpinesync.vercel.app` loading `accounts.google.com` Sign-In with zero `redirect_uri_mismatch`.
