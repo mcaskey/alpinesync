@@ -137,8 +137,22 @@ export function AddAttractionDialog({
     }
   }, [open]);
 
+  const wasOpenRef = useRef(false);
+  const lastEditingIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      lastEditingIdRef.current = null;
+      return;
+    }
+    const editingId = editingAttraction?.id ?? null;
+    if (wasOpenRef.current && lastEditingIdRef.current === editingId) {
+      return;
+    }
+    wasOpenRef.current = true;
+    lastEditingIdRef.current = editingId;
+
     setError(null);
     if (editingAttraction) {
       setTitle(editingAttraction.title ?? '');
@@ -177,15 +191,7 @@ export function AddAttractionDialog({
       setDescription('');
       setChatEnabled(true);
     }
-  }, [
-    open,
-    editingAttraction,
-    initialCoords.lat,
-    initialCoords.lng,
-    initialCoords.elevationM,
-    activeGroupId,
-    groups,
-  ]);
+  }, [open, editingAttraction, initialCoords, activeGroupId, groups]);
 
   const handleUseMyGps = async () => {
     if (!onUseMyGps) return;
