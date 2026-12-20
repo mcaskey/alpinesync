@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Mic, Radio, Volume2 } from 'lucide-react';
 import type { IncomingSpeaker } from '../hooks/useWalkieTalkie';
 
@@ -12,7 +13,7 @@ export interface WalkieTalkieBarProps {
   onToggleRadio: () => void;
 }
 
-export function WalkieTalkieBar({
+export const WalkieTalkieBar = memo(function WalkieTalkieBar({
   visible,
   squadName,
   isTalking,
@@ -30,14 +31,14 @@ export function WalkieTalkieBar({
     <div
       role="region"
       aria-label="Squad walkie-talkie radio"
-      className="pointer-events-auto fixed bottom-[var(--dock-clearance)] left-2 right-[3.75rem] z-20 flex max-w-[300px] items-center gap-2 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 p-1.5 shadow-lg backdrop-blur-md lg:bottom-4 lg:left-4 lg:right-auto lg:w-[260px] lg:max-w-[260px]"
+      className="hud-glass pointer-events-auto fixed bottom-[var(--dock-clearance)] left-2 right-[3.75rem] z-20 flex max-w-[300px] items-center gap-2 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 p-1.5 shadow-lg lg:bottom-4 lg:left-4 lg:right-auto lg:w-[260px] lg:max-w-[260px]"
     >
       <button
         type="button"
         onClick={onToggleRadio}
         aria-label="Turn radio off"
         title="Turn radio off"
-        className="touch-target flex shrink-0 items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] transition-opacity duration-150 hover:opacity-90"
+        className="hud-press touch-target flex shrink-0 items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] hover:opacity-90"
       >
         <Radio className="h-5 w-5 text-[var(--color-ops-open)]" />
       </button>
@@ -54,7 +55,7 @@ export function WalkieTalkieBar({
           if (isTalking) onStopTalking();
         }}
         aria-pressed={isTalking}
-        className={`touch-target relative flex min-w-0 flex-1 select-none touch-none items-center justify-center gap-2 overflow-hidden rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors duration-150 ${
+        className={`hud-press touch-target relative flex min-w-0 flex-1 select-none touch-none items-center justify-center gap-2 overflow-hidden rounded-xl px-3.5 py-2 text-sm font-semibold ${
           isTalking
             ? 'bg-[var(--color-action-primary-bg)] text-[var(--color-action-primary-fg)]'
             : 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
@@ -86,4 +87,4 @@ export function WalkieTalkieBar({
       </button>
     </div>
   );
-}
+});

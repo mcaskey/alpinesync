@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from 'react';
+import { memo, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, X } from 'lucide-react';
 import { hapticSelection } from '../lib/nativeBridge';
 import {
@@ -23,7 +23,22 @@ interface ExpandableSheetProps {
   children: ReactNode;
 }
 
-export function ExpandableSheet({
+function applyRubberBand(deltaY: number, size: SheetSize): number {
+  const pastTopLimit = size === 'expanded' && deltaY < 0;
+  const pastBottomLimit = size === 'compact' && deltaY > 0;
+  if (pastTopLimit || pastBottomLimit) {
+    return Math.round(deltaY * 0.25);
+  }
+  const maxTravel = 140;
+  if (Math.abs(deltaY) <= maxTravel) {
+    return Math.round(deltaY);
+  }
+  const sign = deltaY < 0 ? -1 : 1;
+  const extra = Math.abs(deltaY) - maxTravel;
+  return Math.round(sign * (maxTravel + extra * 0.25));
+}
+
+export const ExpandableSheet = memo(function ExpandableSheet({
   ariaLabel,
   title,
   subtitle,
@@ -38,7 +53,11 @@ export function ExpandableSheet({
   children,
 }: ExpandableSheetProps) {
   const dragStartYRef = useRef<number | null>(null);
-  const swipedRef = useRef(false);
+  const lastYRef = useRef<number>(0);
+  const lastTimeRef = useRef<number>(0);
+  const velocityYRef = useRef<number>(0);
+  const [dragOffsetPx, setDragOffsetPx] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
 
   const applySize = (next: SheetSize) => {
     if (next === size) return;
@@ -46,29 +65,70 @@ export function ExpandableSheet({
     onChangeSize(next);
   };
 
+  const resetDrag = () => {
+    dragStartYRef.current = null;
+    velocityYRef.current = 0;
+    setIsDragging(false);
+    setDragOffsetPx(0);
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Synthetic pointer events in tests may not support pointer capture.
+    }
+    const now = performance.now();
     dragStartYRef.current = e.clientY;
-    swipedRef.current = false;
+    lastYRef.current = e.clientY;
+    lastTimeRef.current = now;
+    velocityYRef.current = 0;
+    setIsDragging(true);
+    setDragOffsetPx(0);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragStartYRef.current === null || swipedRef.current) return;
-    const dir = resolveSwipeDirection(e.clientY - dragStartYRef.current);
-    if (dir) {
-      swipedRef.current = true;
-      dragStartYRef.current = null;
-      applySize(stepSheetSize(size, dir));
-    }
+    if (dragStartYRef.current === null) return;
+    const now = performance.now();
+    const dt = Math.max(1, now - lastTimeRef.current);
+    const instVelocity = (e.clientY - lastYRef.current) / dt;
+    velocityYRef.current = velocityYRef.current * 0.4 + instVelocity * 0.6;
+    lastYRef.current = e.clientY;
+    lastTimeRef.current = now;
+
+    const rawDelta = e.clientY - dragStartYRef.current;
+    setDragOffsetPx(applyRubberBand(rawDelta, size));
   };
 
-  const handlePointerUp = () => {
-    if (dragStartYRef.current !== null && !swipedRef.current) {
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (dragStartYRef.current === null) return;
+    const totalDelta = e.clientY - dragStartYRef.current;
+    const velocity = velocityYRef.current;
+    resetDrag();
+
+    const isTap = Math.abs(totalDelta) < 6 && Math.abs(velocity) < 0.25;
+    if (isTap) {
       const next: SheetSize =
         size === 'compact' ? 'default' : size === 'expanded' ? 'default' : 'compact';
       applySize(next);
+      return;
     }
-    dragStartYRef.current = null;
-    swipedRef.current = false;
+
+    let dir: 'expand' | 'contract' | null = null;
+    if (velocity <= -0.45 && totalDelta < -10) {
+      dir = 'expand';
+    } else if (velocity >= 0.45 && totalDelta > 10) {
+      dir = 'contract';
+    } else {
+      dir = resolveSwipeDirection(totalDelta);
+    }
+
+    if (dir) {
+      const isFastFullFlick = Math.abs(velocity) >= 1.15 || Math.abs(totalDelta) >= 140;
+      const firstStep = stepSheetSize(size, dir);
+      const next = isFastFullFlick ? stepSheetSize(firstStep, dir) : firstStep;
+      applySize(next);
+    }
   };
 
   return (
@@ -76,7 +136,14 @@ export function ExpandableSheet({
       aria-label={ariaLabel}
       data-testid={sheetTestId}
       data-sheet-size={size}
-      className={getSheetContainerClasses(size, variant)}
+      className={`hud-glass ${getSheetContainerClasses(size, variant)}`}
+      style={{
+        transform: `translate3d(0, ${dragOffsetPx}px, 0)`,
+        transition: isDragging
+          ? 'none'
+          : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1), max-height 200ms ease-out, width 200ms ease-out',
+        willChange: isDragging ? 'transform' : undefined,
+      }}
     >
       {/* Glove-friendly Swipe / Tap Detent Handle */}
       <div
@@ -86,10 +153,7 @@ export function ExpandableSheet({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={() => {
-          dragStartYRef.current = null;
-          swipedRef.current = false;
-        }}
+        onPointerCancel={resetDrag}
         className="flex cursor-ns-resize touch-none items-center justify-center pb-1.5 pt-0.5"
       >
         <span className="h-1 w-9 rounded-full bg-[var(--color-border-whisper)]" />
@@ -102,7 +166,7 @@ export function ExpandableSheet({
           onClick={() => {
             if (size === 'compact') applySize('default');
           }}
-          className={`flex min-w-0 flex-1 items-center gap-2 text-left ${
+          className={`hud-press flex min-w-0 flex-1 items-center gap-2 text-left ${
             size === 'compact' ? 'cursor-pointer' : 'cursor-default'
           }`}
         >
@@ -128,7 +192,7 @@ export function ExpandableSheet({
             disabled={size === 'compact'}
             aria-label={`Contract ${title}`}
             title={`Contract ${title}`}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] transition-opacity duration-150 disabled:opacity-35"
+            className="hud-press flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] disabled:opacity-35"
           >
             <ChevronDown className="h-4 w-4" />
           </button>
@@ -139,7 +203,7 @@ export function ExpandableSheet({
             disabled={size === 'expanded'}
             aria-label={`Expand ${title}`}
             title={`Expand ${title}`}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] transition-opacity duration-150 disabled:opacity-35"
+            className="hud-press flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] disabled:opacity-35"
           >
             <ChevronUp className="h-4 w-4" />
           </button>
@@ -147,7 +211,7 @@ export function ExpandableSheet({
             type="button"
             onClick={onClose}
             aria-label={closeAriaLabel}
-            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+            className="hud-press flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
           >
             <X className="h-5 w-5" />
           </button>
@@ -157,4 +221,4 @@ export function ExpandableSheet({
       {size !== 'compact' && <div className="mt-3">{children}</div>}
     </aside>
   );
-}
+});

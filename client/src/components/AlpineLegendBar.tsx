@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { Compass, RotateCcw, Sun, X } from 'lucide-react';
 import { computeSolarPosition } from '../map/solarPosition';
 
@@ -36,7 +36,7 @@ function formatLocalHour(hour: number): string {
   return `${hh}:${mm}`;
 }
 
-export function AlpineLegendBar({
+export const AlpineLegendBar = memo(function AlpineLegendBar({
   visible,
   showSlopeAngle = false,
   sunHourLocal = null,
@@ -60,7 +60,7 @@ export function AlpineLegendBar({
           onClick={() => setExpanded(true)}
           aria-expanded={false}
           aria-label="Open trail key and sun aspect controls"
-          className="flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 px-3.5 py-2 text-xs font-semibold text-[var(--color-ink-primary)] shadow-md backdrop-blur-md transition-colors duration-150 hover:bg-[var(--color-bg-surface)]"
+          className="hud-glass hud-press flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 px-3.5 py-2 text-xs font-semibold text-[var(--color-ink-primary)] shadow-md hover:bg-[var(--color-bg-surface)]"
         >
           <Compass className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
           <span>Trail Key &amp; Sun</span>
@@ -68,7 +68,7 @@ export function AlpineLegendBar({
       ) : (
         <section
           aria-label="Trail key and sun aspect"
-          className="w-[260px] rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-lg backdrop-blur-md xl:w-[310px]"
+          className="hud-glass w-[260px] rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-lg xl:w-[310px]"
         >
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -81,7 +81,7 @@ export function AlpineLegendBar({
               type="button"
               onClick={() => setExpanded(false)}
               aria-label="Collapse trail key and sun"
-              className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl text-[var(--color-ink-muted)] transition-colors duration-150 hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-ink-primary)]"
+              className="hud-press flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl text-[var(--color-ink-muted)] hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-ink-primary)]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -162,7 +162,7 @@ export function AlpineLegendBar({
                 type="button"
                 disabled={isLive}
                 onClick={() => onChangeSunHour?.(null)}
-                className="flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--color-border-whisper)] px-2 text-[11px] font-medium text-[var(--color-ink-primary)] transition-colors duration-150 hover:bg-[var(--color-bg-surface)] disabled:cursor-default disabled:opacity-45"
+                className="hud-press flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--color-border-whisper)] px-2 text-[11px] font-medium text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)] disabled:cursor-default disabled:opacity-45"
               >
                 <RotateCcw className="h-3 w-3 shrink-0" />
                 <span>Reset</span>
@@ -173,4 +173,4 @@ export function AlpineLegendBar({
       )}
     </div>
   );
-}
+});

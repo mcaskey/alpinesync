@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   Clock,
   Compass,
+  Copy,
   ExternalLink,
   GitMerge,
   MapPin,
@@ -37,7 +39,7 @@ interface MapInspectCardProps {
 }
 
 const CARD_SHELL_CLASS =
-  'alpine-contain-panel pointer-events-auto fixed inset-x-2 bottom-[var(--dock-clearance)] z-20 mx-auto max-h-[calc(100dvh-var(--hud-top-clearance)-var(--dock-clearance)-0.5rem)] max-w-md overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 p-3 shadow-md backdrop-blur-md transition-[max-height] duration-200 lg:inset-x-auto lg:bottom-[var(--dock-clearance)] lg:left-4 lg:mx-0 lg:w-[372px]';
+  'hud-glass alpine-contain-panel pointer-events-auto fixed inset-x-2 bottom-[var(--dock-clearance)] z-20 mx-auto max-h-[calc(100dvh-var(--hud-top-clearance)-var(--dock-clearance)-0.5rem)] max-w-md overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 p-3 shadow-md transition-[max-height] duration-200 lg:inset-x-auto lg:bottom-[var(--dock-clearance)] lg:left-4 lg:mx-0 lg:w-[372px]';
 
 function mapOsmDifficulty(diff?: string): PisteDifficulty | undefined {
   if (!diff) return undefined;
@@ -110,7 +112,7 @@ function polylineLengthM(coords: [number, number][]): number {
   return Math.round(total);
 }
 
-export function MapInspectCard({
+export const MapInspectCard = memo(function MapInspectCard({
   mountainName,
   unitSystem,
   isSignedIn,
@@ -131,11 +133,13 @@ export function MapInspectCard({
   const [reportWaitMin, setReportWaitMin] = useState(5);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [copiedGps, setCopiedGps] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const swipeStartYRef = useRef<number | null>(null);
 
   useEffect(() => {
     setCollapsed(false);
+    setCopiedGps(false);
   }, [selectedOsmFeature?.id, selectedMember?.id, selectedMeetupPin?.id]);
 
   const toggleCollapsed = () => {
@@ -179,7 +183,7 @@ export function MapInspectCard({
       aria-expanded={!collapsed}
       aria-label={collapsed ? 'Expand inspection card' : 'Contract inspection card'}
       onClick={toggleCollapsed}
-      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+      className="hud-press flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
     >
       {collapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
     </button>
@@ -230,7 +234,14 @@ export function MapInspectCard({
         ? selectedOsmFeature.properties.ref
         : undefined;
     const isSpot = selectedOsmFeature.kind === 'spot';
-    const spotLabel = isSpot ? formatSpotLabel(selectedOsmFeature.properties) : null;
+    const isDroppedPin = isSpot && selectedOsmFeature.id.startsWith('dropped-pin-');
+    const spotLabel = isDroppedPin
+      ? 'Dropped Pin'
+      : isSpot
+        ? formatSpotLabel(selectedOsmFeature.properties)
+        : null;
+    const [pinLng, pinLat] = selectedOsmFeature.center;
+    const coordsText = `${pinLat.toFixed(5)}, ${pinLng.toFixed(5)}`;
     const spotOpeningHours =
       isSpot && typeof selectedOsmFeature.properties?.opening_hours === 'string'
         ? selectedOsmFeature.properties.opening_hours.trim()
@@ -316,7 +327,12 @@ export function MapInspectCard({
             </h3>
 
             <p className="tabular-nums mt-0.5 text-xs text-[var(--color-ink-muted)]">
-              {isSpot ? (
+              {isDroppedPin ? (
+                <>
+                  {coordsText}
+                  {spotElevM !== undefined ? ` · Elev ${formatElevation(spotElevM, unitSystem)}` : ''}
+                </>
+              ) : isSpot ? (
                 <>
                   {spotLabel}
                   {selectedOsmFeature.minElevationM !== undefined &&
@@ -369,7 +385,7 @@ export function MapInspectCard({
               type="button"
               onClick={onClose}
               aria-label="Close inspection card"
-              className="touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+              className="hud-press touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -392,7 +408,7 @@ export function MapInspectCard({
                 selectedOsmFeature.maxElevationM,
               )
             }
-            className="flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-action-primary-bg)] px-2 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+            className="hud-press flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-action-primary-bg)] px-2 text-xs font-semibold text-[var(--color-action-primary-fg)]"
           >
             <Navigation className="h-3.5 w-3.5" />
             <span>Route Here</span>
@@ -407,7 +423,7 @@ export function MapInspectCard({
                 selectedOsmFeature.minElevationM,
               )
             }
-            className="flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+            className="hud-press flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
           >
             <Compass className="h-3.5 w-3.5" />
             <span>Set Origin</span>
@@ -423,7 +439,7 @@ export function MapInspectCard({
                   selectedOsmFeature.maxElevationM ?? selectedOsmFeature.minElevationM,
                 )
               }
-              className="flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+              className="hud-press flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
             >
               <Plus className="h-3.5 w-3.5" />
               <span>Add Stop</span>
@@ -439,23 +455,44 @@ export function MapInspectCard({
                 selectedOsmFeature.maxElevationM,
               )
             }
-            className="flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+            className="hud-press flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
           >
             <MapPin className="h-3.5 w-3.5" />
             <span>Meet Here</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (!isSignedIn) onOpenAuth();
-              else setReportOpen((v) => !v);
-            }}
-            className="flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
-          >
-            <Radio className="h-3.5 w-3.5" />
-            <span>Report</span>
-          </button>
+          {isDroppedPin && (
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(coordsText);
+                setCopiedGps(true);
+                window.setTimeout(() => setCopiedGps(false), 1800);
+              }}
+              className="hud-press flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+            >
+              {copiedGps ? (
+                <Check className="h-3.5 w-3.5 text-[var(--color-ops-open)]" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              <span>{copiedGps ? 'Copied' : 'Copy GPS'}</span>
+            </button>
+          )}
+
+          {!isDroppedPin && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!isSignedIn) onOpenAuth();
+                else setReportOpen((v) => !v);
+              }}
+              className="hud-press flex min-h-[44px] items-center justify-center gap-1 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)]"
+            >
+              <Radio className="h-3.5 w-3.5" />
+              <span>Report</span>
+            </button>
+          )}
         </div>
 
         {feedback && <p className="mt-2 text-xs text-[var(--color-ink-muted)]">{feedback}</p>}
@@ -613,4 +650,4 @@ export function MapInspectCard({
   }
 
   return null;
-}
+});

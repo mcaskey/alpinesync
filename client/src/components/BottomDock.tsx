@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Compass, Map as MapIcon, Mountain, Users } from 'lucide-react';
 
 export type NavTab = 'map' | 'route' | 'group' | 'mountain';
@@ -15,13 +16,13 @@ const TABS: Array<{ id: NavTab; label: string; Icon: typeof MapIcon }> = [
   { id: 'mountain', label: 'Mountain', Icon: Mountain },
 ];
 
-export function BottomDock({ activeTab, onSelectTab, unreadGroupCount }: BottomDockProps) {
+export const BottomDock = memo(function BottomDock({ activeTab, onSelectTab, unreadGroupCount }: BottomDockProps) {
   return (
     <nav
       aria-label="Primary navigation"
       className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-3"
     >
-      <div className="pointer-events-auto mx-auto grid w-full max-w-md grid-cols-4 gap-1 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 p-1 shadow-md backdrop-blur-md">
+      <div className="hud-glass pointer-events-auto mx-auto grid w-full max-w-md grid-cols-4 gap-1 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 p-1 shadow-md">
         {TABS.map(({ id, label, Icon }) => {
           const selected = activeTab === id;
           const showUnreadBadge =
@@ -35,7 +36,7 @@ export function BottomDock({ activeTab, onSelectTab, unreadGroupCount }: BottomD
               type="button"
               onClick={() => onSelectTab(selected && id !== 'map' ? 'map' : id)}
               aria-current={selected ? 'page' : undefined}
-              className={`touch-target flex flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1 text-[11px] font-semibold transition-colors duration-150 sm:flex-row sm:gap-1.5 sm:px-2.5 sm:text-xs ${
+              className={`hud-press touch-target flex flex-col items-center justify-center gap-0.5 rounded-xl px-1.5 py-1 text-[11px] font-semibold sm:flex-row sm:gap-1.5 sm:px-2.5 sm:text-xs ${
                 selected
                   ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                   : 'text-[var(--color-ink-muted)] hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-ink-primary)]'
@@ -57,4 +58,4 @@ export function BottomDock({ activeTab, onSelectTab, unreadGroupCount }: BottomD
       </div>
     </nav>
   );
-}
+});

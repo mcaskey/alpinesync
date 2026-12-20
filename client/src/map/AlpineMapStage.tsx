@@ -22,6 +22,8 @@ import {
   resolveRenderConfig,
   type RenderQualityProfile,
 } from '../lib/renderProfile';
+import { FrameSmoothnessMonitor } from '../lib/frameMonitor';
+import { attachAlpineGestures } from './gestureEngine';
 import type { TrackCrumbRow } from '../lib/socialService';
 import {
   buildSquadHeatmapGeoJson,
@@ -60,6 +62,10 @@ export interface ExtendedAlpineMapStageProps extends AlpineMapStageProps {
   userAccuracyM?: number | null;
   renderProfile?: RenderQualityProfile;
   saveData?: boolean;
+  selectedOsmFeature?: OsmInspectFeature | null;
+  needsTopology?: boolean;
+  compassPanelOpen?: boolean;
+  onLongPressMapLocation?: (loc: { lng: number; lat: number; elevationM: number }) => void;
   squadRoutes?: SquadMemberRoute[];
   squadTrackCrumbs?: TrackCrumbRow[];
   showSquadAutoRoutes?: boolean;
@@ -153,6 +159,7 @@ const SOURCE_IDS = {
   lifts: 'alpinesync-lifts',
   liftTicks: 'alpinesync-lift-ticks',
   selectedEdge: 'alpinesync-selected-edge',
+  selectedOsm: 'alpinesync-selected-osm',
   nodes: 'alpinesync-nodes',
   peaks: 'alpinesync-peaks',
   pois: 'alpinesync-pois',
@@ -336,7 +343,7 @@ function getInitialResortZoom(bounds: [number, number, number, number]): number 
   return 13.3;
 }
 
-export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => {
+export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo((props) => {
   const {
     graph,
     theme,
@@ -354,6 +361,10 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     userAccuracyM = null,
     renderProfile = 'auto',
     saveData = false,
+    selectedOsmFeature = null,
+    needsTopology = true,
+    compassPanelOpen = false,
+    onLongPressMapLocation,
     squadRoutes = [],
     squadTrackCrumbs = [],
     showSquadAutoRoutes = false,
@@ -448,10 +459,17 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   const onViewportPeaksChangeRef = useRef(onViewportPeaksChange);
   const onMapReadyRef = useRef(onMapReady);
   const onMapBearingChangeRef = useRef(onMapBearingChange);
+  const onLongPressMapLocationRef = useRef(onLongPressMapLocation);
   const onUserManualRotateRef = useRef(onUserManualRotate);
   const onUserManualPanRef = useRef(onUserManualPan);
   const onSelectSquadRouteRef = useRef(onSelectSquadRoute);
   const pickModeRef = useRef(pickMode);
+  const needsTopologyRef = useRef(needsTopology);
+  const compassPanelOpenRef = useRef(compassPanelOpen);
+  const showSlopeAngleRef = useRef(showSlopeAngle);
+  const slopeProtocolReadyRef = useRef(slopeProtocolReady);
+  const basemapModeRef = useRef(basemapMode);
+  const frameMonitorRef = useRef<FrameSmoothnessMonitor | null>(null);
   const topHudOffsetPxRef = useRef(topHudOffsetPx);
   const mapPaddingRef = useRef(mapPadding);
   const is3DRef = useRef(is3D);
@@ -473,10 +491,16 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   onViewportPeaksChangeRef.current = onViewportPeaksChange;
   onMapReadyRef.current = onMapReady;
   onMapBearingChangeRef.current = onMapBearingChange;
+  onLongPressMapLocationRef.current = onLongPressMapLocation;
   onUserManualRotateRef.current = onUserManualRotate;
   onUserManualPanRef.current = onUserManualPan;
   onSelectSquadRouteRef.current = onSelectSquadRoute;
   pickModeRef.current = pickMode;
+  needsTopologyRef.current = needsTopology;
+  compassPanelOpenRef.current = compassPanelOpen;
+  showSlopeAngleRef.current = showSlopeAngle;
+  slopeProtocolReadyRef.current = slopeProtocolReady;
+  basemapModeRef.current = basemapMode;
   topHudOffsetPxRef.current = topHudOffsetPx;
   mapPaddingRef.current = mapPadding;
   is3DRef.current = is3D;
@@ -521,6 +545,44 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     () => buildSelectedEdgeGeoJson(graph, selectedEdgeId),
     [graph, selectedEdgeId],
   );
+  const selectedOsmGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
+    if (!selectedOsmFeature) return EMPTY_FC;
+    const features: GeoJSON.Feature[] = [];
+    const coords = selectedOsmFeature.coordinates;
+    if (coords.length >= 2) {
+      features.push({
+        type: 'Feature',
+        properties: {
+          id: selectedOsmFeature.id,
+          kind: selectedOsmFeature.kind,
+          difficulty: selectedOsmFeature.difficulty ?? '',
+        },
+        geometry: {
+          type: 'LineString',
+          coordinates: coords,
+        },
+      });
+      features.push(
+        {
+          type: 'Feature',
+          properties: { endpoint: 'start', kind: selectedOsmFeature.kind },
+          geometry: { type: 'Point', coordinates: coords[0] },
+        },
+        {
+          type: 'Feature',
+          properties: { endpoint: 'end', kind: selectedOsmFeature.kind },
+          geometry: { type: 'Point', coordinates: coords[coords.length - 1] },
+        },
+      );
+    } else if (selectedOsmFeature.center) {
+      features.push({
+        type: 'Feature',
+        properties: { endpoint: 'spot', kind: selectedOsmFeature.kind },
+        geometry: { type: 'Point', coordinates: selectedOsmFeature.center },
+      });
+    }
+    return { type: 'FeatureCollection', features };
+  }, [selectedOsmFeature]);
   const activeRouteGeoJson = useMemo(
     () => buildActiveRouteGeoJson(activeRoute, activeStepIndex),
     [activeRoute, activeStepIndex],
@@ -566,6 +628,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   const geojsonRef = useRef({
     ...staticGraphGeoJson,
     selectedEdge: selectedEdgeGeoJson,
+    selectedOsm: selectedOsmGeoJson,
     activeRoute: activeRouteGeoJson,
     intercept: interceptGeoJson,
     replay: replayGeoJson,
@@ -577,6 +640,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   geojsonRef.current = {
     ...staticGraphGeoJson,
     selectedEdge: selectedEdgeGeoJson,
+    selectedOsm: selectedOsmGeoJson,
     activeRoute: activeRouteGeoJson,
     intercept: interceptGeoJson,
     replay: replayGeoJson,
@@ -588,6 +652,83 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
 
   const themeRef = useRef(theme);
   themeRef.current = theme;
+
+  const syncImperativeLayers = (map: MapLibreMap) => {
+    const slopeOn = Boolean(showSlopeAngleRef.current && slopeProtocolReadyRef.current);
+    if (slopeOn) {
+      if (!map.getSource('slope-angle')) {
+        map.addSource('slope-angle', {
+          type: 'raster',
+          tiles: ['slope-angle://{z}/{x}/{y}'],
+          tileSize: 256,
+          minzoom: 10,
+          maxzoom: 15,
+        });
+      }
+      if (!map.getLayer('slope-angle-overlay')) {
+        const beforeLayer =
+          map.getLayer('topo-contours-minor')
+            ? 'topo-contours-minor'
+            : map.getLayer('topo-contours-major')
+              ? 'topo-contours-major'
+              : map.getLayer('osm-runs-casing')
+                ? 'osm-runs-casing'
+                : undefined;
+        map.addLayer(
+          {
+            id: 'slope-angle-overlay',
+            type: 'raster',
+            source: 'slope-angle',
+            minzoom: 10,
+            maxzoom: 15,
+            layout: { visibility: 'visible' },
+            paint: {
+              'raster-opacity': 0.92,
+              'raster-fade-duration': 150,
+            },
+          },
+          beforeLayer,
+        );
+      } else {
+        map.setLayoutProperty('slope-angle-overlay', 'visibility', 'visible');
+      }
+    } else if (map.getLayer('slope-angle-overlay')) {
+      map.setLayoutProperty('slope-angle-overlay', 'visibility', 'none');
+    }
+
+    const show3DBuildings = Boolean(
+      is3DRef.current &&
+        renderConfigRef.current.enable3DBuildings &&
+        basemapModeRef.current !== 'satellite' &&
+        useOnlineCartographyRef.current,
+    );
+    if (show3DBuildings) {
+      if (map.getLayer('base-buildings-3d')) {
+        map.setLayoutProperty('base-buildings-3d', 'visibility', 'visible');
+      } else if (map.getSource('openmaptiles')) {
+        const isDarkTheme = basemapModeRef.current === 'night' || themeRef.current === 'dark';
+        map.addLayer(
+          {
+            id: 'base-buildings-3d',
+            type: 'fill-extrusion',
+            source: 'openmaptiles',
+            'source-layer': 'building',
+            minzoom: 14,
+            layout: { visibility: 'visible' },
+            paint: {
+              'fill-extrusion-color': isDarkTheme ? '#243246' : '#DCE4EE',
+              'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
+              'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+              'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 14.6, 0.86],
+            },
+          },
+          map.getLayer('base-roads-casing') ? 'base-roads-casing' : undefined,
+        );
+      }
+    } else if (map.getLayer('base-buildings-3d')) {
+      map.setLayoutProperty('base-buildings-3d', 'visibility', 'none');
+    }
+  };
 
   const attachOverlayLayers = (map: MapLibreMap) => {
     const data = geojsonRef.current;
@@ -608,6 +749,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     ensureSource(SOURCE_IDS.lifts, data.lifts);
     ensureSource(SOURCE_IDS.liftTicks, data.liftTicks);
     ensureSource(SOURCE_IDS.selectedEdge, data.selectedEdge);
+    ensureSource(SOURCE_IDS.selectedOsm, data.selectedOsm);
     ensureSource(SOURCE_IDS.nodes, data.nodes);
     ensureSource(SOURCE_IDS.peaks, data.peaks);
     ensureSource(SOURCE_IDS.pois, data.pois);
@@ -639,6 +781,53 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
           'line-width': 14,
           'line-blur': 2.5,
           'line-opacity': isDark ? 0.55 : 0.45,
+        },
+      });
+    }
+
+    if (!map.getLayer('selected-osm-glow')) {
+      map.addLayer({
+        id: 'selected-osm-glow',
+        type: 'line',
+        source: SOURCE_IDS.selectedOsm,
+        filter: ['==', ['geometry-type'], 'LineString'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#38BDF8',
+          'line-width': 14,
+          'line-blur': 4,
+          'line-opacity': 0.55,
+        },
+      });
+    }
+
+    if (!map.getLayer('selected-osm-core')) {
+      map.addLayer({
+        id: 'selected-osm-core',
+        type: 'line',
+        source: SOURCE_IDS.selectedOsm,
+        filter: ['==', ['geometry-type'], 'LineString'],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': isDark ? '#7DD3FC' : '#0284C7',
+          'line-width': 4.5,
+          'line-opacity': 0.96,
+        },
+      });
+    }
+
+    if (!map.getLayer('selected-osm-endpoints')) {
+      map.addLayer({
+        id: 'selected-osm-endpoints',
+        type: 'circle',
+        source: SOURCE_IDS.selectedOsm,
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-radius': 6.5,
+          'circle-color': '#38BDF8',
+          'circle-stroke-color': '#FFFFFF',
+          'circle-stroke-width': 2.2,
+          'circle-opacity': 0.98,
         },
       });
     }
@@ -1461,7 +1650,8 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
         maxTileCacheSize: cfg.maxTileCacheSize,
         maxTileCacheZoomLevels: cfg.maxTileCacheZoomLevels,
         cancelPendingTileRequestsWhileZooming: true,
-        fadeDuration: 160,
+        fadeDuration: 90,
+        dragPan: { linearity: 0.28, maxSpeed: 1800, deceleration: 2400 },
         refreshExpiredTiles: false,
         attributionControl: false,
       });
@@ -1471,7 +1661,47 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     }
 
     mapRef.current = map;
-    lastStyleSigRef.current = `${theme}|${basemapMode}|${showSlopeAngle && slopeProtocolReady ? 'slope1' : 'slope0'}|${renderConfigRef.current.enable3DBuildings ? 'b3d1' : 'b3d0'}|${renderConfigRef.current.fineContours ? 'fc1' : 'fc0'}|${unitSystem}|${useOnlineCartography ? 'online' : `${graph.summary.id}|${offlinePack?.id ?? 'nopack'}`}`;
+    lastStyleSigRef.current = `${theme}|${basemapMode}|${renderConfigRef.current.fineContours ? 'fc1' : 'fc0'}|${unitSystem}|${useOnlineCartography ? 'online' : `${graph.summary.id}|${offlinePack?.id ?? 'nopack'}`}`;
+
+    const elevationCache = new Map<string, number>();
+    const queryQuantizedElevation = (lng: number, lat: number): number => {
+      const key = `${(lng * 5000) | 0},${(lat * 5000) | 0}`;
+      const cached = elevationCache.get(key);
+      if (cached !== undefined) return cached;
+      const elev = map.queryTerrainElevation([lng, lat]);
+      const resolved =
+        typeof elev === 'number' && Number.isFinite(elev)
+          ? elev
+          : graphRef.current.summary.baseElevationM;
+      if (elevationCache.size > 2048) {
+        elevationCache.clear();
+      }
+      elevationCache.set(key, resolved);
+      return resolved;
+    };
+
+    const frameMonitor = new FrameSmoothnessMonitor({
+      profile: renderConfigRef.current.profile,
+      basePixelRatio: renderConfigRef.current.pixelRatio,
+      onStepDownDpr: (nextDpr) => {
+        if (typeof map.setPixelRatio === 'function') {
+          map.setPixelRatio(nextDpr);
+        }
+      },
+      onRestoreDpr: (nextDpr) => {
+        if (typeof map.setPixelRatio === 'function') {
+          map.setPixelRatio(nextDpr);
+        }
+      },
+    });
+    frameMonitorRef.current = frameMonitor;
+
+    const detachGestures = attachAlpineGestures(map, {
+      getElevationM: queryQuantizedElevation,
+      onLongPress: (loc) => {
+        onLongPressMapLocationRef.current?.(loc);
+      },
+    });
 
     map.addControl(
       new maplibregl.NavigationControl({
@@ -1481,16 +1711,27 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
       'bottom-right',
     );
 
-    const syncBearing = () => {
-      if (!onMapBearingChangeRef.current) return;
+    let lastThrottledBearingAt = 0;
+    const syncBearing = (forceEmit = false) => {
       const rounded = Math.round(normalizeHeadingDeg(map.getBearing())) % 360;
+      if (typeof document !== 'undefined') {
+        document.documentElement.style.setProperty('--alpine-map-bearing', `${-rounded}deg`);
+      }
+      if (!onMapBearingChangeRef.current) return;
+      if (!forceEmit) {
+        if (!compassPanelOpenRef.current) return;
+        const now = Date.now();
+        if (now - lastThrottledBearingAt < 160) return;
+        lastThrottledBearingAt = now;
+      }
       if (lastEmittedBearingRef.current !== rounded) {
         lastEmittedBearingRef.current = rounded;
         onMapBearingChangeRef.current(rounded);
       }
     };
 
-    map.on('rotate', syncBearing);
+    map.on('rotate', () => syncBearing(false));
+    map.on('rotateend', () => syncBearing(true));
     map.on('rotatestart', (e) => {
       if (
         (e as { originalEvent?: unknown }).originalEvent &&
@@ -1509,6 +1750,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
 
     map.on('style.load', () => {
       styleReadyRef.current = true;
+      syncImperativeLayers(map);
       attachOverlayLayers(map);
       const [lodMaxZoom, lodRatio] = renderConfigRef.current.terrainLod;
       if (typeof map.setSourceTileLodParams === 'function') {
@@ -1538,17 +1780,19 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
 
     map.on('load', () => {
       styleReadyRef.current = true;
+      syncImperativeLayers(map);
       attachOverlayLayers(map);
       scheduleDeclutter();
-      syncBearing();
+      syncBearing(true);
       onMapReadyRef.current?.();
     });
 
     let lastNetworkSig = '';
     let emitTimer: number | null = null;
+    let emitIdleHandle: number | null = null;
 
     const emitViewportNetworkNow = () => {
-      if (!styleReadyRef.current) return;
+      if (!styleReadyRef.current || map.isMoving()) return;
 
       if (!useOnlineCartographyRef.current && offlinePackRef.current) {
         const activePack = offlinePackRef.current;
@@ -1564,7 +1808,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
         return;
       }
 
-      if (map.getSource('openskimap') && onViewportNetworkChangeRef.current) {
+      if (needsTopologyRef.current && map.getSource('openskimap') && onViewportNetworkChangeRef.current) {
         try {
           const rawRuns = map.querySourceFeatures('openskimap', { sourceLayer: 'runs' });
           const rawLifts = map.querySourceFeatures('openskimap', { sourceLayer: 'lifts' });
@@ -1580,7 +1824,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
             onViewportNetworkChangeRef.current({
               runFeatures,
               liftFeatures,
-              sampleElevationM: (lng: number, lat: number) => map.queryTerrainElevation([lng, lat]) ?? 2000,
+              sampleElevationM: queryQuantizedElevation,
             });
           }
         } catch {
@@ -1640,12 +1884,38 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
       if (emitTimer !== null) {
         window.clearTimeout(emitTimer);
       }
+      if (emitIdleHandle !== null && typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+        (window as unknown as { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(
+          emitIdleHandle,
+        );
+        emitIdleHandle = null;
+      }
       emitTimer = window.setTimeout(() => {
         emitTimer = null;
-        emitViewportNetworkNow();
+        if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+          emitIdleHandle = (
+            window as unknown as {
+              requestIdleCallback: (cb: () => void, opts?: { timeout?: number }) => number;
+            }
+          ).requestIdleCallback(
+            () => {
+              emitIdleHandle = null;
+              emitViewportNetworkNow();
+            },
+            { timeout: 600 },
+          );
+        } else {
+          emitViewportNetworkNow();
+        }
       }, 250);
     };
 
+    map.on('movestart', () => {
+      if (typeof document !== 'undefined') {
+        document.documentElement.dataset.mapMoving = 'true';
+      }
+      frameMonitor.start();
+    });
     map.on('move', scheduleDeclutter);
     map.on('dragstart', (e) => {
       if ((e as { originalEvent?: unknown }).originalEvent) {
@@ -1655,7 +1925,11 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     map.on('zoom', scheduleDeclutter);
     map.on('resize', scheduleDeclutter);
     map.on('moveend', () => {
-      syncBearing();
+      if (typeof document !== 'undefined') {
+        delete document.documentElement.dataset.mapMoving;
+      }
+      frameMonitor.stop();
+      syncBearing(true);
       scheduleEmitViewportNetwork();
     });
     map.on('idle', scheduleEmitViewportNetwork);
@@ -1806,6 +2080,18 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
         window.clearTimeout(emitTimer);
         emitTimer = null;
       }
+      if (emitIdleHandle !== null && typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+        (window as unknown as { cancelIdleCallback: (id: number) => void }).cancelIdleCallback(
+          emitIdleHandle,
+        );
+        emitIdleHandle = null;
+      }
+      if (typeof document !== 'undefined') {
+        delete document.documentElement.dataset.mapMoving;
+      }
+      frameMonitor.stop();
+      frameMonitorRef.current = null;
+      detachGestures();
       if (hoverRaf !== null) {
         cancelAnimationFrame(hoverRaf);
         hoverRaf = null;
@@ -1828,6 +2114,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
+    frameMonitorRef.current?.setProfile(renderConfig.profile, renderConfig.pixelRatio);
     if (typeof map.setPixelRatio === 'function') {
       map.setPixelRatio(renderConfig.pixelRatio);
     }
@@ -1844,11 +2131,12 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
         // Ignore if source missing in offline style
       }
     }
-  }, [renderConfig.pixelRatio, renderConfig.terrainLod]);
+  }, [renderConfig.profile, renderConfig.pixelRatio, renderConfig.terrainLod]);
 
-  // Rebuild style ONLY when theme, basemapMode, slope shader, detail flags, unitSystem, or online/offline cartography mode changes
+  // Rebuild style ONLY when theme, basemapMode, fineContours, unitSystem, or online/offline cartography mode changes
+  // (Avalanche slope-angle and 3D buildings are toggled imperatively without rebuilding the style)
   const effectiveSlopeOn = showSlopeAngle && slopeProtocolReady;
-  const styleSignature = `${theme}|${basemapMode}|${effectiveSlopeOn ? 'slope1' : 'slope0'}|${renderConfig.enable3DBuildings ? 'b3d1' : 'b3d0'}|${renderConfig.fineContours ? 'fc1' : 'fc0'}|${unitSystem}|${useOnlineCartography ? 'online' : `${graph.summary.id}|${offlinePack?.id ?? 'nopack'}`}`;
+  const styleSignature = `${theme}|${basemapMode}|${renderConfig.fineContours ? 'fc1' : 'fc0'}|${unitSystem}|${useOnlineCartography ? 'online' : `${graph.summary.id}|${offlinePack?.id ?? 'nopack'}`}`;
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -1875,6 +2163,14 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [styleSignature]);
+
+  // Imperatively toggle Avalanche Slope overlay & 3D buildings without map.setStyle()
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    syncImperativeLayers(map);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveSlopeOn, renderConfig.enable3DBuildings, is3D, basemapMode, useOnlineCartography, theme]);
 
   // Emit offline pack network & peaks immediately when switching into offline mode with a saved pack
   useEffect(() => {
@@ -1973,6 +2269,12 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     if (!map || !styleReadyRef.current) return;
     (map.getSource(SOURCE_IDS.selectedEdge) as GeoJSONSource | undefined)?.setData(selectedEdgeGeoJson);
   }, [selectedEdgeGeoJson]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    (map.getSource(SOURCE_IDS.selectedOsm) as GeoJSONSource | undefined)?.setData(selectedOsmGeoJson);
+  }, [selectedOsmGeoJson]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -2346,4 +2648,4 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
       aria-label={`${graph.summary.name} 3D Alpine Trail Map`}
     />
   );
-};
+});

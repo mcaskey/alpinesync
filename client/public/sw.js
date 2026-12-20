@@ -1,11 +1,13 @@
-const CACHE_VERSION = 'alpinesync-v9';
+const CACHE_VERSION = 'alpinesync-v10';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 const API_CACHE = `${CACHE_VERSION}-api`;
 const TILE_CACHE = `${CACHE_VERSION}-tiles`;
+const FONT_CACHE = `${CACHE_VERSION}-fonts`;
 const WEATHER_CACHE = `${CACHE_VERSION}-weather`;
 
 const MAX_TILE_ENTRIES = 450;
+const MAX_FONT_ENTRIES = 120;
 const MAX_WEATHER_ENTRIES = 40;
 
 const APP_SHELL_URLS = ['/', '/index.html', '/manifest.webmanifest'];
@@ -53,14 +55,33 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Cross-origin DEM, vector tiles & font glyphs: bounded CacheFirst (skip opaque responses)
+  // Cross-origin DEM, vector tiles & font glyphs (skip opaque responses)
   if (url.origin !== self.location.origin) {
     if (
-      url.hostname === 'tiles.mapterhorn.com' ||
-      url.hostname === 'tiles.openfreemap.org' ||
+      url.hostname === 'fonts.googleapis.com' ||
       url.hostname === 'fonts.gstatic.com' ||
-      url.hostname === 'fonts.googleapis.com'
+      (url.hostname === 'tiles.openfreemap.org' && url.pathname.startsWith('/fonts'))
     ) {
+      event.respondWith(
+        caches.open(FONT_CACHE).then(async (cache) => {
+          const cached = await cache.match(request);
+          const networkFetch = fetch(request)
+            .then((response) => {
+              if (response.ok && response.type !== 'opaque') {
+                void cache
+                  .put(request, response.clone())
+                  .then(() => trimCache(FONT_CACHE, MAX_FONT_ENTRIES));
+              }
+              return response;
+            })
+            .catch(() => cached || Response.error());
+          return cached || networkFetch;
+        }),
+      );
+      return;
+    }
+
+    if (url.hostname === 'tiles.mapterhorn.com' || url.hostname === 'tiles.openfreemap.org') {
       event.respondWith(
         caches.open(TILE_CACHE).then(async (cache) => {
           const cached = await cache.match(request);

@@ -9,25 +9,43 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // High-capacity native HTTP disk + memory cache for lazy-loaded map tiles, DEMs, and weather
         URLCache.shared = URLCache(
-            memoryCapacity: 64 * 1024 * 1024,
-            diskCapacity: 256 * 1024 * 1024,
+            memoryCapacity: 96 * 1024 * 1024,
+            diskCapacity: 384 * 1024 * 1024,
             diskPath: "alpinesync-http-cache"
         )
 
-        // Tune WKWebView for 120fps WebGL rendering without overscroll rubber-banding
+        // Tune WKWebView for 120fps WebGL rendering without overscroll rubber-banding or touch delay
         DispatchQueue.main.async {
-            if let vc = self.window?.rootViewController as? CAPBridgeViewController,
-               let webView = vc.webView {
-                webView.scrollView.bounces = false
-                webView.scrollView.contentInsetAdjustmentBehavior = .never
-                webView.allowsLinkPreview = false
-                webView.isOpaque = true
-                let canvasBg = UIColor(red: 0.957, green: 0.961, blue: 0.969, alpha: 1.0)
-                webView.backgroundColor = canvasBg
-                webView.scrollView.backgroundColor = canvasBg
-            }
+            self.configureWebViewPerformance()
         }
         return true
+    }
+
+    private func configureWebViewPerformance() {
+        guard let vc = self.window?.rootViewController as? CAPBridgeViewController,
+              let webView = vc.webView else {
+            return
+        }
+
+        let scrollView = webView.scrollView
+        scrollView.delaysContentTouches = false
+        scrollView.canCancelContentTouches = false
+        scrollView.bounces = false
+        scrollView.alwaysBounceVertical = false
+        scrollView.alwaysBounceHorizontal = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.minimumZoomScale = 1.0
+        scrollView.maximumZoomScale = 1.0
+        scrollView.contentInsetAdjustmentBehavior = .never
+
+        webView.allowsBackForwardNavigationGestures = false
+        webView.allowsLinkPreview = false
+        webView.isOpaque = true
+
+        let canvasBg = UIColor(red: 0.957, green: 0.961, blue: 0.969, alpha: 1.0)
+        webView.backgroundColor = canvasBg
+        scrollView.backgroundColor = canvasBg
     }
 
     func applicationWillResignActive(_ application: UIApplication) {
@@ -46,6 +64,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func applicationDidBecomeActive(_ application: UIApplication) {
         // Restart any tasks that were paused (or not yet started) while the application was inactive. If the application was previously in the background, optionally refresh the user interface.
+        configureWebViewPerformance()
     }
 
     func applicationWillTerminate(_ application: UIApplication) {

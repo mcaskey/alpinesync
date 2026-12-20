@@ -32,8 +32,8 @@ const config: CapacitorConfig = {
     },
     SplashScreen: {
       launchAutoHide: false,
-      launchShowDuration: 2200,
-      launchFadeOutDuration: 220,
+      launchShowDuration: 1200,
+      launchFadeOutDuration: 180,
       backgroundColor: '#F4F5F7',
       showSpinner: false,
     },

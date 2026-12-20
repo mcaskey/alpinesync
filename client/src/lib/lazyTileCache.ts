@@ -6,8 +6,8 @@ const DB_VERSION = 1;
 const STORE_NAME = 'tiles';
 const INDEX_NAME = 'by_lastAccess';
 
-const L1_MAX_ENTRIES = 64;
-const L1_MAX_BYTES = 16 * 1024 * 1024;
+const L1_MAX_ENTRIES = 180;
+const L1_MAX_BYTES = 36 * 1024 * 1024;
 const L2_SOFT_MAX_ENTRIES = 600;
 const L2_SOFT_MAX_BYTES = 96 * 1024 * 1024;
 const DEFAULT_TTL_MS = 14 * 24 * 60 * 60 * 1000;
@@ -38,6 +38,62 @@ const inFlight = new Map<
 >();
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 let writeCountSincePrune = 0;
+const l2KnownKeys = new Set<string>();
+let l2Hydrated = false;
+let l2HydrationStarted = false;
+let pruneScheduled = false;
+
+function scheduleIdle(cb: () => void): void {
+  if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+    (
+      window as unknown as {
+        requestIdleCallback: (fn: () => void, opts?: { timeout?: number }) => number;
+      }
+    ).requestIdleCallback(cb, { timeout: 1000 });
+    return;
+  }
+  setTimeout(cb, 200);
+}
+
+function hydrateL2Keys(db: IDBDatabase): void {
+  if (l2HydrationStarted) return;
+  l2HydrationStarted = true;
+  try {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    if (typeof store.getAllKeys === 'function') {
+      const req = store.getAllKeys();
+      req.onsuccess = () => {
+        const keys = req.result;
+        if (Array.isArray(keys)) {
+          for (const k of keys) {
+            if (typeof k === 'string') l2KnownKeys.add(k);
+          }
+        }
+        l2Hydrated = true;
+      };
+      req.onerror = () => {
+        l2Hydrated = false;
+      };
+      return;
+    }
+    const cursorReq = store.openKeyCursor();
+    cursorReq.onsuccess = () => {
+      const cursor = cursorReq.result;
+      if (cursor) {
+        if (typeof cursor.key === 'string') l2KnownKeys.add(cursor.key);
+        cursor.continue();
+      } else {
+        l2Hydrated = true;
+      }
+    };
+    cursorReq.onerror = () => {
+      l2Hydrated = false;
+    };
+  } catch {
+    l2Hydrated = false;
+  }
+}
 
 function getL1(key: string): L1Entry | undefined {
   const hit = l1Cache.get(key);
@@ -82,7 +138,11 @@ function openTileDb(): Promise<IDBDatabase | null> {
           store.createIndex(INDEX_NAME, 'lastAccessMs', { unique: false });
         }
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        hydrateL2Keys(db);
+        resolve(db);
+      };
       req.onerror = () => resolve(null);
     } catch {
       resolve(null);
@@ -92,6 +152,9 @@ function openTileDb(): Promise<IDBDatabase | null> {
 }
 
 async function readL2(key: string): Promise<L2Record | null> {
+  if (l2Hydrated && !l2KnownKeys.has(key)) {
+    return null;
+  }
   const db = await openTileDb();
   if (!db) return null;
   return new Promise((resolve) => {
@@ -114,7 +177,10 @@ async function writeL2(record: L2Record): Promise<void> {
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).put(record);
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => {
+        l2KnownKeys.add(record.key);
+        resolve();
+      };
       tx.onerror = () => resolve();
     } catch {
       resolve();
@@ -122,9 +188,13 @@ async function writeL2(record: L2Record): Promise<void> {
   });
 
   writeCountSincePrune += 1;
-  if (writeCountSincePrune >= 24) {
+  if (writeCountSincePrune >= 24 && !pruneScheduled) {
     writeCountSincePrune = 0;
-    void pruneL2(db);
+    pruneScheduled = true;
+    scheduleIdle(() => {
+      pruneScheduled = false;
+      void pruneL2(db);
+    });
   }
 }
 
@@ -153,6 +223,7 @@ async function pruneL2(db: IDBDatabase): Promise<void> {
           const overBytes = runningBytes > L2_SOFT_MAX_BYTES;
           if (!overCount && !overBytes) break;
           store.delete(records[i].key);
+          l2KnownKeys.delete(records[i].key);
           runningBytes -= records[i].byteLength;
         }
       };
@@ -171,7 +242,10 @@ async function deleteL2(key: string): Promise<void> {
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       tx.objectStore(STORE_NAME).delete(key);
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => {
+        l2KnownKeys.delete(key);
+        resolve();
+      };
       tx.onerror = () => resolve();
     } catch {
       resolve();
@@ -410,6 +484,7 @@ export async function clearLazyTileCache(): Promise<void> {
   l1Cache.clear();
   l1TotalBytes = 0;
   inFlight.clear();
+  l2KnownKeys.clear();
   const db = await openTileDb();
   if (!db) return;
   await new Promise<void>((resolve) => {
@@ -428,4 +503,10 @@ export function resetLazyTileCacheForTests(): void {
   l1Cache.clear();
   l1TotalBytes = 0;
   inFlight.clear();
+  l2KnownKeys.clear();
+  l2Hydrated = false;
+  l2HydrationStarted = false;
+  dbPromise = null;
+  writeCountSincePrune = 0;
+  pruneScheduled = false;
 }

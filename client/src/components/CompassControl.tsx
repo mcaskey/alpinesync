@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { LocateFixed, X } from 'lucide-react';
 import type {
   CompassPermissionState,
@@ -36,7 +37,7 @@ const SENSOR_LABELS: Record<CompassSensorSource, string> = {
   none: 'Map Bearing',
 };
 
-export function CompassControl({
+export const CompassControl = memo(function CompassControl({
   compassMode,
   mapBearingDeg,
   liveHeadingDeg,
@@ -73,7 +74,7 @@ export function CompassControl({
         <section
           aria-label="Compass modes and dial"
           data-testid="compass-panel"
-          className="absolute right-[calc(100%+0.5rem)] bottom-0 w-[min(calc(100vw-4.5rem),288px)] rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-xl backdrop-blur-md"
+          className="hud-glass absolute right-[calc(100%+0.5rem)] bottom-0 w-[min(calc(100vw-4.5rem),288px)] rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-xl"
         >
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <span className="font-[var(--font-display)] text-sm font-bold tracking-wide text-[var(--color-ink-primary)]">
@@ -83,7 +84,7 @@ export function CompassControl({
               type="button"
               onClick={onToggleOpen}
               aria-label="Close compass dial"
-              className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl text-[var(--color-ink-muted)] transition-colors duration-150 hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-ink-primary)]"
+              className="hud-press flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl text-[var(--color-ink-muted)] hover:bg-[var(--color-bg-surface)] hover:text-[var(--color-ink-primary)]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -191,7 +192,7 @@ export function CompassControl({
                   onClick={() => onSelectMode(mode)}
                   aria-pressed={selected}
                   data-testid={`compass-mode-option-${mode}`}
-                  className={`flex min-h-[44px] items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors duration-150 ${
+                  className={`hud-press flex min-h-[44px] items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-semibold ${
                     selected
                       ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                       : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] hover:opacity-90'
@@ -218,7 +219,7 @@ export function CompassControl({
             <button
               type="button"
               onClick={onResetNorth}
-              className="flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90"
+              className="hud-press flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)] hover:opacity-90"
             >
               Reset North
             </button>
@@ -226,7 +227,7 @@ export function CompassControl({
               type="button"
               onClick={onRecenterMountain}
               aria-label="Recenter mountain camera"
-              className="flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90"
+              className="hud-press flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)] hover:opacity-90"
             >
               Recenter
             </button>
@@ -234,7 +235,7 @@ export function CompassControl({
         </section>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 shadow-md backdrop-blur-md">
+      <div className="hud-glass overflow-hidden rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 shadow-md">
         {onLocateMe && (
           <button
             type="button"
@@ -249,7 +250,7 @@ export function CompassControl({
                   ? 'Following my GPS position'
                   : 'Center on my GPS position'
             }
-            className={`relative flex min-h-[44px] min-w-[44px] items-center justify-center border-b border-[var(--color-border-whisper)] transition-colors duration-150 ${
+            className={`hud-press relative flex min-h-[44px] min-w-[44px] items-center justify-center border-b border-[var(--color-border-whisper)] ${
               isFollowingGps
                 ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                 : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
@@ -276,7 +277,7 @@ export function CompassControl({
           data-testid="compass-mode-toggle"
           aria-label={`Compass mode: ${activeMeta.label}. Tap to switch`}
           title={`Compass: ${activeMeta.label} (C to cycle)`}
-          className={`flex min-h-[44px] min-w-[44px] items-center justify-center transition-colors duration-150 ${
+          className={`hud-press flex min-h-[44px] min-w-[44px] items-center justify-center ${
             isLockedMode
               ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
               : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
@@ -287,7 +288,13 @@ export function CompassControl({
             height="22"
             viewBox="0 0 24 24"
             aria-hidden="true"
-            style={{ transform: `rotate(${-displayDeg}deg)` }}
+            style={{
+              transform:
+                compassMode !== 'heading-up'
+                  ? 'rotate(var(--alpine-map-bearing, 0deg))'
+                  : `rotate(${-displayDeg}deg)`,
+              willChange: 'transform',
+            }}
           >
             <circle
               cx="12"
@@ -311,7 +318,7 @@ export function CompassControl({
           aria-expanded={open}
           aria-label="Open compass modes and dial"
           title="Open compass modes and dial"
-          className={`flex min-h-[44px] min-w-[44px] items-center justify-center border-t border-[var(--color-border-whisper)] font-[var(--font-mono)] text-[11px] font-bold tracking-tight transition-colors duration-150 ${
+          className={`hud-press flex min-h-[44px] min-w-[44px] items-center justify-center border-t border-[var(--color-border-whisper)] font-[var(--font-mono)] text-[11px] font-bold tracking-tight ${
             open
               ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
               : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
@@ -322,4 +329,4 @@ export function CompassControl({
       </div>
     </div>
   );
-}
+});

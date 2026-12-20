@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-export const RELEASE_VERSION = process.env.ALPINESYNC_RELEASE_VERSION || '1.7.0';
+export const RELEASE_VERSION = process.env.ALPINESYNC_RELEASE_VERSION || '1.8.0';
 export const RELEASE_TAG = `v${RELEASE_VERSION}`;
 export const FALLBACK_LEGACY_TAG = 'v1.0.0';
 export const GITHUB_REPO_SLUG = 'mcaskey/alpinesync';

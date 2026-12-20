@@ -45,6 +45,10 @@ export function useDeviceCompass({
   const [magnetometerHeadingDeg, setMagnetometerHeadingDeg] = useState<number | null>(null);
   const [permissionState, setPermissionState] = useState<CompassPermissionState>('idle');
   const lastSmoothedRef = useRef<number | null>(null);
+  const lastStateHeadingRef = useRef<number | null>(null);
+  const lastStateUpdateAtRef = useRef<number>(0);
+  const lastCssHeadingRef = useRef<number | null>(null);
+  const rafIdRef = useRef<number | null>(null);
 
   const requestCompassAccess = useCallback(async (): Promise<boolean> => {
     if (typeof window === 'undefined' || typeof window.DeviceOrientationEvent === 'undefined') {
@@ -96,12 +100,35 @@ export function useDeviceCompass({
       const smoothed = smoothHeadingDeg(lastSmoothedRef.current, rawHeading, 0.25);
       if (
         lastSmoothedRef.current !== null &&
-        Math.abs(shortestAngleDeltaDeg(lastSmoothedRef.current, smoothed)) < 1.5
+        Math.abs(shortestAngleDeltaDeg(lastSmoothedRef.current, smoothed)) < 0.5
       ) {
         return;
       }
       lastSmoothedRef.current = smoothed;
-      setMagnetometerHeadingDeg(Math.round(smoothed));
+      const rounded = Math.round(smoothed);
+
+      if (lastCssHeadingRef.current !== rounded && typeof document !== 'undefined') {
+        lastCssHeadingRef.current = rounded;
+        if (rafIdRef.current !== null) {
+          window.cancelAnimationFrame(rafIdRef.current);
+        }
+        rafIdRef.current = window.requestAnimationFrame(() => {
+          rafIdRef.current = null;
+          document.documentElement.style.setProperty('--alpine-compass-heading', `${-rounded}deg`);
+        });
+      }
+
+      const now = performance.now();
+      const isFirst = lastStateHeadingRef.current === null;
+      const deltaOk =
+        isFirst || Math.abs(shortestAngleDeltaDeg(lastStateHeadingRef.current!, smoothed)) >= 2.5;
+      const intervalOk = isFirst || now - lastStateUpdateAtRef.current >= 120;
+
+      if (deltaOk && intervalOk) {
+        lastStateHeadingRef.current = smoothed;
+        lastStateUpdateAtRef.current = now;
+        setMagnetometerHeadingDeg(rounded);
+      }
       setPermissionState((prev) => (prev === 'idle' ? 'granted' : prev));
     };
 
@@ -111,6 +138,10 @@ export function useDeviceCompass({
     return () => {
       window.removeEventListener('deviceorientationabsolute', handleOrientation);
       window.removeEventListener('deviceorientation', handleOrientation);
+      if (rafIdRef.current !== null) {
+        window.cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
     };
   }, [enabled]);
 

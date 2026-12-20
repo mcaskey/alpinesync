@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   Layers,
@@ -39,7 +39,7 @@ export interface ActiveMountainInfo {
   websites?: string[];
 }
 
-interface TopBarProps {
+export interface TopBarProps {
   activeMountain: ActiveMountainInfo;
   basemapMode: BasemapMode;
   is3D: boolean;
@@ -50,6 +50,16 @@ interface TopBarProps {
   showSquadHeatmap?: boolean;
   profile: AlpineProfile | null;
   emergencyActive?: boolean;
+  localFeatures?: Array<{
+    id: string;
+    name: string;
+    kind: 'run' | 'lift' | 'peak' | 'spot';
+    subtitle?: string;
+    difficulty?: string;
+    lngLat: [number, number];
+    elevationM?: number;
+  }>;
+  onSelectLocalFeature?: (feat: NonNullable<TopBarProps['localFeatures']>[number]) => void;
   onSelectDestination: (dest: WorldSkiDestination) => void;
   onSelectGlobalResult: (result: GlobalMountainSearchResult) => void;
   onChangeBasemapMode: (mode: BasemapMode) => void;
@@ -63,6 +73,45 @@ interface TopBarProps {
   onOpenAuth: () => void;
   onOpenAccount: () => void;
   searchOpenExternal?: number;
+}
+
+type LocalCategoryFilter = 'all' | 'lift' | 'run' | 'peak';
+
+const LOCAL_CATEGORY_TABS: Array<{ id: LocalCategoryFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'lift', label: 'Lifts' },
+  { id: 'run', label: 'Runs' },
+  { id: 'peak', label: 'Peaks' },
+];
+
+function getLocalFeatureDotClass(
+  kind: 'run' | 'lift' | 'peak' | 'spot',
+  difficulty?: string,
+): string {
+  if (kind === 'lift') return 'bg-[#334155]';
+  if (kind === 'peak' || kind === 'spot') return 'bg-[var(--color-ink-muted)]';
+  switch (difficulty?.toLowerCase()) {
+    case 'novice':
+    case 'green':
+      return 'bg-[var(--color-piste-green)]';
+    case 'easy':
+    case 'blue':
+      return 'bg-[var(--color-piste-blue)]';
+    case 'intermediate':
+    case 'red':
+      return 'bg-[var(--color-piste-red)]';
+    case 'advanced':
+    case 'expert':
+    case 'extreme':
+    case 'black':
+    case 'double_black':
+      return 'bg-[var(--color-piste-black)]';
+    case 'freeride':
+    case 'yellow':
+      return 'bg-[var(--color-piste-yellow)]';
+    default:
+      return 'bg-[var(--color-piste-blue)]';
+  }
 }
 
 type ContinentTab =
@@ -82,7 +131,7 @@ const CONTINENT_TABS: ContinentTab[] = [
   'Oceania',
 ];
 
-export function TopBar({
+export const TopBar = memo(function TopBar({
   activeMountain,
   basemapMode,
   is3D,
@@ -93,6 +142,8 @@ export function TopBar({
   showSquadHeatmap = false,
   profile,
   emergencyActive = false,
+  localFeatures,
+  onSelectLocalFeature,
   onSelectDestination,
   onSelectGlobalResult,
   onChangeBasemapMode,
@@ -110,6 +161,7 @@ export function TopBar({
   const [searchOpen, setSearchOpen] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
   const [continentTab, setContinentTab] = useState<ContinentTab>('All');
+  const [localCategory, setLocalCategory] = useState<LocalCategoryFilter>('all');
   const [query, setQuery] = useState('');
   const [globalResults, setGlobalResults] = useState<GlobalMountainSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -155,6 +207,26 @@ export function TopBar({
       window.clearTimeout(timer);
     };
   }, [query]);
+
+  const filteredLocalFeatures = useMemo(() => {
+    if (!localFeatures || localFeatures.length === 0) return [];
+    const q = query.trim().toLowerCase();
+    const matched: NonNullable<TopBarProps['localFeatures']> = [];
+    for (let i = 0; i < localFeatures.length; i += 1) {
+      const feat = localFeatures[i];
+      if (localCategory !== 'all' && feat.kind !== localCategory) continue;
+      if (
+        q &&
+        !feat.name.toLowerCase().includes(q) &&
+        !(feat.subtitle && feat.subtitle.toLowerCase().includes(q))
+      ) {
+        continue;
+      }
+      matched.push(feat);
+      if (matched.length >= 24) break;
+    }
+    return matched;
+  }, [localFeatures, localCategory, query]);
 
   const filteredDestinations = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -209,9 +281,9 @@ export function TopBar({
 
   return (
     <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex flex-col gap-1.5 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3">
-      <div className="pointer-events-auto flex w-full items-center justify-between gap-1 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 px-1 py-1 shadow-md backdrop-blur-md md:pointer-events-none md:border-none md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none">
+      <div className="hud-glass pointer-events-auto flex w-full items-center justify-between gap-1 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 px-1 py-1 shadow-md md:pointer-events-none md:border-none md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none">
         {/* Top-Left Pill: Active Mountain + Global Search Trigger */}
-        <div className="pointer-events-auto relative flex min-w-0 flex-1 items-center gap-0.5 md:flex-initial md:gap-1 md:rounded-2xl md:border md:border-[var(--color-border-whisper)] md:bg-[var(--color-bg-elevated)]/92 md:p-1 md:shadow-md md:backdrop-blur-md">
+        <div className="hud-glass pointer-events-auto relative flex min-w-0 flex-1 items-center gap-0.5 md:flex-initial md:gap-1 md:rounded-2xl md:border md:border-[var(--color-border-whisper)] md:bg-[var(--color-bg-elevated)]/92 md:p-1 md:shadow-md">
           <button
             type="button"
             onClick={() => {
@@ -220,7 +292,7 @@ export function TopBar({
             }}
             aria-label="Search global mountains and ski areas"
             aria-expanded={searchOpen}
-            className="flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-xl px-2 text-left transition-colors duration-150 hover:bg-[var(--color-bg-surface)] md:min-h-[46px] md:flex-initial md:px-2.5"
+            className="hud-press flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-xl px-2 text-left hover:bg-[var(--color-bg-surface)] md:min-h-[46px] md:flex-initial md:px-2.5"
           >
             <MapPin className="hidden h-4 w-4 shrink-0 text-[var(--color-ink-muted)] sm:block" />
             <span
@@ -242,7 +314,7 @@ export function TopBar({
               setLayersOpen(false);
             }}
             aria-label="Open global mountain search"
-            className={`flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl transition-colors duration-150 md:min-h-[46px] md:min-w-[46px] ${
+            className={`hud-press flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl md:min-h-[46px] md:min-w-[46px] ${
               searchOpen
                 ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                 : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
@@ -253,12 +325,12 @@ export function TopBar({
         </div>
 
         {/* Top-Right Pill: 3D/2D, Layers, SOS, Sign In / Account */}
-        <div className="pointer-events-auto relative flex shrink-0 items-center gap-0.5 md:gap-1 md:rounded-2xl md:border md:border-[var(--color-border-whisper)] md:bg-[var(--color-bg-elevated)]/92 md:p-1 md:shadow-md md:backdrop-blur-md">
+        <div className="hud-glass pointer-events-auto relative flex shrink-0 items-center gap-0.5 md:gap-1 md:rounded-2xl md:border md:border-[var(--color-border-whisper)] md:bg-[var(--color-bg-elevated)]/92 md:p-1 md:shadow-md">
           <button
             type="button"
             onClick={onToggle3D}
             aria-label={is3D ? 'Switch to 2D flat map' : 'Switch to 3D terrain relief'}
-            className={`flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl px-2 font-[var(--font-mono)] text-xs font-bold transition-colors duration-150 md:min-h-[46px] md:min-w-[46px] ${
+            className={`hud-press flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl px-2 font-[var(--font-mono)] text-xs font-bold md:min-h-[46px] md:min-w-[46px] ${
               is3D
                 ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                 : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
@@ -275,7 +347,7 @@ export function TopBar({
             }}
             aria-label="Map layers and units"
             aria-expanded={layersOpen}
-            className={`flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold transition-colors duration-150 md:min-h-[46px] md:px-2.5 ${
+            className={`hud-press flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold md:min-h-[46px] md:px-2.5 ${
               layersOpen
                 ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                 : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] hover:opacity-90'
@@ -289,7 +361,7 @@ export function TopBar({
             type="button"
             onClick={onOpenSos}
             aria-label="Emergency SOS"
-            className={`flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-xl border px-1.5 font-[var(--font-display)] text-xs font-bold tracking-wider transition-colors duration-150 md:min-h-[46px] md:px-3 ${
+            className={`hud-press flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-xl border px-1.5 font-[var(--font-display)] text-xs font-bold tracking-wider md:min-h-[46px] md:px-3 ${
               emergencyActive
                 ? 'border-[#B91C1C] bg-[#B91C1C] text-white hover:opacity-90'
                 : 'border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-canvas)]'
@@ -306,7 +378,7 @@ export function TopBar({
               type="button"
               onClick={onOpenAccount}
               aria-label={`Account @${profile.handle}`}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-90 md:min-h-[46px] md:px-2.5"
+              className="hud-press flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-surface)] px-2 text-xs font-semibold text-[var(--color-ink-primary)] hover:opacity-90 md:min-h-[46px] md:px-2.5"
             >
               <span
                 className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
@@ -321,7 +393,7 @@ export function TopBar({
               type="button"
               onClick={onOpenAuth}
               aria-label="Sign in or create account"
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-2 text-xs font-semibold text-[var(--color-action-primary-fg)] transition-opacity duration-150 hover:opacity-90 md:min-h-[46px] md:px-3"
+              className="hud-press flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-2 text-xs font-semibold text-[var(--color-action-primary-fg)] hover:opacity-90 md:min-h-[46px] md:px-3"
             >
               <LogIn className="h-4 w-4 shrink-0" />
               <span className="hidden sm:inline">Sign In</span>
@@ -481,7 +553,7 @@ export function TopBar({
 
       {/* Global Search & 6-Continent Destination Popover */}
       {searchOpen && (
-        <div className="pointer-events-auto max-h-[calc(100dvh-var(--hud-top-clearance)-var(--dock-clearance))] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-3 shadow-xl">
+        <div className="hud-glass pointer-events-auto max-h-[calc(100dvh-var(--hud-top-clearance)-var(--dock-clearance))] w-full max-w-md overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] p-3 shadow-xl">
           <div className="flex items-center gap-2">
             <div className="flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 py-2">
               <Search className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />
@@ -544,6 +616,77 @@ export function TopBar({
           </div>
 
           <div className="mt-2 max-h-72 space-y-1 overflow-y-auto">
+            {localFeatures && localFeatures.length > 0 && (
+              <div className="mb-2">
+                <div className="flex items-center justify-between gap-2 px-2 py-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                    On This Mountain
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {LOCAL_CATEGORY_TABS.map((tab) => {
+                      const selected = localCategory === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setLocalCategory(tab.id)}
+                          aria-pressed={selected}
+                          className={`hud-press min-h-[28px] rounded-md px-2 text-[11px] font-semibold ${
+                            selected
+                              ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                              : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-muted)] hover:text-[var(--color-ink-primary)]'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {filteredLocalFeatures.length > 0 ? (
+                  filteredLocalFeatures.map((feat) => (
+                    <button
+                      key={feat.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectLocalFeature?.(feat);
+                        setSearchOpen(false);
+                        setQuery('');
+                      }}
+                      className="hud-press flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-left text-sm hover:bg-[var(--color-bg-surface)]"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <span
+                          aria-hidden="true"
+                          className={`h-2 w-2 shrink-0 rounded-full ${getLocalFeatureDotClass(feat.kind, feat.difficulty)}`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-semibold text-[var(--color-ink-primary)]">
+                            {feat.name}
+                          </div>
+                          {feat.subtitle && (
+                            <div className="truncate text-xs text-[var(--color-ink-muted)]">
+                              {feat.subtitle}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      {feat.elevationM !== undefined && (
+                        <span className="tabular-nums ml-2 shrink-0 text-xs font-semibold text-[var(--color-ink-muted)]">
+                          {formatElevation(feat.elevationM, unitSystem)}
+                        </span>
+                      )}
+                    </button>
+                  ))
+                ) : (
+                  <div className="px-3 py-2 text-xs text-[var(--color-ink-muted)]">
+                    No matching runs, lifts, or peaks on {activeMountain.name}.
+                  </div>
+                )}
+              </div>
+            )}
+
             {query.trim().length >= 2 && (
               <div className="mb-2">
                 <div className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
@@ -615,4 +758,4 @@ export function TopBar({
       )}
     </header>
   );
-}
+});

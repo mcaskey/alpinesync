@@ -886,23 +886,23 @@ function MainExperience() {
     handleSelectCompassMode(cycleCompassMode(compassMode));
   }, [compassMode, handleSelectCompassMode]);
 
-  const handleToggleUnits = () => {
+  const handleToggleUnits = useCallback(() => {
     setUnitSystem((prev) => {
       const next = prev === 'metric' ? 'imperial' : 'metric';
       saveUnitSystem(next);
       return next;
     });
-  };
+  }, []);
 
-  const handleSelectDestination = (dest: WorldSkiDestination) => {
+  const handleSelectDestination = useCallback((dest: WorldSkiDestination) => {
     setActiveMountain(destinationToMountain(dest));
     setFocusTarget({ lng: dest.center[0], lat: dest.center[1], zoom: 13.4 });
     setSelectedOsmFeature(null);
     setActiveRoute(null);
     setInterceptResult(null);
-  };
+  }, []);
 
-  const handleSelectGlobalResult = (res: GlobalMountainSearchResult) => {
+  const handleSelectGlobalResult = useCallback((res: GlobalMountainSearchResult) => {
     setActiveMountain({
       id: res.id,
       name: res.name,
@@ -919,7 +919,7 @@ function MainExperience() {
     setSelectedOsmFeature(null);
     setActiveRoute(null);
     setInterceptResult(null);
-  };
+  }, []);
 
   const handleSelectSkiArea = useCallback((area: { name: string; lng: number; lat: number }) => {
     setActiveMountain((prev) => ({
@@ -1184,21 +1184,243 @@ function MainExperience() {
     return false;
   };
 
-  const handleOpenSos = (focusSafety = false) => {
-    hapticNotification('warning');
-    const lng = userPosition?.lng ?? activeMountain.center[0];
-    const lat = userPosition?.lat ?? activeMountain.center[1];
-    const elev = userPosition?.elevationM ?? activeMountain.baseElevationM;
-    const nearestTrailName = findNearestOsmTrailName(osmGraph, lng, lat);
-    const payload = buildSosPayload(null, lng, lat, elev, {
-      countryCode: activeMountain.countryCode,
-      stationName: activeMountain.name,
-      nearestTrailName,
-    });
-    setSosPayload({ ...payload, resortName: activeMountain.name });
-    setSosSafetyFocusOpen(focusSafety);
-    setSosOpen(true);
-  };
+  const handleOpenSos = useCallback(
+    (focusSafety = false) => {
+      hapticNotification('warning');
+      const lng = userPosition?.lng ?? activeMountain.center[0];
+      const lat = userPosition?.lat ?? activeMountain.center[1];
+      const elev = userPosition?.elevationM ?? activeMountain.baseElevationM;
+      const nearestTrailName = findNearestOsmTrailName(osmGraph, lng, lat);
+      const payload = buildSosPayload(null, lng, lat, elev, {
+        countryCode: activeMountain.countryCode,
+        stationName: activeMountain.name,
+        nearestTrailName,
+      });
+      setSosPayload({ ...payload, resortName: activeMountain.name });
+      setSosSafetyFocusOpen(focusSafety);
+      setSosOpen(true);
+    },
+    [
+      userPosition?.lng,
+      userPosition?.lat,
+      userPosition?.elevationM,
+      activeMountain.center,
+      activeMountain.baseElevationM,
+      activeMountain.countryCode,
+      activeMountain.name,
+      osmGraph,
+    ],
+  );
+
+  const prefetchedChunksRef = useRef(false);
+  const handleMapReady = useCallback(() => {
+    hideNativeSplashScreen();
+    if (prefetchedChunksRef.current || typeof window === 'undefined') return;
+    prefetchedChunksRef.current = true;
+    const warmChunks = () => {
+      void import('./components/RouteDrawer');
+      void import('./components/SquadDrawer');
+      void import('./components/MountainDrawer');
+      void import('./components/MapInspectCard');
+      void import('./components/SosDialog');
+    };
+    const ric = (
+      window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }
+    ).requestIdleCallback;
+    if (typeof ric === 'function') {
+      ric(warmChunks, { timeout: 1500 });
+    } else {
+      window.setTimeout(warmChunks, 600);
+    }
+  }, []);
+
+  const handleUserManualRotate = useCallback(() => {
+    setCompassMode('free');
+    saveCompassMode('free');
+  }, []);
+
+  const handleSelectOsmFeature = useCallback((feat: OsmInspectFeature) => {
+    setSelectedOsmFeature(feat);
+    setSelectedMemberId(null);
+    setSelectedMeetupPinId(null);
+    setCompassPanelOpen(false);
+  }, []);
+
+  const handleLongPressMapLocation = useCallback(
+    (loc: { lng: number; lat: number; elevationM: number }) => {
+      setSelectedOsmFeature({
+        id: `dropped-pin-${Date.now()}`,
+        kind: 'spot',
+        name: 'Dropped Pin',
+        minElevationM: loc.elevationM,
+        maxElevationM: loc.elevationM,
+        coordinates: [[loc.lng, loc.lat]],
+        center: [loc.lng, loc.lat],
+        properties: { subclass: 'viewpoint', droppedPin: true },
+      });
+      setSelectedMemberId(null);
+      setSelectedMeetupPinId(null);
+      setCompassPanelOpen(false);
+    },
+    [],
+  );
+
+  const handleSelectMember = useCallback((memberId: string) => {
+    setSelectedMemberId(memberId);
+    setSelectedOsmFeature(null);
+    setSelectedMeetupPinId(null);
+    setCompassPanelOpen(false);
+  }, []);
+
+  const localMountainFeatures = useMemo(() => {
+    const items: Array<{
+      id: string;
+      name: string;
+      kind: 'run' | 'lift' | 'peak' | 'spot';
+      subtitle?: string;
+      difficulty?: string;
+      lngLat: [number, number];
+      elevationM?: number;
+    }> = [];
+    const seen = new Set<string>();
+    for (const edge of osmGraph.edges) {
+      if (items.length >= 180) break;
+      const cleanName = edge.name?.trim();
+      if (!cleanName) continue;
+      const key = `${edge.kind}:${cleanName.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      if (!edge.coordinates || edge.coordinates.length === 0) continue;
+      seen.add(key);
+      const midpoint = edge.coordinates[Math.floor(edge.coordinates.length / 2)];
+      const fromNode = osmGraph.nodeMap.get(edge.fromNodeId);
+      const toNode = osmGraph.nodeMap.get(edge.toNodeId);
+      const topElev =
+        fromNode && toNode
+          ? Math.round(Math.max(fromNode.elevationM, toNode.elevationM))
+          : undefined;
+      items.push({
+        id: edge.featureId || edge.id,
+        name: cleanName,
+        kind: edge.kind === 'lift' ? 'lift' : 'run',
+        subtitle:
+          edge.kind === 'lift'
+            ? edge.liftType || 'Lift'
+            : edge.difficulty
+              ? `${edge.difficulty} run`
+              : 'Ski run',
+        difficulty: edge.difficulty,
+        lngLat: midpoint,
+        elevationM: edge.elevationDeltaM && topElev && topElev > 0 ? topElev : undefined,
+      });
+    }
+    for (const peak of viewportPeaks) {
+      const cleanName = peak.name?.trim();
+      if (!cleanName) continue;
+      const key = `peak:${cleanName.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({
+        id: peak.id,
+        name: cleanName,
+        kind: 'peak',
+        subtitle: `${peak.cardinal} · ${peak.distanceKm.toFixed(1)} km`,
+        lngLat: [peak.lng, peak.lat],
+        elevationM: peak.elevationM,
+      });
+    }
+    return items;
+  }, [osmGraph, viewportPeaks]);
+
+  const handleSelectLocalFeature = useCallback(
+    (feat: {
+      id: string;
+      name: string;
+      kind: 'run' | 'lift' | 'peak' | 'spot';
+      subtitle?: string;
+      difficulty?: string;
+      lngLat: [number, number];
+      elevationM?: number;
+    }) => {
+      setFocusTarget({ lng: feat.lngLat[0], lat: feat.lngLat[1], zoom: 14.5 });
+      setActiveTab('map');
+      setCompassPanelOpen(false);
+      setSelectedMemberId(null);
+      setSelectedMeetupPinId(null);
+
+      if (feat.kind === 'run' || feat.kind === 'lift') {
+        const edge = osmGraph.edges.find(
+          (e) =>
+            (e.featureId || e.id) === feat.id &&
+            (e.kind === 'lift' ? 'lift' : 'run') === feat.kind,
+        );
+        const fromNode = edge ? osmGraph.nodeMap.get(edge.fromNodeId) : undefined;
+        const toNode = edge ? osmGraph.nodeMap.get(edge.toNodeId) : undefined;
+        const minElev =
+          fromNode && toNode
+            ? Math.round(Math.min(fromNode.elevationM, toNode.elevationM))
+            : feat.elevationM;
+        const maxElev =
+          fromNode && toNode
+            ? Math.round(Math.max(fromNode.elevationM, toNode.elevationM))
+            : feat.elevationM;
+        setSelectedOsmFeature({
+          id: feat.id,
+          kind: feat.kind,
+          name: feat.name,
+          difficulty: edge?.difficulty ?? feat.difficulty,
+          liftType: edge?.liftType,
+          minElevationM: minElev,
+          maxElevationM: maxElev,
+          coordinates: edge?.coordinates ?? [feat.lngLat],
+          center: feat.lngLat,
+          properties: {},
+        });
+      } else {
+        setSelectedOsmFeature(null);
+      }
+    },
+    [osmGraph],
+  );
+
+  const handleToggle3D = useCallback(() => setIs3D((v) => !v), []);
+  const handleToggleSlopeAngle = useCallback(() => setShowSlopeAngle((v) => !v), []);
+  const handleOpenSosDefault = useCallback(() => handleOpenSos(false), [handleOpenSos]);
+  const handleOpenAuth = useCallback(() => setAuthDialogOpen(true), []);
+  const handleOpenAccount = useCallback(() => setAccountModalOpen(true), []);
+  const handleToggleCompassPanel = useCallback(() => setCompassPanelOpen((v) => !v), []);
+  const handleCycleCompassWithHaptic = useCallback(() => {
+    hapticSelection();
+    handleCycleCompassMode();
+  }, [handleCycleCompassMode]);
+  const handleSelectCompassWithHaptic = useCallback(
+    (mode: CompassMode) => {
+      hapticSelection();
+      handleSelectCompassMode(mode);
+    },
+    [handleSelectCompassMode],
+  );
+  const handleResetNorth = useCallback(
+    () => handleSelectCompassMode('north-up'),
+    [handleSelectCompassMode],
+  );
+  const handleRecenterMountain = useCallback(
+    () =>
+      setFocusTarget({
+        lng: activeMountain.center[0],
+        lat: activeMountain.center[1],
+        zoom: 13.3,
+      }),
+    [activeMountain.center],
+  );
+  const handleDockSelectTab = useCallback(
+    (tab: NavTab) => {
+      hapticSelection();
+      handleSelectTab(tab);
+    },
+    [handleSelectTab],
+  );
 
   const selectedMember = useMemo(
     () => mapMembers.find((m) => m.id === selectedMemberId) ?? null,
@@ -1275,30 +1497,21 @@ function MainExperience() {
           liveHeadingDeg={compass.effectiveHeadingDeg}
           renderProfile={renderProfile}
           saveData={networkState.saveData}
-          onMapReady={hideNativeSplashScreen}
+          selectedOsmFeature={selectedOsmFeature}
+          compassPanelOpen={compassPanelOpen}
+          needsTopology={activeTab === 'route' || activeTab === 'mountain' || showSquadAutoRoutes || sosOpen}
+          onMapReady={handleMapReady}
           onMapBearingChange={setMapBearingDeg}
-          onUserManualRotate={() => {
-            setCompassMode('free');
-            saveCompassMode('free');
-          }}
+          onUserManualRotate={handleUserManualRotate}
           onUserManualPan={userLocation.stopFollowing}
           onSelectSquadRoute={handleSelectSquadRoute}
-          onSelectOsmFeature={(feat) => {
-            setSelectedOsmFeature(feat);
-            setSelectedMemberId(null);
-            setSelectedMeetupPinId(null);
-            setCompassPanelOpen(false);
-          }}
+          onSelectOsmFeature={handleSelectOsmFeature}
+          onLongPressMapLocation={handleLongPressMapLocation}
           onSelectSkiArea={handleSelectSkiArea}
           onPickMapLocation={handlePickMapLocation}
           onViewportNetworkChange={handleViewportNetworkChange}
           onViewportPeaksChange={setViewportPeaks}
-          onSelectMember={(memberId) => {
-            setSelectedMemberId(memberId);
-            setSelectedOsmFeature(null);
-            setSelectedMeetupPinId(null);
-            setCompassPanelOpen(false);
-          }}
+          onSelectMember={handleSelectMember}
         />
       </div>
 
@@ -1319,19 +1532,21 @@ function MainExperience() {
             autoEmergency.strobeActive ||
             autoEmergency.bannerAlert?.severity === 'urgent',
         )}
+        localFeatures={localMountainFeatures}
+        onSelectLocalFeature={handleSelectLocalFeature}
         searchOpenExternal={searchTrigger}
         onSelectDestination={handleSelectDestination}
         onSelectGlobalResult={handleSelectGlobalResult}
         onChangeBasemapMode={setBasemapMode}
-        onToggle3D={() => setIs3D((v) => !v)}
-        onToggleSlopeAngle={() => setShowSlopeAngle((v) => !v)}
+        onToggle3D={handleToggle3D}
+        onToggleSlopeAngle={handleToggleSlopeAngle}
         onToggleUnitSystem={handleToggleUnits}
         onChangeCompassMode={handleSelectCompassMode}
         onToggleSquadAutoRoutes={handleToggleSquadAutoRoutes}
         onToggleSquadHeatmap={handleToggleSquadHeatmap}
-        onOpenSos={() => handleOpenSos(false)}
-        onOpenAuth={() => setAuthDialogOpen(true)}
-        onOpenAccount={() => setAccountModalOpen(true)}
+        onOpenSos={handleOpenSosDefault}
+        onOpenAuth={handleOpenAuth}
+        onOpenAccount={handleOpenAccount}
       />
 
       {/* Swiss Precision Compass Modes & Dial Control */}
@@ -1345,23 +1560,11 @@ function MainExperience() {
         isFollowingGps={userLocation.following}
         open={compassPanelOpen}
         hiddenOnMobile={hasMobileOverlay}
-        onToggleOpen={() => setCompassPanelOpen((v) => !v)}
-        onCycleMode={() => {
-          hapticSelection();
-          handleCycleCompassMode();
-        }}
-        onSelectMode={(mode) => {
-          hapticSelection();
-          handleSelectCompassMode(mode);
-        }}
-        onResetNorth={() => handleSelectCompassMode('north-up')}
-        onRecenterMountain={() =>
-          setFocusTarget({
-            lng: activeMountain.center[0],
-            lat: activeMountain.center[1],
-            zoom: 13.3,
-          })
-        }
+        onToggleOpen={handleToggleCompassPanel}
+        onCycleMode={handleCycleCompassWithHaptic}
+        onSelectMode={handleSelectCompassWithHaptic}
+        onResetNorth={handleResetNorth}
+        onRecenterMountain={handleRecenterMountain}
         onLocateMe={userLocation.locateMe}
       />
 
@@ -1837,10 +2040,7 @@ function MainExperience() {
       {/* Bottom 4-Pillar Dock */}
       <BottomDock
         activeTab={activeTab}
-        onSelectTab={(tab) => {
-          hapticSelection();
-          handleSelectTab(tab);
-        }}
+        onSelectTab={handleDockSelectTab}
         unreadGroupCount={unreadGroupCount}
       />
 
