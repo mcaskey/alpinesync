@@ -189,3 +189,16 @@
   - `ui_diff_fidelity.py probe --mode experience --simplicity calm` on **live `https://alpinesync.vercel.app`**: **100 A** (`0` fail, `0` warn) across all 8 viewports (`hero1280`, `hero1440`, `mobile390`, `desktop`, `mobile`, `reflow320`, `/share` desktop, `/share` mobile).
   - Live Metal Playwright E2E on `https://alpinesync.vercel.app`: **0 console errors, 0 page errors, 0 HTTP >= 400 responses** across Cold Hero, Multi-stop `Start -> Via -> Dest` (`Max Pitch`, `0` `"Junction"`), 16-peak Horizon Radar, Offline Mountain Pack (`v1.5.0`), and 5-pt Matterhorn `.GPX` 3D Flyover (`2x`).
   - Live Download Verification: `https://alpinesync.vercel.app/api/downloads` (`version: "1.5.0"`, `tag: "v1.5.0"`), `/api/downloads/android` (`HTTP 200`), `/api/downloads/ios` (`HTTP 200`).
+
+---
+
+## Compass Modes with Toggle (`425887a`)
+- **Compass Math, Persistence & Live Sensor Hook (`client/src/lib/compassService.ts`, `client/src/hooks/useDeviceCompass.ts`):**
+  - Added 4 modes (`up-mountain`, `north-up`, `heading-up`, `free`) with `localStorage` persistence (`alpinesync:compass_mode_v1`), circular exponential smoothing across `359° <-> 0°`, iOS `webkitCompassHeading` / `DeviceOrientationEvent.requestPermission()` + Android `alpha` + screen orientation compensation, and GPS/route bearing fallback.
+- **MapLibre Sync & Swiss Compass Control (`client/src/map/AlpineMapStage.tsx`, `client/src/components/CompassControl.tsx`, `client/src/components/TopBar.tsx`, `client/src/App.tsx`, `mobile/ios/App/App/Info.plist`):**
+  - Replaced duplicate MapLibre compass + standalone Recenter button with a unified 2-slot `CompassControl` (`compass-mode-toggle` + `compass-panel-toggle`), live 360° Swiss Compass Rose SVG dial, `Reset North` & `Recenter` actions, `TopBar -> Layers` 4-mode sync, keyboard shortcuts (`C` cycle, `N` North Up toggle), and `NSMotionUsageDescription` in `Info.plist`.
+- **Live Verification (`https://alpinesync.vercel.app`):**
+  - `npm run typecheck`: exit `0`; `npm run test`: **55/55** Vitest tests passing across 9 suites (`client/tests/compassModes.test.ts`); `npm run build`: exit `0`
+  - `audit_components.py`: **25 files, 0 errors, 0 warnings**; `contrast_checker.py`: `PASS`; `wiring_guard.py verify`: `PASS`
+  - `ui_diff_fidelity.py` on **live `https://alpinesync.vercel.app`**: **100 A** (`0` fail, `0` warn) across all 8 viewports.
+  - Live Metal Playwright E2E on `https://alpinesync.vercel.app`: **0 console errors, 0 bad HTTP responses, 0 overlaps** on desktop & mobile.
