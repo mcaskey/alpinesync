@@ -227,3 +227,33 @@
   - `npm run typecheck` (`0` errors), `npm run test` (**59/59** passing across 11 suites including `client/tests/squadTracking.test.ts`), `npm run build` (`1718` modules, `0` chunk warnings).
   - `audit_components.py` (`25` files, `0` errors/warnings), `contrast_checker.py` (`PASS`, `WCAG AAA`), `wiring_guard.py verify` (`PASS`, `0` fail, `0` warn).
   - Live production deployment (`https://alpinesync.vercel.app`): `ui_diff_fidelity.py probe --mode experience --simplicity calm` scored **100 A** across all 8 viewports (`0` fail, `0` warn); live Playwright E2E (`E2E_URL=https://alpinesync.vercel.app`) passed with `0` console errors, `0` bad HTTP responses, and `0` mobile control overlaps.
+
+---
+
+## Milestone v8: Native Mobile v1.6.0 — High-Detail 3D, 60-120fps & Lazy Caching (`108445d`)
+- **Zero-Waste Lazy Code & Data Loading:**
+  - Cold-boot entry JS (`client/dist/assets/index-*.js`) reduced from `765 KB` -> `458.80 kB` (`138.41 kB` gzip, `-41.4%`).
+  - Added `"sideEffects": false` to `packages/core/package.json` and split `demoMembers.ts` from `heading.ts`; replaced `getResortGraph('zermatt-cervinia')` in `App.tsx` with `buildPlaceholderMountainGraph` and converted `api.ts` core fallbacks to dynamic `import('@alpinesync/core')`.
+  - Converted `supabase.ts` (`getSupabase()`, `hasLikelyAuthSession()`) and `authService.ts` (`firebaseAuth` + `apiUrl('/api/auth/google')` native Capacitor fix) to lazy dynamic imports; gated cold-boot auth restore on `hasLikelyAuthSession()`.
+  - Code-split `SpectatorView`, `RouteDrawer`, `SquadDrawer`, `MountainDrawer`, `MapInspectCard`, `AuthDialog`, `AccountReferralsModal`, `SosDialog`, `DownloadAppsDialog`, `TweaksBar`, `WalkieTalkieBar`, `SvgAlpineFallback`, and `slopeShader` with `React.lazy` + conditional mount; gated `MountainDrawer` sub-tab fetches (`weather` / `runs`) and added visibility/foreground-aware polling to `useSquadRealtime.ts`.
+  - Added preconnect/dns-prefetch resource hints and non-blocking font loading to `client/index.html`.
+- **Universal Persistent Lazy Tile & Content Cache (`client/src/lib/lazyTileCache.ts`, `winterStyle.ts`, `slopeShader.ts`, `client/public/sw.js`):**
+  - Built L1 RAM (`64` entries / `16 MB`) + L2 IndexedDB (`alpinesync-tile-cache-v1`, `600` entries / `96 MB` soft cap) cache with in-flight request deduplication and offline stale fallback, powering `createCachedPmtilesSource`, lazy `alpine-sat://` satellite tiles, and `slope-angle://` DEM/slope tiles.
+  - Deduplicated Mapterhorn DEM downloads across `terrain-dem`, `hillshade-dem`, and `contours-dem` via `mlcontour.DemSource.sharedDemProtocolUrl` (`maxzoom: 14`, `cacheSize: 160`, Web Worker).
+  - Upgraded `client/public/sw.js` to `alpinesync-v8` with bounded LRU caching (`alpinesync-v8-tiles`, `alpinesync-v8-weather`, `alpinesync-v8-assets`, opaque-response exclusion).
+- **60–120fps Rendering & High-Detail 3D Cartography (`renderProfile.ts`, `AlpineMapStage.tsx`, `winterStyle.ts`, `tokens.css`):**
+  - Added `RenderQualityProfile` (`auto`, `ultra`, `battery`) controlling `pixelRatio`, `maxTileCacheSize`, `maxTileCacheZoomLevels`, `setSourceTileLodParams`, 3D buildings, and zoom-15 fine contours, exposed in `MountainDrawer.tsx` (`Offline` tab) alongside live Lazy Map Tile Cache stats + Clear Cache.
+  - Added zoom >= 14 `base-buildings-3d` `fill-extrusion` alpine chalets/stations, zoom-15 fine Swiss contours (`10m / 50m`), and `ref · name` piste labeling.
+  - Split `AlpineMapStage.tsx` GeoJSON updates into 8 independent per-source hooks, replaced marker recreation with a persistent keyed Marker pool (`markerPoolRef`), batched `declutterMarkers` DOM reads before writes, skipped `mousemove` hit-testing on coarse touch pointers, debounced `emitViewportNetwork` (`250ms`), and applied `.alpine-contain-panel` / `.alpine-lazy-row` CSS containment.
+- **Native iOS & Android Upgrades (`v1.6.0`, Build `7`):**
+  - Installed `@capacitor/app@^7.0.0`, `@capacitor/haptics@^7.0.0`, `@capacitor/network@^7.0.0`, `@capacitor/splash-screen@^7.0.0` and created `client/src/lib/nativeBridge.ts` (wired into `useUserLocation.ts` & `App.tsx` for native GPS, Haptics, StatusBar polarity sync, SplashScreen handoff, Network, Android back button, and `alpinesync://` deep links).
+  - **iOS (`mobile/ios/App/`):** `CADisableMinimumFrameDurationOnPhone` (120Hz ProMotion), `arm64`, `UIBackgroundModes` (`location`, `audio`), `alpinesync://` URL scheme, `256 MB` native disk `URLCache`, and `WKWebView` tuning (`bounces = false`, `isOpaque = true`, `.never` content inset).
+  - **Android (`mobile/android/app/`):** `hardwareAccelerated="true"`, `largeHeap="true"`, `WebView` `LAYER_TYPE_HARDWARE` + `OVER_SCROLL_NEVER` + edge-to-edge `WindowCompat`, `alpinesync://` deep-link intent filter, and R8 `minifyEnabled true` + `shrinkResources true` with Capacitor ProGuard rules.
+- **GitHub Release `v1.6.0` (`https://github.com/mcaskey/alpinesync/releases/tag/v1.6.0`):**
+  - **Android APK (`AlpineSync-android.apk`):** `2,296,218` bytes (`2.2 MB`, `-47%` vs `v1.5.0`), signed R8-shrunk release APK, `sha256:0e1847502f97238cc7f5cdbdc89e980482edfe388c20c5cdce21ded9b37b1b39`.
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,541,571` bytes (`1.5 MB`), compiled `arm64` IPA, `sha256:d557cb1df812acc5895429ef24f0b595f43a1d99a5942fedb5c48945c4225ef1`.
+- **Verification (`https://alpinesync.vercel.app` & `v1.6.0` CI):**
+  - `node --check client/public/sw.js` (`0`), `npm run typecheck` (`0` errors), `npm run test` (**65/65** passing across 12 suites including `client/tests/nativePerfLazy.test.ts`), `npm run build` (`0` errors, `0` chunk warnings).
+  - `audit_components.py` (`25` files, `0` errors/warnings), `contrast_checker.py` (`PASS`, `WCAG AAA`), `wiring_guard.py verify` (`PASS`, `0` fail, `0` warn), `plutil -lint Info.plist` (`OK`), `swiftc -parse AppDelegate.swift` (`0` errors).
+  - `ui_diff_fidelity.py probe --mode experience --simplicity calm` on live `https://alpinesync.vercel.app`: **100 A** across all 8 viewports (`0` fail, `0` warn).
+  - Live Playwright E2E on `https://alpinesync.vercel.app`: confirmed cold boot loads ONLY `index-*.js` and `vendor-maplibre-*.js` (`has_firebase_cold: false`, `has_supabase_cold: false`, `has_catalog_cold: false`), interactive Render Quality & Lazy Cache controls work cleanly, and drawer/modal lazy chunks load with `0` console errors and `0` bad HTTP responses.
