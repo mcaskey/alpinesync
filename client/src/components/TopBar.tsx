@@ -46,6 +46,8 @@ interface TopBarProps {
   showSlopeAngle: boolean;
   unitSystem: UnitSystem;
   compassMode?: CompassMode;
+  showSquadAutoRoutes?: boolean;
+  showSquadHeatmap?: boolean;
   profile: AlpineProfile | null;
   onSelectDestination: (dest: WorldSkiDestination) => void;
   onSelectGlobalResult: (result: GlobalMountainSearchResult) => void;
@@ -54,6 +56,8 @@ interface TopBarProps {
   onToggleSlopeAngle: () => void;
   onToggleUnitSystem: () => void;
   onChangeCompassMode?: (mode: CompassMode) => void;
+  onToggleSquadAutoRoutes?: () => void;
+  onToggleSquadHeatmap?: () => void;
   onOpenSos: () => void;
   onOpenAuth: () => void;
   onOpenAccount: () => void;
@@ -84,6 +88,8 @@ export function TopBar({
   showSlopeAngle,
   unitSystem,
   compassMode,
+  showSquadAutoRoutes = false,
+  showSquadHeatmap = false,
   profile,
   onSelectDestination,
   onSelectGlobalResult,
@@ -92,6 +98,8 @@ export function TopBar({
   onToggleSlopeAngle,
   onToggleUnitSystem,
   onChangeCompassMode,
+  onToggleSquadAutoRoutes,
+  onToggleSquadHeatmap,
   onOpenSos,
   onOpenAuth,
   onOpenAccount,
@@ -385,6 +393,50 @@ export function TopBar({
                     {unitSystem === 'metric' ? 'Metric (m, km/h)' : 'Imperial (ft, mph)'}
                   </span>
                 </button>
+
+                {onToggleSquadAutoRoutes && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showSquadAutoRoutes}
+                    data-testid="layers-squad-routes-toggle"
+                    onClick={onToggleSquadAutoRoutes}
+                    className="flex min-h-[44px] w-full items-center justify-between rounded-xl bg-[var(--color-bg-surface)] px-3 py-2 text-left text-xs font-semibold text-[var(--color-ink-primary)]"
+                  >
+                    <span>Auto-Route to Squad</span>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                        showSquadAutoRoutes
+                          ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                          : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-muted)]'
+                      }`}
+                    >
+                      {showSquadAutoRoutes ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                )}
+
+                {onToggleSquadHeatmap && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showSquadHeatmap}
+                    data-testid="layers-squad-heatmap-toggle"
+                    onClick={onToggleSquadHeatmap}
+                    className="flex min-h-[44px] w-full items-center justify-between rounded-xl bg-[var(--color-bg-surface)] px-3 py-2 text-left text-xs font-semibold text-[var(--color-ink-primary)]"
+                  >
+                    <span>Squad Track Heatmap</span>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                        showSquadHeatmap
+                          ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                          : 'bg-[var(--color-bg-elevated)] text-[var(--color-ink-muted)]'
+                      }`}
+                    >
+                      {showSquadHeatmap ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                )}
 
                 {compassMode && onChangeCompassMode && (
                   <div className="border-t border-[var(--color-border-whisper)] pt-2.5">

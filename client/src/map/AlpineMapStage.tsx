@@ -17,6 +17,14 @@ import {
   type AlpinePeakInfo,
   type OfflineMountainPack,
 } from '../lib/offlinePackService';
+import type { TrackCrumbRow } from '../lib/socialService';
+import {
+  buildSquadHeatmapGeoJson,
+  buildSquadRoutesGeoJson,
+  buildSquadTrackLinesGeoJson,
+  buildUserAccuracyCircleGeoJson,
+  type SquadMemberRoute,
+} from './squadRoutesEngine';
 
 export interface OsmInspectFeature {
   id: string;
@@ -44,8 +52,16 @@ export interface ExtendedAlpineMapStageProps extends AlpineMapStageProps {
   compassMode?: CompassMode;
   liveHeadingDeg?: number | null;
   upMountainBearingOverride?: number | null;
+  userAccuracyM?: number | null;
+  squadRoutes?: SquadMemberRoute[];
+  squadTrackCrumbs?: TrackCrumbRow[];
+  showSquadAutoRoutes?: boolean;
+  showSquadHeatmap?: boolean;
+  heatmapFilterUserId?: string | null;
   onMapBearingChange?: (bearingDeg: number) => void;
   onUserManualRotate?: () => void;
+  onUserManualPan?: () => void;
+  onSelectSquadRoute?: (memberId: string) => void;
   onSelectOsmFeature?: (feat: OsmInspectFeature) => void;
   onSelectSkiArea?: (area: { name: string; lng: number; lat: number }) => void;
   onPickMapLocation?: (loc: { lng: number; lat: number; elevationM: number }) => void;
@@ -131,6 +147,10 @@ const SOURCE_IDS = {
   activeRoute: 'alpinesync-active-route',
   intercept: 'alpinesync-intercept',
   replay: 'alpinesync-replay',
+  userAccuracy: 'alpinesync-user-accuracy',
+  squadRoutes: 'alpinesync-squad-routes',
+  squadHeatmap: 'alpinesync-squad-heatmap',
+  squadTrackLines: 'alpinesync-squad-track-lines',
 } as const;
 
 const DEFAULT_3D_PITCH = 60;
@@ -319,8 +339,16 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     compassMode,
     liveHeadingDeg = null,
     upMountainBearingOverride = null,
+    userAccuracyM = null,
+    squadRoutes = [],
+    squadTrackCrumbs = [],
+    showSquadAutoRoutes = false,
+    showSquadHeatmap = false,
+    heatmapFilterUserId = null,
     onMapBearingChange,
     onUserManualRotate,
+    onUserManualPan,
+    onSelectSquadRoute,
     mapPadding,
     members,
     meetupPins,
@@ -378,6 +406,8 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   const onMapReadyRef = useRef(onMapReady);
   const onMapBearingChangeRef = useRef(onMapBearingChange);
   const onUserManualRotateRef = useRef(onUserManualRotate);
+  const onUserManualPanRef = useRef(onUserManualPan);
+  const onSelectSquadRouteRef = useRef(onSelectSquadRoute);
   const pickModeRef = useRef(pickMode);
   const topHudOffsetPxRef = useRef(topHudOffsetPx);
   const mapPaddingRef = useRef(mapPadding);
@@ -401,6 +431,8 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
   onMapReadyRef.current = onMapReady;
   onMapBearingChangeRef.current = onMapBearingChange;
   onUserManualRotateRef.current = onUserManualRotate;
+  onUserManualPanRef.current = onUserManualPan;
+  onSelectSquadRouteRef.current = onSelectSquadRoute;
   pickModeRef.current = pickMode;
   topHudOffsetPxRef.current = topHudOffsetPx;
   mapPaddingRef.current = mapPadding;
@@ -435,6 +467,16 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
       activeRoute: buildActiveRouteGeoJson(activeRoute, activeStepIndex),
       intercept: buildInterceptGeoJson(interceptResult),
       replay: buildReplayGeoJson(replayTrack, replayIndex),
+      userAccuracy: buildUserAccuracyCircleGeoJson(
+        userPosition ? { lng: userPosition.lng, lat: userPosition.lat, accuracyM: userAccuracyM ?? 24 } : null,
+      ),
+      squadRoutes: showSquadAutoRoutes ? buildSquadRoutesGeoJson(squadRoutes) : EMPTY_FC,
+      squadHeatmap: showSquadHeatmap
+        ? buildSquadHeatmapGeoJson(squadTrackCrumbs, members, heatmapFilterUserId)
+        : EMPTY_FC,
+      squadTrackLines: showSquadHeatmap
+        ? buildSquadTrackLinesGeoJson(squadTrackCrumbs, members, heatmapFilterUserId)
+        : EMPTY_FC,
     }),
     [
       suppressFallbackGraph,
@@ -450,6 +492,14 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
       interceptResult,
       replayTrack,
       replayIndex,
+      userPosition,
+      userAccuracyM,
+      showSquadAutoRoutes,
+      squadRoutes,
+      showSquadHeatmap,
+      squadTrackCrumbs,
+      members,
+      heatmapFilterUserId,
     ],
   );
 
@@ -484,6 +534,10 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     ensureSource(SOURCE_IDS.activeRoute, data.activeRoute);
     ensureSource(SOURCE_IDS.intercept, data.intercept);
     ensureSource(SOURCE_IDS.replay, data.replay);
+    ensureSource(SOURCE_IDS.userAccuracy, data.userAccuracy);
+    ensureSource(SOURCE_IDS.squadRoutes, data.squadRoutes);
+    ensureSource(SOURCE_IDS.squadHeatmap, data.squadHeatmap);
+    ensureSource(SOURCE_IDS.squadTrackLines, data.squadTrackLines);
 
     // Ensure 3D terrain state matches is3D toggle whenever style reloads
     if (map.getSource('terrain-dem')) {
@@ -785,6 +839,157 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
         paint: {
           'line-color': isDark ? '#60A5FA' : '#1D5FA8',
           'line-width': 4.8,
+        },
+      });
+    }
+
+    // Live self GPS accuracy halo
+    if (!map.getLayer('user-accuracy-fill')) {
+      map.addLayer({
+        id: 'user-accuracy-fill',
+        type: 'fill',
+        source: SOURCE_IDS.userAccuracy,
+        paint: {
+          'fill-color': isDark ? '#3B82F6' : '#1D5FA8',
+          'fill-opacity': 0.14,
+        },
+      });
+    }
+    if (!map.getLayer('user-accuracy-stroke')) {
+      map.addLayer({
+        id: 'user-accuracy-stroke',
+        type: 'line',
+        source: SOURCE_IDS.userAccuracy,
+        paint: {
+          'line-color': isDark ? '#60A5FA' : '#1D5FA8',
+          'line-width': 1.4,
+          'line-opacity': 0.45,
+        },
+      });
+    }
+
+    // GPU Squad Track Heatmap + High-Zoom Individual Track Ribbons
+    if (!map.getLayer('squad-tracks-heatmap')) {
+      map.addLayer({
+        id: 'squad-tracks-heatmap',
+        type: 'heatmap',
+        source: SOURCE_IDS.squadHeatmap,
+        maxzoom: 17,
+        paint: {
+          'heatmap-weight': ['coalesce', ['get', 'weight'], 1],
+          'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 10, 0.85, 15, 1.8],
+          'heatmap-color': [
+            'interpolate',
+            ['linear'],
+            ['heatmap-density'],
+            0,
+            'rgba(56, 189, 248, 0)',
+            0.2,
+            'rgba(56, 189, 248, 0.55)',
+            0.45,
+            'rgba(245, 158, 11, 0.72)',
+            0.75,
+            'rgba(239, 68, 68, 0.85)',
+            1,
+            'rgba(254, 240, 138, 0.95)',
+          ],
+          'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 10, 14, 15, 28],
+          'heatmap-opacity': 0.78,
+        },
+      });
+    }
+
+    if (!map.getLayer('squad-tracks-lines')) {
+      map.addLayer({
+        id: 'squad-tracks-lines',
+        type: 'line',
+        source: SOURCE_IDS.squadTrackLines,
+        minzoom: 13.4,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['coalesce', ['get', 'color'], '#1D5FA8'],
+          'line-width': 2.6,
+          'line-opacity': 0.68,
+        },
+      });
+    }
+
+    // Auto-Route to Squad Mode (color-coded per teammate + clickable ETA labels)
+    if (!map.getLayer('squad-routes-casing')) {
+      map.addLayer({
+        id: 'squad-routes-casing',
+        type: 'line',
+        source: SOURCE_IDS.squadRoutes,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': isDark ? 'rgba(9, 15, 26, 0.88)' : 'rgba(255, 255, 255, 0.92)',
+          'line-width': 7.5,
+          'line-opacity': 0.9,
+        },
+      });
+    }
+
+    if (!map.getLayer('squad-routes-line')) {
+      map.addLayer({
+        id: 'squad-routes-line',
+        type: 'line',
+        source: SOURCE_IDS.squadRoutes,
+        filter: ['==', ['get', 'isDirectFallback'], false],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['coalesce', ['get', 'color'], '#1D5FA8'],
+          'line-width': 4.0,
+          'line-opacity': 0.95,
+        },
+      });
+    }
+
+    if (!map.getLayer('squad-routes-direct')) {
+      map.addLayer({
+        id: 'squad-routes-direct',
+        type: 'line',
+        source: SOURCE_IDS.squadRoutes,
+        filter: ['==', ['get', 'isDirectFallback'], true],
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': ['coalesce', ['get', 'color'], '#1D5FA8'],
+          'line-width': 3.2,
+          'line-dasharray': [2.5, 2.0],
+          'line-opacity': 0.85,
+        },
+      });
+    }
+
+    if (!map.getLayer('squad-routes-hit')) {
+      map.addLayer({
+        id: 'squad-routes-hit',
+        type: 'line',
+        source: SOURCE_IDS.squadRoutes,
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': '#000000',
+          'line-width': 18,
+          'line-opacity': 0.005,
+        },
+      });
+    }
+
+    if (hasGlyphs && !map.getLayer('squad-routes-labels')) {
+      map.addLayer({
+        id: 'squad-routes-labels',
+        type: 'symbol',
+        source: SOURCE_IDS.squadRoutes,
+        layout: {
+          'symbol-placement': 'line-center',
+          'text-field': ['get', 'etaLabel'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 11,
+          'text-padding': 6,
+        },
+        paint: {
+          'text-color': isDark ? '#F8FAFC' : '#0F172A',
+          'text-halo-color': haloColor,
+          'text-halo-width': 2.2,
         },
       });
     }
@@ -1295,6 +1500,11 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     };
 
     map.on('move', scheduleDeclutter);
+    map.on('dragstart', (e) => {
+      if ((e as { originalEvent?: unknown }).originalEvent) {
+        onUserManualPanRef.current?.();
+      }
+    });
     map.on('zoom', scheduleDeclutter);
     map.on('resize', scheduleDeclutter);
     map.on('moveend', () => {
@@ -1317,6 +1527,18 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
           elevationM,
         });
         return;
+      }
+
+      const squadRouteLayers = ['squad-routes-labels', 'squad-routes-hit', 'squad-routes-line', 'squad-routes-direct'].filter(
+        (id) => Boolean(map.getLayer(id)),
+      );
+      if (squadRouteLayers.length > 0 && onSelectSquadRouteRef.current) {
+        const routeHits = map.queryRenderedFeatures(e.point, { layers: squadRouteLayers });
+        const memberId = routeHits[0]?.properties?.memberId as string | undefined;
+        if (memberId) {
+          onSelectSquadRouteRef.current(memberId);
+          return;
+        }
       }
 
       const osmSkiAreaLayers = OSM_SKIAREA_LAYERS.filter((id) => Boolean(map.getLayer(id)));
@@ -1559,6 +1781,10 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = (props) => 
     update(SOURCE_IDS.activeRoute, geojsonData.activeRoute);
     update(SOURCE_IDS.intercept, geojsonData.intercept);
     update(SOURCE_IDS.replay, geojsonData.replay);
+    update(SOURCE_IDS.userAccuracy, geojsonData.userAccuracy);
+    update(SOURCE_IDS.squadRoutes, geojsonData.squadRoutes);
+    update(SOURCE_IDS.squadHeatmap, geojsonData.squadHeatmap);
+    update(SOURCE_IDS.squadTrackLines, geojsonData.squadTrackLines);
   }, [geojsonData]);
 
   // Re-run marker decluttering whenever top HUD clearance offset changes

@@ -1,8 +1,9 @@
-import { X } from 'lucide-react';
+import { LocateFixed, X } from 'lucide-react';
 import type {
   CompassPermissionState,
   CompassSensorSource,
 } from '../hooks/useDeviceCompass';
+import type { UserLocationStatus } from '../hooks/useUserLocation';
 import {
   COMPASS_MODE_META,
   COMPASS_MODE_ORDER,
@@ -16,12 +17,15 @@ interface CompassControlProps {
   liveHeadingDeg: number | null;
   sensorSource: CompassSensorSource;
   permissionState: CompassPermissionState;
+  gpsStatus?: UserLocationStatus;
+  isFollowingGps?: boolean;
   open: boolean;
   onToggleOpen: () => void;
   onCycleMode: () => void;
   onSelectMode: (mode: CompassMode) => void;
   onResetNorth: () => void;
   onRecenterMountain: () => void;
+  onLocateMe?: () => void;
 }
 
 const SENSOR_LABELS: Record<CompassSensorSource, string> = {
@@ -37,12 +41,15 @@ export function CompassControl({
   liveHeadingDeg,
   sensorSource,
   permissionState,
+  gpsStatus = 'idle',
+  isFollowingGps = false,
   open,
   onToggleOpen,
   onCycleMode,
   onSelectMode,
   onResetNorth,
   onRecenterMountain,
+  onLocateMe,
 }: CompassControlProps) {
   const displayDeg =
     compassMode === 'heading-up' && typeof liveHeadingDeg === 'number'
@@ -222,6 +229,41 @@ export function CompassControl({
       )}
 
       <div className="overflow-hidden rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 shadow-md backdrop-blur-md">
+        {onLocateMe && (
+          <button
+            type="button"
+            onClick={onLocateMe}
+            data-testid="locate-me-button"
+            aria-label={isFollowingGps ? 'Following your GPS location' : 'Center on my GPS location'}
+            aria-pressed={isFollowingGps}
+            title={
+              gpsStatus === 'denied'
+                ? 'Location permission denied'
+                : isFollowingGps
+                  ? 'Following my GPS position'
+                  : 'Center on my GPS position'
+            }
+            className={`relative flex min-h-[44px] min-w-[44px] items-center justify-center border-b border-[var(--color-border-whisper)] transition-colors duration-150 ${
+              isFollowingGps
+                ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
+            }`}
+          >
+            <LocateFixed className="h-4 w-4" />
+            {gpsStatus === 'active' && !isFollowingGps && (
+              <svg
+                width="6"
+                height="6"
+                viewBox="0 0 6 6"
+                aria-hidden="true"
+                className="absolute right-1.5 top-1.5"
+              >
+                <circle cx="3" cy="3" r="2.5" fill="#1D5FA8" />
+              </svg>
+            )}
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onCycleMode}

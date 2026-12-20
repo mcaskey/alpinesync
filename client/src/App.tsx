@@ -27,6 +27,7 @@ import { TweaksBar } from './components/TweaksBar';
 import { WalkieTalkieBar } from './components/WalkieTalkieBar';
 import { useDeviceCompass } from './hooks/useDeviceCompass';
 import { useSquadRealtime } from './hooks/useSquadRealtime';
+import { useUserLocation } from './hooks/useUserLocation';
 import { useVoiceGuidance } from './hooks/useVoiceGuidance';
 import { useWalkieTalkie } from './hooks/useWalkieTalkie';
 import { createShareSession } from './lib/api';
@@ -76,9 +77,36 @@ import {
   type OsmTopologyGraph,
   type RoutePreset,
 } from './map/liveOsmRouter';
+import {
+  computeSquadMemberRoutes,
+  type SquadMemberRoute,
+} from './map/squadRoutesEngine';
 import { SpectatorView } from './pages/SpectatorView';
 
 const PENDING_REFERRAL_KEY = 'alpinesync:pending_referral';
+const SQUAD_ROUTES_KEY = 'alpinesync:squad_auto_routes_v1';
+const SQUAD_HEATMAP_KEY = 'alpinesync:squad_heatmap_v1';
+
+function readBoolPref(key: string, fallback = false): boolean {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === '1' || raw === 'true') return true;
+    if (raw === '0' || raw === 'false') return false;
+  } catch {
+    // Ignore storage access errors
+  }
+  return fallback;
+}
+
+function writeBoolPref(key: string, value: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, value ? '1' : '0');
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function destinationToMountain(dest: WorldSkiDestination): ActiveMountainInfo {
   return {
@@ -225,59 +253,54 @@ function MainExperience() {
     onPersistVoice: squad.sendVoiceMessage,
   });
 
-  // Live Browser Geolocation for self marker / SOS / routing
-  const [userPosition, setUserPosition] = useState<{
-    lng: number;
-    lat: number;
-    elevationM: number;
-    bearingDeg: number;
-  } | null>(null);
+  // Always-On Personal GPS Position (independent of squad sharing)
+  const userLocation = useUserLocation({
+    fallbackElevationM: activeMountain.baseElevationM,
+    onLocateFocus: (pos) => {
+      setFocusTarget({ lng: pos.lng, lat: pos.lat, zoom: 14.6 });
+    },
+  });
 
+  const userPosition = userLocation.position;
+
+  // Keep camera centered when Follow-Me is active
   useEffect(() => {
-    if (!squad.sharingLocation) return;
-    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        const elev =
-          typeof pos.coords.altitude === 'number' && Number.isFinite(pos.coords.altitude)
-            ? Math.round(pos.coords.altitude)
-            : activeMountain.baseElevationM;
-        const bearing =
-          typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
-            ? Math.round(pos.coords.heading)
-            : 0;
-        setUserPosition({
-          lng: pos.coords.longitude,
-          lat: pos.coords.latitude,
-          elevationM: elev,
-          bearingDeg: bearing,
-        });
-        if (squad.sharingLocation && squad.activeGroupId) {
-          void squad.publishLocation({
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            elev,
-            speed:
-              typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed)
-                ? Math.round(pos.coords.speed * 3.6)
-                : 0,
-            bearing:
-              typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
-                ? Math.round(pos.coords.heading)
-                : 0,
-            radioEnabled: walkie.radioEnabled,
-          });
-        }
-      },
-      () => undefined,
-      { enableHighAccuracy: true, maximumAge: 5000, timeout: 10000 },
-    );
-    return () => navigator.geolocation.clearWatch(watchId);
+    if (!userLocation.following || !userPosition) return;
+    setFocusTarget({ lng: userPosition.lng, lat: userPosition.lat, zoom: 14.6 });
+  }, [userLocation.following, userPosition?.lng, userPosition?.lat]);
+
+  // Throttle live GPS publishing to active squad only when user opts in to sharing
+  const lastPublishedRef = useRef<{ lat: number; lng: number; atMs: number } | null>(null);
+  useEffect(() => {
+    if (!squad.sharingLocation || !squad.activeGroupId || !userPosition) return;
+    const now = Date.now();
+    const prev = lastPublishedRef.current;
+    if (
+      prev &&
+      now - prev.atMs < 6000 &&
+      Math.abs(userPosition.lat - prev.lat) < 0.00014 &&
+      Math.abs(userPosition.lng - prev.lng) < 0.00018
+    ) {
+      return;
+    }
+    lastPublishedRef.current = { lat: userPosition.lat, lng: userPosition.lng, atMs: now };
+    void squad.publishLocation({
+      lat: userPosition.lat,
+      lng: userPosition.lng,
+      elev: userPosition.elevationM,
+      speed: userPosition.speedKmh,
+      bearing: userPosition.bearingDeg,
+      radioEnabled: walkie.radioEnabled,
+    });
   }, [
     squad.sharingLocation,
     squad.activeGroupId,
+    userPosition?.lat,
+    userPosition?.lng,
+    userPosition?.elevationM,
+    userPosition?.speedKmh,
+    userPosition?.bearingDeg,
     walkie.radioEnabled,
-    activeMountain.baseElevationM,
   ]);
 
   // Convert real Supabase squad members -> GroupMember[] for AlpineMapStage & RouteDrawer
@@ -518,11 +541,126 @@ function MainExperience() {
     return null;
   }, [replayTrack, replayIndex, activeRoute, activeStepIndex]);
 
+  const [showSquadAutoRoutes, setShowSquadAutoRoutes] = useState<boolean>(() =>
+    readBoolPref(SQUAD_ROUTES_KEY, false),
+  );
+  const [showSquadHeatmap, setShowSquadHeatmap] = useState<boolean>(() =>
+    readBoolPref(SQUAD_HEATMAP_KEY, false),
+  );
+  const [heatmapFilterUserId, setHeatmapFilterUserId] = useState<string | null>(null);
+
+  const handleToggleSquadAutoRoutes = useCallback(() => {
+    setShowSquadAutoRoutes((prev) => {
+      const next = !prev;
+      writeBoolPref(SQUAD_ROUTES_KEY, next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleSquadHeatmap = useCallback(() => {
+    setShowSquadHeatmap((prev) => {
+      const next = !prev;
+      writeBoolPref(SQUAD_HEATMAP_KEY, next);
+      return next;
+    });
+  }, []);
+
   const compass = useDeviceCompass({
-    enabled: compassMode === 'heading-up' || compassPanelOpen,
+    enabled: compassMode === 'heading-up' || compassPanelOpen || Boolean(userPosition),
     gpsHeadingDeg: userPosition?.bearingDeg ?? null,
     fallbackBearingDeg,
   });
+
+  const fusedUserPosition = useMemo(
+    () =>
+      userPosition
+        ? {
+            ...userPosition,
+            bearingDeg:
+              userPosition.speedKmh >= 4
+                ? userPosition.bearingDeg
+                : (compass.magnetometerHeadingDeg ?? userPosition.bearingDeg),
+          }
+        : null,
+    [userPosition, compass.magnetometerHeadingDeg],
+  );
+
+  // Quantize origin (~35m) so auto-routes don't recompute on sub-meter GPS jitter
+  const originSnapLng =
+    Math.round((fusedUserPosition?.lng ?? activeMountain.center[0]) * 2500) / 2500;
+  const originSnapLat =
+    Math.round((fusedUserPosition?.lat ?? activeMountain.center[1]) * 2500) / 2500;
+
+  const squadRoutes = useMemo<SquadMemberRoute[]>(() => {
+    if (!showSquadAutoRoutes) return [];
+    return computeSquadMemberRoutes({
+      originLngLat: [originSnapLng, originSnapLat],
+      members: mapMembers,
+      selfUserId: session?.profile.id ?? null,
+      osmGraph,
+      routePreset,
+      preferences,
+    });
+  }, [
+    showSquadAutoRoutes,
+    originSnapLng,
+    originSnapLat,
+    mapMembers,
+    session?.profile.id,
+    osmGraph,
+    routePreset,
+    preferences,
+  ]);
+
+  const stageMembers = useMemo(
+    () =>
+      fusedUserPosition && session?.profile.id
+        ? mapMembers.filter((m) => m.id !== session.profile.id)
+        : mapMembers,
+    [mapMembers, fusedUserPosition, session?.profile.id],
+  );
+
+  const squadTrackCrumbs = useMemo(
+    () => squad.groupState?.track_crumbs ?? [],
+    [squad.groupState?.track_crumbs],
+  );
+
+  const handleSelectSquadRoute = useCallback(
+    (memberId: string) => {
+      const match = squadRoutes.find((r) => r.memberId === memberId);
+      const member = mapMembers.find((m) => m.id === memberId);
+      if (!member) return;
+
+      setOriginPoint({
+        label: fusedUserPosition ? 'My GPS Position' : activeMountain.name,
+        lngLat: [originSnapLng, originSnapLat],
+        elevationM: fusedUserPosition?.elevationM ?? activeMountain.baseElevationM,
+      });
+      setDestinationPoint({
+        label: member.name,
+        lngLat: [member.lng, member.lat],
+        elevationM: member.elevationM,
+      });
+
+      if (match?.route) {
+        setInterceptResult(null);
+        setActiveRoute(match.route);
+        setActiveStepIndex(0);
+        setActiveTab('map');
+      } else {
+        setActiveTab('route');
+      }
+    },
+    [
+      squadRoutes,
+      mapMembers,
+      fusedUserPosition,
+      activeMountain.name,
+      activeMountain.baseElevationM,
+      originSnapLng,
+      originSnapLat,
+    ],
+  );
 
   const handleSelectCompassMode = useCallback(
     (next: CompassMode) => {
@@ -842,7 +980,7 @@ function MainExperience() {
           unitSystem={unitSystem}
           topHudOffsetPx={72}
           mapPadding={mapPadding}
-          members={mapMembers}
+          members={stageMembers}
           meetupPins={mapMeetupPins}
           waitEstimates={{}}
           opsOverrides={{}}
@@ -851,7 +989,13 @@ function MainExperience() {
           interceptResult={interceptResult}
           replayTrack={replayTrack}
           replayIndex={replayIndex}
-          userPosition={userPosition}
+          userPosition={fusedUserPosition}
+          userAccuracyM={fusedUserPosition?.accuracyM ?? null}
+          squadRoutes={squadRoutes}
+          squadTrackCrumbs={squadTrackCrumbs}
+          showSquadAutoRoutes={showSquadAutoRoutes}
+          showSquadHeatmap={showSquadHeatmap}
+          heatmapFilterUserId={heatmapFilterUserId}
           focusTarget={focusTarget}
           pickMode={pickMode === 'via' ? 'destination' : pickMode}
           offlinePack={activeOfflinePack}
@@ -862,6 +1006,8 @@ function MainExperience() {
             setCompassMode('free');
             saveCompassMode('free');
           }}
+          onUserManualPan={userLocation.stopFollowing}
+          onSelectSquadRoute={handleSelectSquadRoute}
           onSelectOsmFeature={(feat) => {
             setSelectedOsmFeature(feat);
             setSelectedMemberId(null);
@@ -887,6 +1033,8 @@ function MainExperience() {
         showSlopeAngle={showSlopeAngle}
         unitSystem={unitSystem}
         compassMode={compassMode}
+        showSquadAutoRoutes={showSquadAutoRoutes}
+        showSquadHeatmap={showSquadHeatmap}
         profile={session?.profile ?? null}
         searchOpenExternal={searchTrigger}
         onSelectDestination={handleSelectDestination}
@@ -896,6 +1044,8 @@ function MainExperience() {
         onToggleSlopeAngle={() => setShowSlopeAngle((v) => !v)}
         onToggleUnitSystem={handleToggleUnits}
         onChangeCompassMode={handleSelectCompassMode}
+        onToggleSquadAutoRoutes={handleToggleSquadAutoRoutes}
+        onToggleSquadHeatmap={handleToggleSquadHeatmap}
         onOpenSos={handleOpenSos}
         onOpenAuth={() => setAuthDialogOpen(true)}
         onOpenAccount={() => setAccountModalOpen(true)}
@@ -908,6 +1058,8 @@ function MainExperience() {
         liveHeadingDeg={compass.effectiveHeadingDeg}
         sensorSource={compass.sensorSource}
         permissionState={compass.permissionState}
+        gpsStatus={userLocation.status}
+        isFollowingGps={userLocation.following}
         open={compassPanelOpen}
         onToggleOpen={() => setCompassPanelOpen((v) => !v)}
         onCycleMode={handleCycleCompassMode}
@@ -920,6 +1072,7 @@ function MainExperience() {
             zoom: 13.3,
           })
         }
+        onLocateMe={userLocation.locateMe}
       />
 
       {/* Desktop Trail Key & Solar Aspect Pill */}
@@ -1133,6 +1286,15 @@ function MainExperience() {
         onSearchRiders={squad.searchRiders}
         onAddFriend={squad.addFriend}
         onRespondFriend={squad.respondToFriend}
+        showSquadAutoRoutes={showSquadAutoRoutes}
+        showSquadHeatmap={showSquadHeatmap}
+        squadRoutes={squadRoutes}
+        heatmapFilterUserId={heatmapFilterUserId}
+        heatmapCrumbCount={squadTrackCrumbs.length}
+        onToggleSquadAutoRoutes={handleToggleSquadAutoRoutes}
+        onToggleSquadHeatmap={handleToggleSquadHeatmap}
+        onSelectHeatmapFilter={setHeatmapFilterUserId}
+        onNavigateSquadRoute={handleSelectSquadRoute}
         onCreateShareLink={async () => {
           const code = squad.groupState?.group.code ?? 'ALPINE-2026';
           const created = await createShareSession({

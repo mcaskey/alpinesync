@@ -419,12 +419,14 @@ export function createUserPuckElement(
   theme: 'light' | 'dark' = 'light',
 ): HTMLElement {
   const isDark = theme === 'dark';
+  const blueCore = isDark ? '#3B82F6' : '#1D5FA8';
   const root = document.createElement('div');
-  root.setAttribute('aria-label', 'Your GPS position');
+  root.setAttribute('aria-label', 'Your live GPS position');
+  root.setAttribute('data-testid', 'user-gps-puck');
   root.style.cssText = [
     'position: relative',
-    'width: 38px',
-    'height: 38px',
+    'width: 44px',
+    'height: 44px',
     'display: flex',
     'align-items: center',
     'justify-content: center',
@@ -434,40 +436,38 @@ export function createUserPuckElement(
   const cone = document.createElement('div');
   cone.style.cssText = [
     'position: absolute',
-    'inset: -2px',
+    'inset: -3px',
     `transform: rotate(${bearingDeg}deg)`,
     'display: flex',
     'align-items: flex-start',
     'justify-content: center',
   ].join(';');
-  const coneColor = isDark ? 'rgba(244, 246, 249, 0.24)' : 'rgba(16, 20, 24, 0.20)';
-  cone.innerHTML = `<svg width="26" height="26" viewBox="0 0 26 26" fill="none"><path d="M13 1L19.5 15H6.5L13 1Z" fill="${coneColor}"/></svg>`;
+  const coneColor = isDark ? 'rgba(59, 130, 246, 0.34)' : 'rgba(29, 95, 168, 0.28)';
+  cone.innerHTML = `<svg width="28" height="28" viewBox="0 0 28 28" fill="none"><path d="M14 1L21 16H7L14 1Z" fill="${coneColor}"/></svg>`;
 
-  const outerRing = document.createElement('div');
-  outerRing.style.cssText = [
+  const haloRing = document.createElement('div');
+  haloRing.style.cssText = [
+    'position: absolute',
+    'width: 28px',
+    'height: 28px',
+    'border-radius: 9999px',
+    `background: ${isDark ? 'rgba(59, 130, 246, 0.22)' : 'rgba(29, 95, 168, 0.18)'}`,
+  ].join(';');
+
+  const puck = document.createElement('div');
+  puck.style.cssText = [
     'position: relative',
     'width: 18px',
     'height: 18px',
     'border-radius: 9999px',
-    'background: #101418',
-    'border: 2px solid #FFFFFF',
-    'box-shadow: 0 2px 6px rgba(16, 20, 24, 0.32)',
-    'display: flex',
-    'align-items: center',
-    'justify-content: center',
+    `background: ${blueCore}`,
+    'border: 2.5px solid #FFFFFF',
+    'box-shadow: 0 2px 8px rgba(16, 20, 24, 0.38)',
   ].join(';');
 
-  const centerDot = document.createElement('div');
-  centerDot.style.cssText = [
-    'width: 8px',
-    'height: 8px',
-    'border-radius: 9999px',
-    `background: ${isDark ? '#4A8FE7' : '#1D5FA8'}`,
-  ].join(';');
-
-  outerRing.appendChild(centerDot);
   root.appendChild(cone);
-  root.appendChild(outerRing);
+  root.appendChild(haloRing);
+  root.appendChild(puck);
   return root;
 }
 

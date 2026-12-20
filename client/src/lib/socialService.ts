@@ -84,11 +84,22 @@ export interface MeetupPinRow {
   created_at: string;
 }
 
+export interface TrackCrumbRow {
+  id: number;
+  user_id: string;
+  lat: number;
+  lng: number;
+  elevation_m: number | null;
+  speed_kmh: number;
+  recorded_at: string;
+}
+
 export interface GroupStateSnapshot {
   group: AlpineGroup;
   members: GroupMemberRow[];
   messages: GroupMessage[];
   meetup_pins: MeetupPinRow[];
+  track_crumbs?: TrackCrumbRow[];
 }
 
 export interface SavedRunRow {

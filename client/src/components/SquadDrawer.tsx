@@ -36,6 +36,7 @@ import type {
   UserSearchHit,
 } from '../lib/socialService';
 import type { IncomingSpeaker } from '../hooks/useWalkieTalkie';
+import type { SquadMemberRoute } from '../map/squadRoutesEngine';
 
 export type SquadDrawerTab = 'chat' | 'squad' | 'invite';
 
@@ -102,6 +103,15 @@ export interface SquadDrawerProps {
   onRespondFriend: (friendshipId: string, accept: boolean) => Promise<unknown>;
   onCreateShareLink?: () => Promise<{ url?: string; shareUrl?: string; token?: string } | string | null>;
   onLoadSharedRoute?: (shared: SharedSquadRoutePayload) => void;
+  showSquadAutoRoutes?: boolean;
+  showSquadHeatmap?: boolean;
+  squadRoutes?: SquadMemberRoute[];
+  heatmapFilterUserId?: string | null;
+  heatmapCrumbCount?: number;
+  onToggleSquadAutoRoutes?: () => void;
+  onToggleSquadHeatmap?: () => void;
+  onSelectHeatmapFilter?: (userId: string | null) => void;
+  onNavigateSquadRoute?: (memberId: string) => void;
 }
 
 function extractSharedRoute(payload: unknown): SharedSquadRoutePayload | null {
@@ -182,6 +192,15 @@ export function SquadDrawer({
   onRespondFriend,
   onCreateShareLink,
   onLoadSharedRoute,
+  showSquadAutoRoutes = false,
+  showSquadHeatmap = false,
+  squadRoutes = [],
+  heatmapFilterUserId = null,
+  heatmapCrumbCount = 0,
+  onToggleSquadAutoRoutes,
+  onToggleSquadHeatmap,
+  onSelectHeatmapFilter,
+  onNavigateSquadRoute,
 }: SquadDrawerProps) {
   const [activeTab, setActiveTab] = useState<SquadDrawerTab>('chat');
   const [squadPanel, setSquadPanel] = useState<'none' | 'create' | 'join'>('none');
@@ -850,6 +869,105 @@ export function SquadDrawer({
                 </button>
               </div>
 
+              {/* Squad Map Overlays: Auto-Route & Track Heatmap */}
+              {(onToggleSquadAutoRoutes || onToggleSquadHeatmap) && (
+                <div className="space-y-2 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
+                  <h3 className="text-xs font-semibold text-[var(--color-ink-muted)]">
+                    Squad Map Overlays
+                  </h3>
+
+                  {onToggleSquadAutoRoutes && (
+                    <div className="flex items-center justify-between gap-3 rounded-xl bg-[var(--color-bg-elevated)] p-2.5">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[var(--color-ink-primary)]">
+                          Auto-Route to Squad
+                        </div>
+                        <div className="text-[11px] text-[var(--color-ink-muted)]">
+                          {showSquadAutoRoutes
+                            ? squadRoutes.length > 0
+                              ? `Drawing live routes to ${squadRoutes.length} rider${squadRoutes.length === 1 ? '' : 's'}`
+                              : 'Waiting for teammates to share GPS'
+                            : 'Draw potential routes to active riders'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={showSquadAutoRoutes}
+                        data-testid="squad-auto-routes-switch"
+                        onClick={onToggleSquadAutoRoutes}
+                        className={`touch-target shrink-0 rounded-xl px-3 text-xs font-semibold ${
+                          showSquadAutoRoutes
+                            ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                            : 'border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
+                        }`}
+                      >
+                        {showSquadAutoRoutes ? 'On' : 'Off'}
+                      </button>
+                    </div>
+                  )}
+
+                  {onToggleSquadHeatmap && (
+                    <div className="space-y-2 rounded-xl bg-[var(--color-bg-elevated)] p-2.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[var(--color-ink-primary)]">
+                            Squad Track Heatmap
+                          </div>
+                          <div className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                            {heatmapCrumbCount} track point{heatmapCrumbCount === 1 ? '' : 's'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={showSquadHeatmap}
+                          data-testid="squad-heatmap-switch"
+                          onClick={onToggleSquadHeatmap}
+                          className={`touch-target shrink-0 rounded-xl px-3 text-xs font-semibold ${
+                            showSquadHeatmap
+                              ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                              : 'border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
+                          }`}
+                        >
+                          {showSquadHeatmap ? 'On' : 'Off'}
+                        </button>
+                      </div>
+
+                      {showSquadHeatmap && onSelectHeatmapFilter && (groupState?.members.length ?? 0) > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => onSelectHeatmapFilter(null)}
+                            className={`min-h-[36px] rounded-lg px-2.5 text-[11px] font-semibold ${
+                              heatmapFilterUserId === null
+                                ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                                : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
+                            }`}
+                          >
+                            All Squad
+                          </button>
+                          {(groupState?.members ?? []).map((m) => (
+                            <button
+                              key={m.user_id}
+                              type="button"
+                              onClick={() => onSelectHeatmapFilter(m.user_id)}
+                              className={`min-h-[36px] rounded-lg px-2.5 text-[11px] font-semibold ${
+                                heatmapFilterUserId === m.user_id
+                                  ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                                  : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
+                              }`}
+                            >
+                              {(m.display_name || m.handle || 'Rider').split(/\s+/)[0]}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Active Squad Members */}
               {activeGroup && (
                 <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
@@ -861,6 +979,7 @@ export function SquadDrawer({
                     {(groupState?.members ?? []).map((member) => {
                       const isSelf = member.user_id === session.profile.id;
                       const hasCoords = member.lat !== null && member.lng !== null;
+                      const memberRoute = squadRoutes.find((r) => r.memberId === member.user_id);
                       return (
                         <li
                           key={member.user_id}
@@ -875,11 +994,23 @@ export function SquadDrawer({
                               {member.sharing_location
                                 ? `${member.activity_label || 'Riding'} · ${Math.round(member.speed_kmh)} km/h`
                                 : 'Location hidden'}
+                              {memberRoute ? ` · ${memberRoute.etaMin}m route` : ''}
                             </div>
                           </div>
 
                           {!isSelf && hasCoords && (
                             <div className="flex shrink-0 items-center gap-1">
+                              {memberRoute && onNavigateSquadRoute && (
+                                <button
+                                  type="button"
+                                  onClick={() => onNavigateSquadRoute(member.user_id)}
+                                  aria-label={`Navigate route to ${member.display_name || 'rider'}`}
+                                  className="touch-target flex items-center gap-1 rounded-lg bg-[var(--color-action-primary-bg)] px-2.5 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+                                >
+                                  <Navigation className="h-3.5 w-3.5" />
+                                  <span>Go</span>
+                                </button>
+                              )}
                               {onFocusMember && (
                                 <button
                                   type="button"
