@@ -22,6 +22,7 @@ import {
   formatDurationMin,
   getPisteDotClass,
 } from '../lib/pisteStyles';
+import type { SheetSize } from '../lib/sheetDetents';
 import { formatDistance, formatElevation, type UnitSystem } from '../lib/units';
 import type {
   LiveOsmInterceptResult,
@@ -29,6 +30,7 @@ import type {
   OsmTopologyGraph,
   RoutePreset,
 } from '../map/liveOsmRouter';
+import { ExpandableSheet } from './ExpandableSheet';
 import { RouteElevationProfile } from './RouteElevationProfile';
 
 export interface RoutePointSelection {
@@ -55,6 +57,8 @@ interface RouteDrawerProps {
   routeError: string | null;
   mountainCenter?: [number, number];
   preset?: RoutePreset;
+  sheetSize?: SheetSize;
+  onChangeSheetSize?: (next: SheetSize) => void;
   onChangePreset?: (preset: RoutePreset) => void;
   onRequestMyGpsOrigin?: () => void;
   onShareRouteToSquad?: (route: LiveOsmRouteResult) => void;
@@ -105,6 +109,8 @@ export function RouteDrawer({
   routeError,
   mountainCenter,
   preset = 'fastest',
+  sheetSize = 'default',
+  onChangeSheetSize,
   onChangePreset,
   onRequestMyGpsOrigin,
   onShareRouteToSquad,
@@ -201,32 +207,22 @@ export function RouteDrawer({
 
   const liveMembers = members.filter((m) => Number.isFinite(m.lng) && Number.isFinite(m.lat));
 
+  const compactSubtitle = activeRoute?.found
+    ? `${activeRoute.steps.length} steps · ${formatDurationMin(activeRoute.totalDurationSec)}`
+    : `${osmGraph.edges.length} live OpenSkiMap segments loaded`;
+
   return (
-    <aside
-      aria-label="Live OpenSkiMap route planner"
-      className="alpine-contain-panel pointer-events-auto fixed inset-x-2 bottom-[4.55rem] z-30 mx-auto max-h-[46vh] max-w-lg overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-xl backdrop-blur-md lg:inset-x-auto lg:bottom-[4.75rem] lg:left-4 lg:top-[4.5rem] lg:mx-0 lg:max-h-none lg:w-[372px]"
+    <ExpandableSheet
+      ariaLabel="Live OpenSkiMap route planner"
+      title="Route Planner"
+      subtitle={compactSubtitle}
+      icon={<Compass className="h-5 w-5 text-[var(--color-ink-muted)]" />}
+      size={sheetSize}
+      onChangeSize={(next) => onChangeSheetSize?.(next)}
+      onClose={onClose}
+      closeAriaLabel="Close route planner"
+      sheetTestId="route-planner-sheet"
     >
-      <div className="mb-3 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Compass className="h-5 w-5 text-[var(--color-ink-muted)]" />
-          <div>
-            <h2 className="font-[var(--font-display)] text-2xl font-bold leading-none text-[var(--color-ink-primary)]">
-              Route Planner
-            </h2>
-            <p className="tabular-nums mt-0.5 text-[11px] text-[var(--color-ink-muted)]">
-              {osmGraph.edges.length} live OpenSkiMap segments loaded
-            </p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close route planner"
-          className="touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
-        >
-          <X className="h-5 w-5" />
-        </button>
-      </div>
 
       {/* Mode Switch: Point-to-Point vs Intercept Squad Friend */}
       <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-[var(--color-bg-surface)] p-1">
@@ -785,6 +781,6 @@ export function RouteDrawer({
           </div>
         </div>
       )}
-    </aside>
+    </ExpandableSheet>
   );
 }

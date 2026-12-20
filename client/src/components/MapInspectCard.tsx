@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Clock,
   Compass,
   ExternalLink,
@@ -11,7 +13,9 @@ import {
   X,
 } from 'lucide-react';
 import type { GroupMember, MeetupPin, PisteDifficulty } from '@alpinesync/core';
+import { hapticSelection } from '../lib/nativeBridge';
 import { getPisteDotClass, getPisteLabel } from '../lib/pisteStyles';
+import { resolveSwipeDirection } from '../lib/sheetDetents';
 import { listLiftReports, postLiftReport, type LiftReportRow } from '../lib/socialService';
 import { formatDistance, formatElevation, formatSpeed, type UnitSystem } from '../lib/units';
 import type { OsmInspectFeature } from '../map/AlpineMapStage';
@@ -33,7 +37,7 @@ interface MapInspectCardProps {
 }
 
 const CARD_SHELL_CLASS =
-  'pointer-events-auto fixed inset-x-2 bottom-[4.55rem] z-20 mx-auto max-w-md rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 p-3 shadow-md backdrop-blur-md lg:inset-x-auto lg:bottom-[4.75rem] lg:left-4 lg:mx-0 lg:w-[372px]';
+  'alpine-contain-panel pointer-events-auto fixed inset-x-2 bottom-[4.55rem] z-20 mx-auto max-w-md rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 p-3 shadow-md backdrop-blur-md transition-[max-height] duration-200 lg:inset-x-auto lg:bottom-[4.75rem] lg:left-4 lg:mx-0 lg:w-[372px]';
 
 function mapOsmDifficulty(diff?: string): PisteDifficulty | undefined {
   if (!diff) return undefined;
@@ -127,6 +131,59 @@ export function MapInspectCard({
   const [reportWaitMin, setReportWaitMin] = useState(5);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const swipeStartYRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    setCollapsed(false);
+  }, [selectedOsmFeature?.id, selectedMember?.id, selectedMeetupPin?.id]);
+
+  const toggleCollapsed = () => {
+    hapticSelection();
+    setCollapsed((prev) => !prev);
+  };
+
+  const renderSwipeHandle = () => (
+    <div
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Resize inspection card"
+      onPointerDown={(e) => {
+        swipeStartYRef.current = e.clientY;
+      }}
+      onPointerMove={(e) => {
+        if (swipeStartYRef.current === null) return;
+        const dir = resolveSwipeDirection(e.clientY - swipeStartYRef.current);
+        if (dir) {
+          swipeStartYRef.current = null;
+          hapticSelection();
+          setCollapsed(dir === 'contract');
+        }
+      }}
+      onPointerUp={() => {
+        swipeStartYRef.current = null;
+      }}
+      onPointerCancel={() => {
+        swipeStartYRef.current = null;
+      }}
+      className="flex cursor-ns-resize touch-none items-center justify-center pb-1.5"
+    >
+      <span className="h-1 w-8 rounded-full bg-[var(--color-border-whisper)]" />
+    </div>
+  );
+
+  const renderToggleBtn = () => (
+    <button
+      type="button"
+      data-testid="inspect-card-toggle"
+      aria-expanded={!collapsed}
+      aria-label={collapsed ? 'Expand inspection card' : 'Contract inspection card'}
+      onClick={toggleCollapsed}
+      className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+    >
+      {collapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+    </button>
+  );
 
   useEffect(() => {
     setReportOpen(false);
@@ -215,6 +272,7 @@ export function MapInspectCard({
 
     return (
       <section aria-label="Selected OpenSkiMap feature" className={CARD_SHELL_CLASS}>
+        {renderSwipeHandle()}
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -305,21 +363,26 @@ export function MapInspectCard({
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close inspection card"
-            className="touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {renderToggleBtn()}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close inspection card"
+              className="touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        <div
-          className={`mt-2.5 grid grid-cols-2 gap-1.5 ${
-            onAddViaStop ? 'sm:grid-cols-3' : 'sm:grid-cols-4'
-          }`}
-        >
+        {!collapsed && (
+          <>
+            <div
+              className={`mt-2.5 grid grid-cols-2 gap-1.5 ${
+                onAddViaStop ? 'sm:grid-cols-3' : 'sm:grid-cols-4'
+              }`}
+            >
           <button
             type="button"
             onClick={() =>
@@ -430,6 +493,8 @@ export function MapInspectCard({
             </button>
           </form>
         )}
+          </>
+        )}
       </section>
     );
   }
@@ -437,6 +502,7 @@ export function MapInspectCard({
   if (selectedMeetupPin) {
     return (
       <section aria-label="Selected meetup pin" className={CARD_SHELL_CLASS}>
+        {renderSwipeHandle()}
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-ink-muted)]">
@@ -445,34 +511,41 @@ export function MapInspectCard({
             <h3 className="truncate font-[var(--font-display)] text-lg font-bold text-[var(--color-ink-primary)]">
               {selectedMeetupPin.label}
             </h3>
-            <p className="mt-0.5 text-xs text-[var(--color-ink-muted)]">
-              Dropped by {selectedMeetupPin.createdBy}
-              {selectedMeetupPin.note ? ` · ${selectedMeetupPin.note}` : ''}
-            </p>
+            {!collapsed && (
+              <p className="mt-0.5 text-xs text-[var(--color-ink-muted)]">
+                Dropped by {selectedMeetupPin.createdBy}
+                {selectedMeetupPin.note ? ` · ${selectedMeetupPin.note}` : ''}
+              </p>
+            )}
           </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {renderToggleBtn()}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close meetup card"
+              className="touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+        {!collapsed && (
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close meetup card"
-            className="touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+            onClick={() =>
+              onRouteHere(
+                [selectedMeetupPin.lng, selectedMeetupPin.lat],
+                selectedMeetupPin.label,
+                selectedMeetupPin.elevationM,
+              )
+            }
+            className="mt-2.5 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-3 text-xs font-semibold text-[var(--color-action-primary-fg)]"
           >
-            <X className="h-4 w-4" />
+            <Navigation className="h-3.5 w-3.5" />
+            <span>Route to Meetup Pin</span>
           </button>
-        </div>
-        <button
-          type="button"
-          onClick={() =>
-            onRouteHere(
-              [selectedMeetupPin.lng, selectedMeetupPin.lat],
-              selectedMeetupPin.label,
-              selectedMeetupPin.elevationM,
-            )
-          }
-          className="mt-2.5 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-3 text-xs font-semibold text-[var(--color-action-primary-fg)]"
-        >
-          <Navigation className="h-3.5 w-3.5" />
-          <span>Route to Meetup Pin</span>
-        </button>
+        )}
       </section>
     );
   }
@@ -480,6 +553,7 @@ export function MapInspectCard({
   if (selectedMember) {
     return (
       <section aria-label="Selected squad rider" className={CARD_SHELL_CLASS}>
+        {renderSwipeHandle()}
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--color-ink-muted)]">
@@ -488,45 +562,52 @@ export function MapInspectCard({
             <h3 className="truncate font-[var(--font-display)] text-lg font-bold text-[var(--color-ink-primary)]">
               {selectedMember.name}
             </h3>
-            <p className="tabular-nums mt-0.5 text-xs text-[var(--color-ink-muted)]">
-              {formatElevation(selectedMember.elevationM, unitSystem)} ·{' '}
-              {formatSpeed(selectedMember.heading.speedKmh, unitSystem)} · {selectedMember.heading.summary}
-            </p>
+            {!collapsed && (
+              <p className="tabular-nums mt-0.5 text-xs text-[var(--color-ink-muted)]">
+                {formatElevation(selectedMember.elevationM, unitSystem)} ·{' '}
+                {formatSpeed(selectedMember.heading.speedKmh, unitSystem)} · {selectedMember.heading.summary}
+              </p>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close rider card"
-            className="touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            {renderToggleBtn()}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close rider card"
+              className="touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        <div className="mt-2.5 grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            onClick={() =>
-              onRouteHere(
-                [selectedMember.lng, selectedMember.lat],
-                selectedMember.name,
-                selectedMember.elevationM,
-              )
-            }
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-ink-primary)]"
-          >
-            <Navigation className="h-3.5 w-3.5" />
-            <span>Route Here</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onInterceptFriend(selectedMember.id)}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-3 text-xs font-semibold text-[var(--color-action-primary-fg)]"
-          >
-            <GitMerge className="h-3.5 w-3.5" />
-            <span>Intercept</span>
-          </button>
-        </div>
+        {!collapsed && (
+          <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                onRouteHere(
+                  [selectedMember.lng, selectedMember.lat],
+                  selectedMember.name,
+                  selectedMember.elevationM,
+                )
+              }
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-ink-primary)]"
+            >
+              <Navigation className="h-3.5 w-3.5" />
+              <span>Route Here</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onInterceptFriend(selectedMember.id)}
+              className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[var(--color-action-primary-bg)] px-3 text-xs font-semibold text-[var(--color-action-primary-fg)]"
+            >
+              <GitMerge className="h-3.5 w-3.5" />
+              <span>Intercept</span>
+            </button>
+          </div>
+        )}
       </section>
     );
   }

@@ -70,6 +70,7 @@ import {
   saveRenderProfile,
   type RenderQualityProfile,
 } from './lib/renderProfile';
+import { computeSheetMapPadding, type SheetSize } from './lib/sheetDetents';
 import { getSupabase, hasLikelyAuthSession } from './lib/supabase';
 import { sendMessage } from './lib/socialService';
 import { loadUnitSystem, saveUnitSystem, type UnitSystem } from './lib/units';
@@ -358,6 +359,12 @@ function MainExperience() {
 
   // Navigation & Map State
   const [activeTab, setActiveTab] = useState<NavTab>('map');
+  const [sheetSize, setSheetSize] = useState<SheetSize>('default');
+
+  const handleSelectTab = useCallback((nextTab: NavTab) => {
+    setActiveTab(nextTab);
+    setSheetSize('default');
+  }, []);
 
   // Squad Realtime & Walkie-Talkie PTT
   const squad = useSquadRealtime(session, {
@@ -998,6 +1005,7 @@ function MainExperience() {
         });
       }
       setPickMode(null);
+      setSheetSize('default');
     },
     [pickMode, squad],
   );
@@ -1139,22 +1147,16 @@ function MainExperience() {
     return latest.id === dismissedPinId ? null : latest;
   }, [mapMeetupPins, dismissedPinId]);
 
-  const mapPadding = useMemo(() => {
-    if (isDesktopViewport) {
-      return {
-        top: 72,
-        right: 24,
-        bottom: 84,
-        left: activeTab !== 'map' || selectedOsmFeature || selectedMember ? 404 : 24,
-      };
-    }
-    return {
-      top: 68,
-      right: 16,
-      bottom: activeTab !== 'map' ? 320 : 88,
-      left: 16,
-    };
-  }, [isDesktopViewport, activeTab, selectedOsmFeature, selectedMember]);
+  const mapPadding = useMemo(
+    () =>
+      computeSheetMapPadding(
+        isDesktopViewport,
+        activeTab !== 'map',
+        Boolean(selectedOsmFeature || selectedMember),
+        sheetSize,
+      ),
+    [isDesktopViewport, activeTab, selectedOsmFeature, selectedMember, sheetSize],
+  );
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-[var(--color-bg-canvas)]">
@@ -1338,6 +1340,8 @@ function MainExperience() {
         {activeTab === 'route' && (
           <RouteDrawer
             open
+            sheetSize={sheetSize}
+            onChangeSheetSize={setSheetSize}
             osmGraph={osmGraph}
             unitSystem={unitSystem}
             members={mapMembers}
@@ -1413,7 +1417,12 @@ function MainExperience() {
               setActiveTab('group');
             }}
             onClose={() => setActiveTab('map')}
-            onSetPickMode={(mode) => setPickMode(mode)}
+            onSetPickMode={(mode) => {
+              setPickMode(mode);
+              if (mode !== null) {
+                setSheetSize('compact');
+              }
+            }}
             onChangeOriginPoint={setOriginPoint}
             onChangeViaPoint={setViaPoint}
             onChangeDestinationPoint={setDestinationPoint}
@@ -1432,6 +1441,8 @@ function MainExperience() {
         {activeTab === 'group' && (
           <SquadDrawer
             open
+            sheetSize={sheetSize}
+            onChangeSheetSize={setSheetSize}
             session={session}
             groups={squad.groups}
             activeGroupId={squad.activeGroupId}
@@ -1540,6 +1551,8 @@ function MainExperience() {
         {activeTab === 'mountain' && (
           <MountainDrawer
             open
+            sheetSize={sheetSize}
+            onChangeSheetSize={setSheetSize}
             activeMountain={activeMountain}
             unitSystem={unitSystem}
             profile={session?.profile ?? null}
@@ -1678,7 +1691,7 @@ function MainExperience() {
         activeTab={activeTab}
         onSelectTab={(tab) => {
           hapticSelection();
-          setActiveTab(tab);
+          handleSelectTab(tab);
         }}
         unreadGroupCount={unreadGroupCount}
       />

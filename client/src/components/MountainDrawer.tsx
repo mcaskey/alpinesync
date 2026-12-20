@@ -17,7 +17,6 @@ import {
   Trash2,
   Upload,
   Wind,
-  X,
 } from 'lucide-react';
 import {
   classifyActivityState,
@@ -38,6 +37,8 @@ import {
 } from '../lib/lazyTileCache';
 import type { AlpinePeakInfo, OfflineMountainPackMeta } from '../lib/offlinePackService';
 import type { RenderQualityProfile } from '../lib/renderProfile';
+import type { SheetSize } from '../lib/sheetDetents';
+import { ExpandableSheet } from './ExpandableSheet';
 import {
   fetchMountainWeatherWithStatus,
   type MountainWeatherReport,
@@ -121,6 +122,8 @@ interface MountainDrawerProps {
   canSaveOfflinePack?: boolean;
   savingOfflinePack?: boolean;
   renderProfile?: RenderQualityProfile;
+  sheetSize?: SheetSize;
+  onChangeSheetSize?: (next: SheetSize) => void;
   onChangeRenderProfile?: (profile: RenderQualityProfile) => void;
   onClose: () => void;
   onToggleUnits: () => void;
@@ -149,6 +152,8 @@ export function MountainDrawer({
   canSaveOfflinePack = false,
   savingOfflinePack = false,
   renderProfile = 'auto',
+  sheetSize = 'default',
+  onChangeSheetSize,
   onChangeRenderProfile,
   onClose,
   onToggleUnits,
@@ -653,42 +658,26 @@ export function MountainDrawer({
       : null;
 
   return (
-    <aside
-      aria-label="Mountain live weather, GPS run log, and offline apps"
-      className="alpine-contain-panel pointer-events-auto fixed inset-x-2 bottom-[4.55rem] z-30 mx-auto max-h-[46vh] max-w-lg overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-xl backdrop-blur-md lg:inset-x-auto lg:bottom-[4.75rem] lg:left-4 lg:top-[4.5rem] lg:mx-0 lg:max-h-none lg:w-[372px]"
+    <ExpandableSheet
+      ariaLabel="Mountain live weather, GPS run log, and offline apps"
+      title={activeMountain.name}
+      subtitle={`${formatElevation(activeMountain.baseElevationM, unitSystem)} to ${formatElevation(activeMountain.summitElevationM, unitSystem)}`}
+      icon={<Mountain className="h-5 w-5 text-[var(--color-ink-muted)]" />}
+      headerExtra={
+        <button
+          type="button"
+          onClick={onToggleUnits}
+          className="min-h-[44px] rounded-xl bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
+        >
+          {unitSystem === 'metric' ? 'm / km/h' : 'ft / mph'}
+        </button>
+      }
+      size={sheetSize}
+      onChangeSize={(next) => onChangeSheetSize?.(next)}
+      onClose={onClose}
+      closeAriaLabel="Close mountain drawer"
+      sheetTestId="mountain-drawer-sheet"
     >
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <Mountain className="h-5 w-5 shrink-0 text-[var(--color-ink-muted)]" />
-          <div className="min-w-0">
-            <h2 className="truncate font-[var(--font-display)] text-2xl font-bold leading-none text-[var(--color-ink-primary)]">
-              {activeMountain.name}
-            </h2>
-            <p className="tabular-nums mt-0.5 text-xs text-[var(--color-ink-muted)]">
-              {formatElevation(activeMountain.baseElevationM, unitSystem)} to{' '}
-              {formatElevation(activeMountain.summitElevationM, unitSystem)}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onToggleUnits}
-            className="min-h-[44px] rounded-xl bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
-          >
-            {unitSystem === 'metric' ? 'm / km/h' : 'ft / mph'}
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close mountain drawer"
-            className="touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-      </div>
 
       {/* 4 Calm Tabs */}
       <div className="mb-3 grid grid-cols-4 gap-1 rounded-xl bg-[var(--color-bg-surface)] p-1">
@@ -1592,6 +1581,6 @@ export function MountainDrawer({
           </button>
         </div>
       )}
-    </aside>
+    </ExpandableSheet>
   );
 }

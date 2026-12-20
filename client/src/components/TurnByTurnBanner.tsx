@@ -1,5 +1,17 @@
-import { ChevronLeft, ChevronRight, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
+import { useState } from 'react';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Pause,
+  Play,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import type { RouteResult } from '@alpinesync/core';
+import { hapticSelection } from '../lib/nativeBridge';
 import { formatDurationMin, getPisteDotClass } from '../lib/pisteStyles';
 import { formatDistance, type UnitSystem } from '../lib/units';
 
@@ -35,19 +47,26 @@ export function TurnByTurnBanner({
   onToggleVoice,
   onClearRoute,
 }: TurnByTurnBannerProps) {
+  const [manualCompact, setManualCompact] = useState<boolean | null>(null);
   const step = route.steps[stepIndex];
   if (!step) return null;
+
+  const isCompact = manualCompact ?? compact;
+  const toggleCompact = () => {
+    hapticSelection();
+    setManualCompact((prev) => !(prev ?? compact));
+  };
 
   const dotClass =
     step.kind === 'piste'
       ? getPisteDotClass(step.difficulty)
       : 'bg-[var(--color-piste-blue)]';
 
-  if (compact) {
+  if (isCompact) {
     return (
       <section
         aria-label="Active turn-by-turn guidance"
-        className="pointer-events-auto mx-auto flex w-full max-w-md items-center justify-between gap-2 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 px-2.5 py-1.5 shadow-md backdrop-blur-md lg:mx-0 lg:w-[372px]"
+        className="alpine-contain-panel pointer-events-auto mx-auto flex w-full max-w-md items-center justify-between gap-2 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 px-2.5 py-1.5 shadow-md backdrop-blur-md lg:mx-0 lg:w-[372px]"
       >
         <div className="min-w-0 flex-1">
           <div className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
@@ -70,6 +89,16 @@ export function TurnByTurnBanner({
           </button>
           <button
             type="button"
+            data-testid="tbt-toggle-expand"
+            onClick={toggleCompact}
+            aria-expanded={false}
+            aria-label="Expand turn-by-turn card"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+          >
+            <ChevronDown className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
             onClick={onClearRoute}
             aria-label="Clear active route"
             className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
@@ -84,7 +113,7 @@ export function TurnByTurnBanner({
   return (
     <section
       aria-label="Active turn-by-turn guidance"
-      className="pointer-events-auto mx-auto w-full max-w-md rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 p-2.5 shadow-md backdrop-blur-md lg:mx-0 lg:w-[372px]"
+      className="alpine-contain-panel pointer-events-auto mx-auto w-full max-w-md rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 p-2.5 shadow-md backdrop-blur-md lg:mx-0 lg:w-[372px]"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
@@ -152,6 +181,17 @@ export function TurnByTurnBanner({
             }`}
           >
             {voiceEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </button>
+
+          <button
+            type="button"
+            data-testid="tbt-toggle-expand"
+            onClick={toggleCompact}
+            aria-expanded={true}
+            aria-label="Contract turn-by-turn card"
+            className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] transition-colors duration-150 hover:opacity-80"
+          >
+            <ChevronUp className="h-4 w-4" />
           </button>
 
           <button

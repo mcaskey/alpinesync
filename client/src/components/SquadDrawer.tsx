@@ -36,7 +36,9 @@ import type {
   UserSearchHit,
 } from '../lib/socialService';
 import type { IncomingSpeaker } from '../hooks/useWalkieTalkie';
+import type { SheetSize } from '../lib/sheetDetents';
 import type { SquadMemberRoute } from '../map/squadRoutesEngine';
+import { ExpandableSheet } from './ExpandableSheet';
 
 export type SquadDrawerTab = 'chat' | 'squad' | 'invite';
 
@@ -71,6 +73,8 @@ export interface SquadDrawerProps {
   micLevel: number;
   incomingSpeaker: IncomingSpeaker | null;
   walkieError?: string | null;
+  sheetSize?: SheetSize;
+  onChangeSheetSize?: (next: SheetSize) => void;
   onClose: () => void;
   onOpenAuth: () => void;
   onOpenAccount?: () => void;
@@ -171,6 +175,8 @@ export function SquadDrawer({
   micLevel,
   incomingSpeaker,
   walkieError,
+  sheetSize = 'default',
+  onChangeSheetSize,
   onClose,
   onOpenAuth,
   onOpenAccount,
@@ -409,40 +415,36 @@ export function SquadDrawer({
   };
 
   const meterWidthPct = Math.round(Math.min(100, Math.max(6, micLevel * 100)));
+  const squadSubtitle = session
+    ? groupState
+      ? `${groupState.group.name} · ${groupState.members.length} riders`
+      : 'Select or join a squad'
+    : 'Sign in for live squads & radio';
 
   return (
-    <aside
-      aria-label="Squad, chat, and radio"
-      className="alpine-contain-panel pointer-events-auto fixed inset-x-2 bottom-[4.55rem] z-30 mx-auto max-h-[48vh] max-w-lg overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-xl backdrop-blur-md lg:inset-x-auto lg:bottom-[4.75rem] lg:left-4 lg:top-[4.5rem] lg:mx-0 lg:max-h-none lg:w-[372px]"
-    >
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Users className="h-5 w-5 text-[var(--color-ink-muted)]" />
-          <h2 className="font-[var(--font-display)] text-2xl font-bold text-[var(--color-ink-primary)]">
-            Squad & Radio
-          </h2>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          {session && onOpenAccount && (
-            <button
-              type="button"
-              onClick={onOpenAccount}
-              className="touch-target rounded-xl bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-ink-primary)]"
-            >
-              @{session.profile.handle}
-            </button>
-          )}
+    <ExpandableSheet
+      variant="tall"
+      ariaLabel="Squad, chat, and radio"
+      title="Squad & Radio"
+      subtitle={squadSubtitle}
+      icon={<Users className="h-5 w-5 text-[var(--color-ink-muted)]" />}
+      headerExtra={
+        session && onOpenAccount ? (
           <button
             type="button"
-            onClick={onClose}
-            aria-label="Close squad drawer"
-            className="touch-target flex items-center justify-center rounded-xl bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]"
+            onClick={onOpenAccount}
+            className="min-h-[44px] rounded-xl bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
           >
-            <X className="h-5 w-5" />
+            @{session.profile.handle}
           </button>
-        </div>
-      </div>
+        ) : undefined
+      }
+      size={sheetSize}
+      onChangeSize={(next) => onChangeSheetSize?.(next)}
+      onClose={onClose}
+      closeAriaLabel="Close squad drawer"
+      sheetTestId="squad-drawer-sheet"
+    >
 
       {!session ? (
         <div className="rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-5 text-center">
@@ -1319,6 +1321,6 @@ export function SquadDrawer({
           )}
         </>
       )}
-    </aside>
+    </ExpandableSheet>
   );
 }

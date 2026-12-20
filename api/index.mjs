@@ -25386,7 +25386,7 @@ function createAuthRouter(fetchImpl = fetch) {
 
 // server/src/routes/downloads.ts
 var import_express2 = __toESM(require_express2(), 1);
-var RELEASE_VERSION = process.env.ALPINESYNC_RELEASE_VERSION || "1.6.0";
+var RELEASE_VERSION = process.env.ALPINESYNC_RELEASE_VERSION || "1.6.1";
 var RELEASE_TAG = `v${RELEASE_VERSION}`;
 var FALLBACK_LEGACY_TAG = "v1.0.0";
 var GITHUB_REPO_SLUG = "mcaskey/alpinesync";
