@@ -1,4 +1,9 @@
 import {
+  consumePendingGoogleRedirectIdToken,
+  signInWithGooglePopupOrRedirect,
+  signOutFirebaseAuth,
+} from './firebaseAuth';
+import {
   getStoredSessionToken,
   rpc,
   setStoredSessionToken,
@@ -122,16 +127,64 @@ export async function loginWithEmail(
   return session;
 }
 
+export async function exchangeGoogleIdToken(
+  idToken: string,
+  referralCode?: string,
+): Promise<AuthSession> {
+  let pendingReferral = referralCode?.trim() || null;
+  if (!pendingReferral) {
+    try {
+      pendingReferral = window.localStorage.getItem(PENDING_REFERRAL_KEY);
+    } catch {
+      pendingReferral = null;
+    }
+  }
+
+  const res = await fetch('/api/auth/google', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      idToken,
+      referralCode: pendingReferral,
+    }),
+  });
+
+  const payload = (await res.json().catch(() => ({}))) as Partial<AuthSession> & {
+    error?: string;
+  };
+  if (!res.ok || !payload.token || !payload.profile) {
+    throw new Error(payload.error || 'Failed to verify Google Sign-In.');
+  }
+
+  const session: AuthSession = {
+    token: payload.token,
+    profile: payload.profile,
+  };
+  setStoredSessionToken(session.token);
+  try {
+    window.localStorage.removeItem(PENDING_REFERRAL_KEY);
+  } catch {
+    // Ignore
+  }
+  return session;
+}
+
 export async function signInWithOAuth(
   provider: 'google' | 'apple' | 'github',
   referralCode?: string,
-): Promise<void> {
+): Promise<AuthSession | null> {
   try {
     if (referralCode?.trim()) {
       window.localStorage.setItem(PENDING_REFERRAL_KEY, referralCode.trim());
     }
   } catch {
     // Ignore storage error
+  }
+
+  if (provider === 'google') {
+    const idToken = await signInWithGooglePopupOrRedirect();
+    if (!idToken) return null;
+    return exchangeGoogleIdToken(idToken, referralCode);
   }
 
   const { error } = await supabase.auth.signInWithOAuth({
@@ -143,6 +196,7 @@ export async function signInWithOAuth(
   if (error) {
     throw new Error(error.message);
   }
+  return null;
 }
 
 export async function syncOAuthSession(referralCode?: string): Promise<AuthSession | null> {
@@ -187,6 +241,15 @@ export async function restoreSession(): Promise<AuthSession | null> {
   }
 
   try {
+    const redirectIdToken = await consumePendingGoogleRedirectIdToken();
+    if (redirectIdToken) {
+      return await exchangeGoogleIdToken(redirectIdToken);
+    }
+  } catch {
+    // Fall through to Supabase OAuth restore
+  }
+
+  try {
     return await syncOAuthSession();
   } catch {
     return null;
@@ -216,6 +279,7 @@ export async function logout(): Promise<void> {
   if (token) {
     await rpc<boolean>('alpinesync_logout', { p_token: token }).catch(() => false);
   }
+  await signOutFirebaseAuth().catch(() => undefined);
   await supabase.auth.signOut().catch(() => undefined);
 }
 

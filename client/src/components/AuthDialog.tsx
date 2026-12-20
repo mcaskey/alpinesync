@@ -65,9 +65,17 @@ export function AuthDialog({
     setError(null);
     setBusyAction('oauth');
     try {
-      await signInWithOAuth('google', mode === 'signup' ? referralCode : undefined);
+      const session = await signInWithOAuth(
+        'google',
+        mode === 'signup' ? referralCode : undefined,
+      );
+      if (session) {
+        onAuthenticated(session);
+        onClose();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to start Google sign-in.');
+    } finally {
       setBusyAction(null);
     }
   };

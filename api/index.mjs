@@ -20162,14 +20162,14 @@ var require_etag = __commonJS({
   "node_modules/etag/index.js"(exports, module) {
     "use strict";
     module.exports = etag;
-    var crypto4 = __require("crypto");
+    var crypto5 = __require("crypto");
     var Stats = __require("fs").Stats;
     var toString = Object.prototype.toString;
     function entitytag(entity) {
       if (entity.length === 0) {
         return '"0-2jmj7l5rSw0yVb/vlWAYkK/YBwk"';
       }
-      var hash = crypto4.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
+      var hash = crypto5.createHash("sha1").update(entity, "utf8").digest("base64").substring(0, 27);
       var len = typeof entity === "string" ? Buffer.byteLength(entity, "utf8") : entity.length;
       return '"' + len.toString(16) + "-" + hash + '"';
     }
@@ -22143,11 +22143,11 @@ var require_router = __commonJS({
     var slice = Array.prototype.slice;
     var flatten = Array.prototype.flat;
     var methods = METHODS.map((method) => method.toLowerCase());
-    module.exports = Router8;
+    module.exports = Router9;
     module.exports.Route = Route;
-    function Router8(options) {
-      if (!(this instanceof Router8)) {
-        return new Router8(options);
+    function Router9(options) {
+      if (!(this instanceof Router9)) {
+        return new Router9(options);
       }
       const opts = options || {};
       function router(req, res, next) {
@@ -22161,9 +22161,9 @@ var require_router = __commonJS({
       router.stack = [];
       return router;
     }
-    Router8.prototype = function() {
+    Router9.prototype = function() {
     };
-    Router8.prototype.param = function param(name, fn) {
+    Router9.prototype.param = function param(name, fn) {
       if (!name) {
         throw new TypeError("argument name is required");
       }
@@ -22183,7 +22183,7 @@ var require_router = __commonJS({
       params.push(fn);
       return this;
     };
-    Router8.prototype.handle = function handle(req, res, callback) {
+    Router9.prototype.handle = function handle(req, res, callback) {
       if (!callback) {
         throw new TypeError("argument callback is required");
       }
@@ -22317,7 +22317,7 @@ var require_router = __commonJS({
         }
       }
     };
-    Router8.prototype.use = function use(handler) {
+    Router9.prototype.use = function use(handler) {
       let offset = 0;
       let path2 = "/";
       if (typeof handler !== "function") {
@@ -22350,7 +22350,7 @@ var require_router = __commonJS({
       }
       return this;
     };
-    Router8.prototype.route = function route(path2) {
+    Router9.prototype.route = function route(path2) {
       const route2 = new Route(path2);
       const layer = new Layer(path2, {
         sensitive: this.caseSensitive,
@@ -22364,7 +22364,7 @@ var require_router = __commonJS({
       this.stack.push(layer);
       return route2;
     };
-    Router8.prototype.listRoutes = function listRoutes() {
+    Router9.prototype.listRoutes = function listRoutes() {
       const routes = [];
       for (const layer of this.stack) {
         const route = layer.route;
@@ -22384,7 +22384,7 @@ var require_router = __commonJS({
       return routes;
     };
     methods.concat("all").forEach(function(method) {
-      Router8.prototype[method] = function(path2) {
+      Router9.prototype[method] = function(path2) {
         const route = this.route(path2);
         route[method].apply(route, slice.call(arguments, 1));
         return this;
@@ -22558,7 +22558,7 @@ var require_application = __commonJS({
     var compileTrust = require_utils3().compileTrust;
     var resolve = __require("node:path").resolve;
     var once = require_once();
-    var Router8 = require_router();
+    var Router9 = require_router();
     var slice = Array.prototype.slice;
     var flatten = Array.prototype.flat;
     var app2 = exports = module.exports = {};
@@ -22574,7 +22574,7 @@ var require_application = __commonJS({
         enumerable: true,
         get: function getrouter() {
           if (router === null) {
-            router = new Router8({
+            router = new Router9({
               caseSensitive: this.enabled("case sensitive routing"),
               strict: this.enabled("strict routing")
             });
@@ -23928,17 +23928,17 @@ var require_dist3 = __commonJS({
 // node_modules/cookie-signature/index.js
 var require_cookie_signature = __commonJS({
   "node_modules/cookie-signature/index.js"(exports) {
-    var crypto4 = __require("crypto");
+    var crypto5 = __require("crypto");
     exports.sign = function(val, secret) {
       if ("string" != typeof val) throw new TypeError("Cookie value must be provided as a string.");
       if (null == secret) throw new TypeError("Secret key must be provided.");
-      return val + "." + crypto4.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
+      return val + "." + crypto5.createHmac("sha256", secret).update(val).digest("base64").replace(/\=+$/, "");
     };
     exports.unsign = function(input, secret) {
       if ("string" != typeof input) throw new TypeError("Signed cookie string must be provided.");
       if (null == secret) throw new TypeError("Secret key must be provided.");
       var tentativeValue = input.slice(0, input.lastIndexOf(".")), expectedInput = exports.sign(tentativeValue, secret), expectedBuffer = Buffer.from(expectedInput), inputBuffer = Buffer.from(input);
-      return expectedBuffer.length === inputBuffer.length && crypto4.timingSafeEqual(expectedBuffer, inputBuffer) ? tentativeValue : false;
+      return expectedBuffer.length === inputBuffer.length && crypto5.timingSafeEqual(expectedBuffer, inputBuffer) ? tentativeValue : false;
     };
   }
 });
@@ -25174,7 +25174,7 @@ var require_express = __commonJS({
     var EventEmitter = __require("node:events").EventEmitter;
     var mixin = require_merge_descriptors();
     var proto = require_application();
-    var Router8 = require_router();
+    var Router9 = require_router();
     var req = require_request();
     var res = require_response();
     exports = module.exports = createApplication;
@@ -25196,8 +25196,8 @@ var require_express = __commonJS({
     exports.application = proto;
     exports.request = req;
     exports.response = res;
-    exports.Route = Router8.Route;
-    exports.Router = Router8;
+    exports.Route = Router9.Route;
+    exports.Router = Router9;
     exports.json = bodyParser.json;
     exports.raw = bodyParser.raw;
     exports.static = require_serve_static();
@@ -25216,10 +25216,176 @@ var require_express2 = __commonJS({
 
 // server/src/vercelHandler.ts
 var import_cors = __toESM(require_lib(), 1);
-var import_express8 = __toESM(require_express2(), 1);
+var import_express9 = __toESM(require_express2(), 1);
+
+// server/src/routes/auth.ts
+var import_express = __toESM(require_express2(), 1);
+import crypto from "node:crypto";
+var FIREBASE_GOOGLE_PROJECT_ID = "project-dbd5fd84-04a5-4334-a68";
+var GOOGLE_SECURETOKEN_CERTS_URL = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
+var DEFAULT_SUPABASE_URL = "https://izpuakeqwhvwqoatjjxg.supabase.co";
+var DEFAULT_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Iml6cHVha2Vxd2h2d3FvYXRqanhnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU4NzY0NTIsImV4cCI6MjEwMTQ1MjQ1Mn0.1mYPSt82sGZfC7PYcZFbM8aYILQ24M7_iQ_-UoMJegg";
+var certCache = null;
+function decodeBase64UrlJson(segment) {
+  const normalized = segment.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "===".slice((normalized.length + 3) % 4);
+  return JSON.parse(Buffer.from(padded, "base64").toString("utf8"));
+}
+function decodeBase64UrlBuffer(segment) {
+  const normalized = segment.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized + "===".slice((normalized.length + 3) % 4);
+  return Buffer.from(padded, "base64");
+}
+async function loadGoogleCerts(fetchImpl) {
+  const now = Date.now();
+  if (certCache && certCache.expiresAtMs > now) {
+    return certCache.certs;
+  }
+  const res = await fetchImpl(GOOGLE_SECURETOKEN_CERTS_URL);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Google signing certificates (HTTP ${res.status})`);
+  }
+  const certs = await res.json();
+  const cacheControl = res.headers.get("cache-control") || "";
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeSec = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) : 3600;
+  certCache = {
+    certs,
+    expiresAtMs: now + maxAgeSec * 1e3
+  };
+  return certs;
+}
+async function verifyFirebaseGoogleIdToken(idToken, options = {}) {
+  const raw = typeof idToken === "string" ? idToken.trim() : "";
+  const parts = raw.split(".");
+  if (parts.length !== 3) {
+    throw new Error("Malformed Google ID token");
+  }
+  const [headerB64, payloadB64, signatureB64] = parts;
+  let header;
+  let payload;
+  try {
+    header = decodeBase64UrlJson(headerB64);
+    payload = decodeBase64UrlJson(payloadB64);
+  } catch {
+    throw new Error("Invalid JWT encoding");
+  }
+  if (header.alg !== "RS256" || typeof header.kid !== "string" || !header.kid) {
+    throw new Error("Unsupported Google ID token algorithm or key ID");
+  }
+  const expectedProjectId = options.expectedProjectId || FIREBASE_GOOGLE_PROJECT_ID;
+  const expectedIssuer = `https://securetoken.google.com/${expectedProjectId}`;
+  const nowSec = options.nowSec ?? Math.floor(Date.now() / 1e3);
+  if (payload.aud !== expectedProjectId) {
+    throw new Error("Invalid Google ID token audience");
+  }
+  if (payload.iss !== expectedIssuer) {
+    throw new Error("Invalid Google ID token issuer");
+  }
+  if (typeof payload.sub !== "string" || payload.sub.trim() === "" || payload.sub.length > 128) {
+    throw new Error("Invalid Google ID token subject");
+  }
+  if (typeof payload.exp !== "number" || payload.exp <= nowSec) {
+    throw new Error("Expired Google ID token");
+  }
+  if (typeof payload.iat !== "number" || payload.iat > nowSec + 300) {
+    throw new Error("Invalid Google ID token issued-at timestamp");
+  }
+  if (payload.firebase?.sign_in_provider !== "google.com") {
+    throw new Error("Token was not issued via Google Sign-In");
+  }
+  if (typeof payload.email !== "string" || !payload.email.includes("@") || payload.email_verified !== true) {
+    throw new Error("Verified Google email address is required");
+  }
+  const certs = options.certsOverride ?? await loadGoogleCerts(options.fetchImpl ?? fetch);
+  const pem = certs[header.kid];
+  if (!pem) {
+    throw new Error("Unknown Google signing key ID");
+  }
+  const verifier = crypto.createVerify("RSA-SHA256");
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const signatureValid = verifier.verify(pem, decodeBase64UrlBuffer(signatureB64));
+  if (!signatureValid) {
+    throw new Error("Invalid Google ID token signature");
+  }
+  return {
+    sub: payload.sub.trim(),
+    email: payload.email.trim().toLowerCase(),
+    name: typeof payload.name === "string" && payload.name.trim() ? payload.name.trim() : payload.email.split("@")[0] || "Rider",
+    picture: typeof payload.picture === "string" && payload.picture.trim() ? payload.picture.trim() : null
+  };
+}
+function createAuthRouter(fetchImpl = fetch) {
+  const router = (0, import_express.Router)();
+  router.post("/auth/google", async (req, res) => {
+    const body = req.body ?? {};
+    const idToken = typeof body.idToken === "string" ? body.idToken.trim() : "";
+    const referralCode = typeof body.referralCode === "string" && body.referralCode.trim() ? body.referralCode.trim() : null;
+    if (!idToken) {
+      res.status(400).json({ error: "Missing Google ID token." });
+      return;
+    }
+    const bridgeSecret = process.env.ALPINESYNC_AUTH_BRIDGE_SECRET?.trim();
+    if (!bridgeSecret) {
+      res.status(503).json({ error: "Google auth bridge secret is not configured." });
+      return;
+    }
+    let identity;
+    try {
+      identity = await verifyFirebaseGoogleIdToken(idToken, { fetchImpl });
+    } catch (err) {
+      res.status(401).json({
+        error: err instanceof Error ? err.message : "Invalid Google ID token."
+      });
+      return;
+    }
+    const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL)?.trim() || DEFAULT_SUPABASE_URL;
+    const supabaseAnonKey = (process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY)?.trim() || DEFAULT_SUPABASE_ANON_KEY;
+    try {
+      const rpcRes = await fetchImpl(
+        `${supabaseUrl}/rest/v1/rpc/alpinesync_sync_verified_google`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            apikey: supabaseAnonKey,
+            Authorization: `Bearer ${supabaseAnonKey}`
+          },
+          body: JSON.stringify({
+            p_bridge_secret: bridgeSecret,
+            p_google_sub: identity.sub,
+            p_email: identity.email,
+            p_display_name: identity.name,
+            p_avatar_url: identity.picture,
+            p_referral_code: referralCode
+          })
+        }
+      );
+      const text = await rpcRes.text();
+      if (!rpcRes.ok) {
+        let msg = `Supabase RPC error (HTTP ${rpcRes.status})`;
+        try {
+          const parsed = JSON.parse(text);
+          msg = parsed.message || parsed.error || msg;
+        } catch {
+        }
+        res.status(502).json({ error: msg });
+        return;
+      }
+      const session = JSON.parse(text);
+      res.json(session);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : "Failed to exchange Google session."
+      });
+    }
+  });
+  return router;
+}
 
 // server/src/routes/downloads.ts
-var import_express = __toESM(require_express2(), 1);
+var import_express2 = __toESM(require_express2(), 1);
 var RELEASE_VERSION = process.env.ALPINESYNC_RELEASE_VERSION || "1.5.0";
 var RELEASE_TAG = `v${RELEASE_VERSION}`;
 var FALLBACK_LEGACY_TAG = "v1.0.0";
@@ -25360,7 +25526,7 @@ async function getDownloadsManifest(fetchImpl = fetch) {
   return manifest;
 }
 function createDownloadsRouter(fetchImpl = fetch) {
-  const router = (0, import_express.Router)();
+  const router = (0, import_express2.Router)();
   router.get("/downloads", async (_req, res) => {
     const manifest = await getDownloadsManifest(fetchImpl);
     res.json(manifest);
@@ -25377,8 +25543,8 @@ function createDownloadsRouter(fetchImpl = fetch) {
 }
 
 // server/src/routes/groups.ts
-var import_express2 = __toESM(require_express2(), 1);
-import crypto from "node:crypto";
+var import_express3 = __toESM(require_express2(), 1);
+import crypto2 from "node:crypto";
 
 // packages/core/dist/geo.js
 var EARTH_RADIUS_M = 6371e3;
@@ -28906,7 +29072,7 @@ function parseClockOverride(query) {
   return void 0;
 }
 function createGroupsRouter(db, wsHub) {
-  const router = (0, import_express2.Router)();
+  const router = (0, import_express3.Router)();
   router.post("/groups", (req, res) => {
     const body = req.body ?? {};
     const groupCode = normalizeGroupCode(body.groupCode);
@@ -29033,7 +29199,7 @@ function createGroupsRouter(db, wsHub) {
       return;
     }
     const pin = {
-      id: `pin_${crypto.randomBytes(6).toString("hex")}`,
+      id: `pin_${crypto2.randomBytes(6).toString("hex")}`,
       groupCode,
       resortId,
       nodeId: body.nodeId,
@@ -29068,7 +29234,7 @@ function createGroupsRouter(db, wsHub) {
 }
 
 // server/src/routes/ops.ts
-var import_express3 = __toESM(require_express2(), 1);
+var import_express4 = __toESM(require_express2(), 1);
 var VALID_OPS_STATUSES = /* @__PURE__ */ new Set([
   "open",
   "wind_hold",
@@ -29076,7 +29242,7 @@ var VALID_OPS_STATUSES = /* @__PURE__ */ new Set([
   "grooming"
 ]);
 function createOpsRouter(db, wsHub) {
-  const router = (0, import_express3.Router)();
+  const router = (0, import_express4.Router)();
   router.post("/ops/status", (req, res) => {
     const body = req.body;
     if (!body?.resortId || !body.edgeId || !body.status || !VALID_OPS_STATUSES.has(body.status)) {
@@ -29152,9 +29318,9 @@ function createOpsRouter(db, wsHub) {
 }
 
 // server/src/routes/resorts.ts
-var import_express4 = __toESM(require_express2(), 1);
+var import_express5 = __toESM(require_express2(), 1);
 function createResortsRouter() {
-  const router = (0, import_express4.Router)();
+  const router = (0, import_express5.Router)();
   router.get("/resorts", (_req, res) => {
     const summaries = listResortSummaries();
     res.json(summaries);
@@ -29181,9 +29347,9 @@ function createResortsRouter() {
 }
 
 // server/src/routes/routing.ts
-var import_express5 = __toESM(require_express2(), 1);
+var import_express6 = __toESM(require_express2(), 1);
 function createRoutingRouter(db) {
-  const router = (0, import_express5.Router)();
+  const router = (0, import_express6.Router)();
   router.post("/route", (req, res) => {
     const body = req.body;
     if (!body?.resortId || !body.fromNodeId || !body.toNodeId) {
@@ -29259,10 +29425,10 @@ function createRoutingRouter(db) {
 }
 
 // server/src/routes/runs.ts
-var import_express6 = __toESM(require_express2(), 1);
-import crypto2 from "node:crypto";
+var import_express7 = __toESM(require_express2(), 1);
+import crypto3 from "node:crypto";
 function createRunsRouter(db) {
-  const router = (0, import_express6.Router)();
+  const router = (0, import_express7.Router)();
   router.get("/runs", (req, res) => {
     const resortId = typeof req.query.resortId === "string" ? req.query.resortId : void 0;
     res.json(db.listRunLogs(resortId));
@@ -29289,7 +29455,7 @@ function createRunsRouter(db) {
     }
     const now = Date.now();
     const run = {
-      id: body.id ?? `run_${crypto2.randomBytes(6).toString("hex")}`,
+      id: body.id ?? `run_${crypto3.randomBytes(6).toString("hex")}`,
       resortId: body.resortId,
       startedAtMs: body.startedAtMs ?? track[0]?.timestampMs ?? now - 6e5,
       endedAtMs: body.endedAtMs ?? track[track.length - 1]?.timestampMs ?? now,
@@ -29315,13 +29481,13 @@ function createRunsRouter(db) {
 }
 
 // server/src/routes/share.ts
-var import_express7 = __toESM(require_express2(), 1);
-import crypto3 from "node:crypto";
+var import_express8 = __toESM(require_express2(), 1);
+import crypto4 from "node:crypto";
 function getShareSecret() {
   return process.env.ALPINESYNC_SHARE_SECRET || "alpinesync-stateless-share-v1";
 }
 function computeHmac8(payloadB64) {
-  return crypto3.createHmac("sha256", getShareSecret()).update(payloadB64).digest("base64url").slice(0, 8);
+  return crypto4.createHmac("sha256", getShareSecret()).update(payloadB64).digest("base64url").slice(0, 8);
 }
 function signShareToken(session) {
   const payload = {
@@ -29346,7 +29512,7 @@ function verifySignedShareToken(token) {
   const expectedSig = computeHmac8(payloadB64);
   const a = Buffer.from(providedSig, "utf8");
   const b = Buffer.from(expectedSig, "utf8");
-  if (a.length !== b.length || !crypto3.timingSafeEqual(a, b)) {
+  if (a.length !== b.length || !crypto4.timingSafeEqual(a, b)) {
     return null;
   }
   try {
@@ -29390,7 +29556,7 @@ function resolveShareSession(db, token) {
   return { status: 200, session };
 }
 function createShareRouter(db, wsHub) {
-  const router = (0, import_express7.Router)();
+  const router = (0, import_express8.Router)();
   router.post("/share", (req, res) => {
     const body = req.body ?? {};
     const groupCode = normalizeGroupCode(body.groupCode) || DEFAULT_GROUP_CODE;
@@ -29484,7 +29650,7 @@ function createShareRouter(db, wsHub) {
     const cleanNote = typeof body.note === "string" && body.note.trim() ? body.note.trim() : void 0;
     const cleanCreatedBy = typeof body.createdBy === "string" && body.createdBy.trim() ? body.createdBy.trim() : "Spectator Companion";
     const pin = {
-      id: `pin_${crypto3.randomBytes(6).toString("hex")}`,
+      id: `pin_${crypto4.randomBytes(6).toString("hex")}`,
       groupCode: session.groupCode,
       resortId: session.resortId,
       nodeId: resolvedNodeId,
@@ -29747,12 +29913,12 @@ var MemoryStore = class {
 
 // server/src/vercelHandler.ts
 function createVercelApp(options = {}) {
-  const app2 = (0, import_express8.default)();
+  const app2 = (0, import_express9.default)();
   const store = new MemoryStore({
     snapshotPath: options.snapshotPath
   });
   app2.use((0, import_cors.default)());
-  app2.use(import_express8.default.json({ limit: "2mb" }));
+  app2.use(import_express9.default.json({ limit: "2mb" }));
   app2.get("/api/health", (_req, res) => {
     res.json({
       ok: true,
@@ -29762,6 +29928,7 @@ function createVercelApp(options = {}) {
       timestampMs: Date.now()
     });
   });
+  app2.use("/api", createAuthRouter(options.fetchImpl));
   app2.use("/api", createResortsRouter());
   app2.use("/api", createRoutingRouter(store));
   app2.use("/api", createGroupsRouter(store));

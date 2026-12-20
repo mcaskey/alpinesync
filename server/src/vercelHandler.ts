@@ -1,5 +1,6 @@
 import cors from 'cors';
 import express, { type Express } from 'express';
+import { createAuthRouter } from './routes/auth.js';
 import { createDownloadsRouter } from './routes/downloads.js';
 import { createGroupsRouter } from './routes/groups.js';
 import { createOpsRouter } from './routes/ops.js';
@@ -32,6 +33,7 @@ export function createVercelApp(options: VercelAppOptions = {}): Express {
     });
   });
 
+  app.use('/api', createAuthRouter(options.fetchImpl));
   app.use('/api', createResortsRouter());
   app.use('/api', createRoutingRouter(store));
   app.use('/api', createGroupsRouter(store));
