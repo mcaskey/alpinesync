@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — AlpineSync
 
-## Status: COMPLETE & VERIFIED (`checkpoint/milestone-v190`, AlpineSync `v1.9.1`)
+## Status: COMPLETE & VERIFIED (`checkpoint/milestone-v200`, AlpineSync `v2.0.0`)
 
 ## C-Suite Phase 0 Quorum
 - **Primary Officer:** CVFXO (60fps MapLibre WebGL 3D winter terrain)
@@ -323,3 +323,23 @@
   - Coordinator gates on `f5a7306`: `npm run typecheck` (`0` errors), `vitest run` (**90/90** tests, 16 files incl. `client/tests/powderAndAttractions.test.ts`), `npm run build` (`0` errors).
   - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --mode experience --simplicity calm --eight-widths`: **100 A** (`0` fail, `0` warn) across all 8 viewports (`w320`, `w375`, `w390`, `w768`, `w1024`, `w1280`, `w1440`, `w1920`) on both `v1.9.0` and `v1.9.1` deploys.
   - Live Playwright E2E (`e2e_v190_community.py` on `https://alpinesync.vercel.app`, bundle `index-C5j067P6.js`): **0 console errors, 0 page errors, 0 HTTP >= 400 responses, 0 HUD overlaps** (`1440x900`, `390x844`); cold-hero JS = ONLY `index-*.js` + `vendor-maplibre-*.js` (no `vendor-supabase`, `vendor-firebase`, `AddAttractionDialog`, `MountainDrawer`, `SquadDrawer`); Powder Runs overlay ON + `Mountain -> Explore -> Powder` (**25** ranked candidates); throwaway account registration; Public Resort Kicker (`chat_enabled = true`, full metadata) + `Fresh` comment persisted after re-inspect; Private Backcountry Kicker (`chat_enabled = false`) shows disabled banner with NO composer; Channels `#general` / `#powder-reports` / `#park-kickers` / `#lifts-safety` loaded + real `#powder-reports` message rendered; both test attractions deleted via UI (plus orphan test spots from aborted pre-fix runs cleaned via `cleanup_orphans.py`).
+
+---
+
+## Milestone v12: AlpineSync v2.0.0 — Gemini 4 Live Voice & Map Copilot (`checkpoint/milestone-v200`)
+- **Implementation Commit:** `5fc75bdea1e37d3d988671f49493ef753a32b572` (`feat(copilot): add Gemini 4 Live Voice & Map Copilot with powder, avalanche, and place navigation (v2.0.0)`)
+- **Server & Copilot API (`server/src/routes/copilot.ts`):**
+  - `GET /api/copilot/status`: reports `geminiChatAvailable: true`, `geminiLiveAvailable: true`, `chatModel: "gemini-3.5-flash-lite"`, `liveModel: "gemini-4-live"`.
+  - `POST /api/copilot/live-token`: mints ephemeral `auth_tokens/...` token for `gemini-4-live` (`wsUrl`, `defaultVoice: "Aoede"`).
+  - `POST /api/copilot/chat`: Gemini function-calling loop supporting `set_map_layers` (`showPowderRuns`, `showAvalancheLayers` + `avalancheBrief` slope key), `navigate_to` + Photon-grounded Zermatt place search (`places[]`).
+- **Client Copilot UI (`client/src/components/CopilotLauncherButton.tsx`, `AlpineCopilotPanel.tsx`, `client/src/lib/copilotTools.ts`):**
+  - Lazy-loaded `AlpineCopilotPanel` + `geminiLiveVoice` chunks (zero impact on Cold Hero pre-paint bundle).
+  - `CopilotLauncherButton` (`[data-testid="copilot-launcher-btn"]`) positioned cleanly with `0` HUD overlaps against `BottomDock`, `AlpineLegendBar`, and right map controls.
+- **GitHub Release `v2.0.0` (`https://github.com/mcaskey/alpinesync/releases/tag/v2.0.0`, CI run `50665610999`):**
+  - **Android APK (`AlpineSync-android.apk`):** `2,354,825` bytes, signed R8 release APK, `sha256:3a32bec37ca1550ebe175129769d9c07b5ab1b6bc451ea7ca17095ad2cd2535f` (`https://github.com/mcaskey/alpinesync/releases/download/v2.0.0/AlpineSync-android.apk`, `HTTP 200`).
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,598,799` bytes, compiled `arm64` IPA, `sha256:4b30c9e12bf84d57f01585dc3ea016fed4da98aba8f463e44135d268e5847f4c` (`https://github.com/mcaskey/alpinesync/releases/download/v2.0.0/AlpineSync-ios.ipa`, `HTTP 200`).
+  - Live `/api/downloads` verified: `"version":"2.0.0"`, `"tag":"v2.0.0"`; `/api/downloads/android` `HTTP 200`, `/api/downloads/ios` `HTTP 200`.
+- **Verification (`https://alpinesync.vercel.app` & `v2.0.0`):**
+  - Live Copilot API: `GET /api/copilot/status` (`geminiChatAvailable: true`, `geminiLiveAvailable: true`), `POST /api/copilot/live-token` (`HTTP 200`, `auth_tokens/...`, `gemini-4-live`), `POST /api/copilot/chat` powder+avalanche (`set_map_layers` `showPowderRuns: true`, `showAvalancheLayers: true` + `avalancheBrief`), `POST /api/copilot/chat` `"navigate to vegan lunch"` (`navigate_to` + 4 Zermatt places: `Whymper-Stube`, `Findlerhof`, `Chez Vrony`, `Zermatt - Breuil-Cervinia`).
+  - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --mode experience --simplicity calm --eight-widths`: **100 A** (`0` fail, `0` warn) across all 8 viewports (`w320`, `w375`, `w390`, `w768`, `w1024`, `w1280`, `w1440`, `w1920`).
+  - Live Playwright E2E (`e2e_v200_copilot.py` on `https://alpinesync.vercel.app`): **0 console errors, 0 page errors, 0 HTTP >= 400 responses, 0 HUD overlaps** (`1440x900`, `390x844`); Cold Hero JS = ONLY `index-CNQEbEjE.js` + `vendor-maplibre-7VrgjE1W.js` (no `AlpineCopilotPanel`, `geminiLiveVoice`, `vendor-supabase`, `vendor-firebase`); Powder Runs ON + Avalanche 30-45° ON pills + Avalanche Slope Key rendered; `"navigate to vegan lunch"` returned verified Zermatt place (`Biner @ 46.0288,7.7536`) + `navigate_to` action.
