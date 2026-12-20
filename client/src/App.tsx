@@ -1235,7 +1235,7 @@ function MainExperience() {
 
   return (
     <main
-      data-mobile-overlay={hasMobileOverlay ? 'true' : undefined}
+      data-mobile-overlay={activeTab !== 'map' || hasInspectCard ? 'true' : undefined}
       className="relative h-full w-full overflow-hidden bg-[var(--color-bg-canvas)]"
     >
       {/* Full-Bleed Planet-Wide 3D OpenSkiMap Stage */}
