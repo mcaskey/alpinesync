@@ -161,23 +161,41 @@ function MainExperience() {
 
   useEffect(() => {
     let active = true;
+    let oauthSyncInFlight = false;
+    let lastSyncedUid: string | null = null;
+
     void restoreSession().then((restored) => {
-      if (active && restored) setSession(restored);
+      if (active && restored) {
+        lastSyncedUid = restored.profile.supabase_auth_uid;
+        setSession(restored);
+      }
     });
 
     const { data: authSub } = supabase.auth.onAuthStateChange((event, sbSession) => {
       if (!active) return;
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && sbSession) {
+      if (
+        (event === 'INITIAL_SESSION' || event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') &&
+        sbSession
+      ) {
+        const uid = sbSession.user?.id ?? null;
+        if (oauthSyncInFlight || (event === 'INITIAL_SESSION' && uid && uid === lastSyncedUid)) {
+          return;
+        }
+        oauthSyncInFlight = true;
         const ref = window.localStorage.getItem(PENDING_REFERRAL_KEY) ?? undefined;
         void syncOAuthSession(ref)
           .then((synced) => {
             if (active && synced) {
+              lastSyncedUid = synced.profile.supabase_auth_uid;
               setSession(synced);
               window.localStorage.removeItem(PENDING_REFERRAL_KEY);
               setPendingRefCode(null);
             }
           })
-          .catch(() => undefined);
+          .catch(() => undefined)
+          .finally(() => {
+            oauthSyncInFlight = false;
+          });
       }
     });
 
