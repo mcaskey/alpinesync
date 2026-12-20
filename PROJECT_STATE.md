@@ -211,3 +211,19 @@
   - Added RS256 Google ID token verification (`server/src/routes/auth.ts`, `server/tests/googleAuth.test.ts`), mounted on `index.ts` and `vercelHandler.ts`, exchanging verified tokens via SHA-256-gated `SECURITY DEFINER` RPC `alpinesync_sync_verified_google` (`izpuakeqwhvwqoatjjxg`, `alpinesync_bridge_config` with RLS & zero policies) and Vercel encrypted secret `ALPINESYNC_AUTH_BRIDGE_SECRET`.
   - Wired `client/src/lib/firebaseAuth.ts` (`signInWithPopup` + `signInWithRedirect` fallback), `client/src/lib/authService.ts`, `client/src/components/AuthDialog.tsx`, and `vendor-firebase` chunk splitting in `client/vite.config.ts`.
 - **Verification:** `npm run typecheck` (`0` errors), `npm run test` (**57/57** passing across 10 suites), `npm run build` (`0` errors, `0` chunk warnings), `audit_components.py` (`25` files, `0` errors/warnings), live `POST https://alpinesync.vercel.app/api/auth/google` (`401` on invalid JWT), and live Playwright popup test on `https://alpinesync.vercel.app` loading `accounts.google.com` Sign-In with zero `redirect_uri_mismatch`.
+
+---
+
+## Live Self GPS, Auto-Route to Squad & GPU Track Heatmap (`1e3f7ab`)
+- **Always-On Personal GPS (`client/src/hooks/useUserLocation.ts`, `client/src/components/CompassControl.tsx`, `client/src/map/markerElements.ts`):**
+  - Decoupled personal live GPS tracking (`useUserLocation` with compass heading fusion when stationary/slow) from squad location sharing (`squad.sharingLocation`).
+  - Added 1-tap `Locate Me / Follow Me` (`locate-me-button`) to `CompassControl` with active GPS status indicator and achromatic Follow-Me state, paired with an Alpine blue self-puck (`#1D5FA8` / `#3B82F6`), heading cone, and MapLibre accuracy circle (`userAccuracy`).
+- **Auto-Route to Squad (`client/src/map/squadRoutesEngine.ts`, `client/src/map/AlpineMapStage.tsx`):**
+  - Implemented `computeSquadMemberRoutes` and `buildSquadRoutesGeoJson` to draw potential OSM ski/lift routes (with direct dashed fallback outside the graph) from the user's live GPS position to each active squad member, clickable on the map or via `SquadDrawer` `Go` chips (`onNavigateSquadRoute`) to promote into Turn-by-Turn navigation.
+- **Persistent Squad Track Heatmap (`izpuakeqwhvwqoatjjxg` migration `alpinesync_squad_track_crumbs`):**
+  - Created `public.alpinesync_location_crumbs` (with indexes and RLS), updated `public.alpinesync_update_member_location` to record breadcrumbs (`>=10s` or `~12-15m` movement, 24h retention), and updated `public.alpinesync_get_group_state` (`client/src/lib/socialService.ts`) to return up to `2,500` `track_crumbs`.
+  - Rendered GPU MapLibre `heatmap` (`squad-tracks-heatmap`) + high-zoom track ribbons (`squad-tracks-lines` split on `>10m` / `>800m` gaps via `buildSquadTrackLinesGeoJson`), with `TopBar` layer toggles (`layers-squad-routes-toggle`, `layers-squad-heatmap-toggle`) and `SquadDrawer` controls (`squad-auto-routes-switch`, `squad-heatmap-switch`, per-rider filter chips).
+- **Verification:**
+  - `npm run typecheck` (`0` errors), `npm run test` (**59/59** passing across 11 suites including `client/tests/squadTracking.test.ts`), `npm run build` (`1718` modules, `0` chunk warnings).
+  - `audit_components.py` (`25` files, `0` errors/warnings), `contrast_checker.py` (`PASS`, `WCAG AAA`), `wiring_guard.py verify` (`PASS`, `0` fail, `0` warn).
+  - Live production deployment (`https://alpinesync.vercel.app`): `ui_diff_fidelity.py probe --mode experience --simplicity calm` scored **100 A** across all 8 viewports (`0` fail, `0` warn); live Playwright E2E (`E2E_URL=https://alpinesync.vercel.app`) passed with `0` console errors, `0` bad HTTP responses, and `0` mobile control overlaps.
