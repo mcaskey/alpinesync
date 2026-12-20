@@ -6,10 +6,13 @@ import type {
   StyleSpecification,
 } from 'maplibre-gl';
 import mlcontour from 'maplibre-contour';
-import { Protocol } from 'pmtiles';
+import { PMTiles, Protocol } from 'pmtiles';
 import type { ResortGraph } from '@alpinesync/core';
+import {
+  cachedFetchArrayBuffer,
+  createCachedPmtilesSource,
+} from '../lib/lazyTileCache';
 import type { OfflineMountainPack } from '../lib/offlinePackService';
-import { registerSlopeAngleProtocol } from './slopeShader';
 import { computeSolarPosition } from './solarPosition';
 
 export type BasemapMode = 'topo' | 'satellite' | 'night';
@@ -22,6 +25,8 @@ export interface WinterStyleOptions {
   offlineMode?: boolean;
   showOnlineTerrain?: boolean;
   showSlopeAngle?: boolean;
+  enable3DBuildings?: boolean;
+  fineContours?: boolean;
   sunHourLocal?: number | null;
   mountainLatLng?: [number, number];
   graph?: ResortGraph;
@@ -31,24 +36,48 @@ export interface WinterStyleOptions {
 const MAPTERHORN_DEM_TILES = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
 const OPENFREEMAP_PLANET_URL = 'https://tiles.openfreemap.org/planet';
 const OPENFREEMAP_GLYPHS_URL = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf';
-const OPENSKIMAP_TILES_URL =
-  'pmtiles://https://izpuakeqwhvwqoatjjxg.supabase.co/storage/v1/object/public/alpinesync-tiles/planet-ski.pmtiles';
+const OPENSKIMAP_ARCHIVE_URL =
+  'https://izpuakeqwhvwqoatjjxg.supabase.co/storage/v1/object/public/alpinesync-tiles/planet-ski.pmtiles';
+const OPENSKIMAP_TILES_URL = `pmtiles://${OPENSKIMAP_ARCHIVE_URL}`;
 const ESRI_WORLD_IMAGERY_TILES =
   'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 
 let sharedDemSource: InstanceType<typeof mlcontour.DemSource> | null = null;
 let protocolRegistered = false;
 let pmtilesProtocolRegistered = false;
+let satelliteProtocolRegistered = false;
 
 function ensurePmtilesProtocol(): void {
   if (typeof window === 'undefined' || pmtilesProtocolRegistered) return;
   try {
     const pmtilesProtocol = new Protocol();
+    pmtilesProtocol.add(new PMTiles(createCachedPmtilesSource(OPENSKIMAP_ARCHIVE_URL)));
     maplibregl.addProtocol('pmtiles', pmtilesProtocol.tile);
     pmtilesProtocolRegistered = true;
   } catch {
     // Protocol may already be registered across hot reloads
     pmtilesProtocolRegistered = true;
+  }
+}
+
+function ensureSatelliteProtocol(): void {
+  if (typeof window === 'undefined' || satelliteProtocolRegistered) return;
+  try {
+    maplibregl.addProtocol('alpine-sat', async (params, abortController) => {
+      const match = params.url.match(/^alpine-sat:\/\/(\d+)\/(\d+)\/(\d+)/);
+      if (!match) return { data: new ArrayBuffer(0) };
+      const [, z, x, y] = match;
+      const remoteUrl = ESRI_WORLD_IMAGERY_TILES.replace('{z}', z)
+        .replace('{y}', y)
+        .replace('{x}', x);
+      const data = await cachedFetchArrayBuffer(`sat:${z}/${x}/${y}`, remoteUrl, {
+        signal: abortController.signal,
+      });
+      return { data };
+    });
+    satelliteProtocolRegistered = true;
+  } catch {
+    satelliteProtocolRegistered = true;
   }
 }
 
@@ -59,11 +88,11 @@ function getContourDemSource(): InstanceType<typeof mlcontour.DemSource> | null 
       sharedDemSource = new mlcontour.DemSource({
         url: MAPTERHORN_DEM_TILES,
         encoding: 'terrarium',
-        maxzoom: 13,
+        maxzoom: 14,
         minzoom: 0,
         sparse: true,
         worker: typeof Worker !== 'undefined',
-        cacheSize: 120,
+        cacheSize: 160,
       });
     } catch {
       return null;
@@ -278,6 +307,8 @@ export function buildWinterStyle({
   offlineMode = false,
   showOnlineTerrain = true,
   showSlopeAngle = false,
+  enable3DBuildings = true,
+  fineContours = true,
   sunHourLocal = null,
   mountainLatLng,
   graph,
@@ -495,9 +526,10 @@ export function buildWinterStyle({
   };
 
   if (isSatellite) {
+    ensureSatelliteProtocol();
     sources['esri-satellite'] = {
       type: 'raster',
-      tiles: [ESRI_WORLD_IMAGERY_TILES],
+      tiles: ['alpine-sat://{z}/{x}/{y}'],
       tileSize: 256,
       maxzoom: 18,
       attribution: 'Esri, Maxar, Earthstar Geographics',
@@ -505,7 +537,6 @@ export function buildWinterStyle({
   }
 
   if (showSlopeAngle) {
-    registerSlopeAngleProtocol(maplibregl);
     sources['slope-angle'] = {
       type: 'raster',
       tiles: ['slope-angle://{z}/{x}/{y}'],
@@ -515,9 +546,12 @@ export function buildWinterStyle({
     };
   }
 
+  const contourDem = getContourDemSource();
+  const sharedDemTiles = contourDem ? [contourDem.sharedDemProtocolUrl] : [MAPTERHORN_DEM_TILES];
+
   sources['terrain-dem'] = {
     type: 'raster-dem',
-    tiles: [MAPTERHORN_DEM_TILES],
+    tiles: sharedDemTiles,
     encoding: 'terrarium',
     tileSize: 512,
     maxzoom: 14,
@@ -525,34 +559,37 @@ export function buildWinterStyle({
 
   sources['hillshade-dem'] = {
     type: 'raster-dem',
-    tiles: [MAPTERHORN_DEM_TILES],
+    tiles: sharedDemTiles,
     encoding: 'terrarium',
     tileSize: 512,
     maxzoom: 14,
   };
 
-  const contourDem = getContourDemSource();
   const isImperial = unitSystem === 'imperial';
   if (contourDem) {
+    const contourThresholds: Record<number, number[]> = isImperial
+      ? {
+          11: [250, 1000],
+          12: [100, 500],
+          13: [100, 500],
+          14: [50, 250],
+        }
+      : {
+          11: [100, 500],
+          12: [50, 250],
+          13: [25, 100],
+          14: [20, 100],
+        };
+    if (fineContours) {
+      contourThresholds[15] = isImperial ? [25, 100] : [10, 50];
+    }
     sources['contours-dem'] = {
       type: 'vector',
       tiles: [
         contourDem.contourProtocolUrl({
           multiplier: isImperial ? 3.28084 : 1,
           overzoom: 1,
-          thresholds: isImperial
-            ? {
-                11: [250, 1000],
-                12: [100, 500],
-                13: [100, 500],
-                14: [50, 250],
-              }
-            : {
-                11: [100, 500],
-                12: [50, 250],
-                13: [25, 100],
-                14: [20, 100],
-              },
+          thresholds: contourThresholds,
           elevationKey: 'ele',
           levelKey: 'level',
           contourLayer: 'contours',
@@ -765,6 +802,23 @@ export function buildWinterStyle({
         'fill-opacity': ['interpolate', ['linear'], ['zoom'], 13, 0.35, 15, 0.82],
       },
     },
+    ...(is3D && enable3DBuildings && !isSatellite
+      ? [
+          {
+            id: 'base-buildings-3d',
+            type: 'fill-extrusion',
+            source: 'openmaptiles',
+            'source-layer': 'building',
+            minzoom: 14,
+            paint: {
+              'fill-extrusion-color': effectiveDark ? '#243246' : '#DCE4EE',
+              'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
+              'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+              'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 14.6, 0.86],
+            },
+          } as LayerSpecification,
+        ]
+      : []),
     {
       id: 'base-roads-casing',
       type: 'line',
@@ -1090,7 +1144,12 @@ export function buildWinterStyle({
         'symbol-placement': 'line',
         'symbol-spacing': 260,
         'symbol-sort-key': 15,
-        'text-field': ['coalesce', ['get', 'name'], ['get', 'ref'], ''],
+        'text-field': [
+          'case',
+          ['all', ['has', 'ref'], ['has', 'name'], ['!=', ['get', 'ref'], ['get', 'name']]],
+          ['concat', ['get', 'ref'], ' · ', ['get', 'name']],
+          ['coalesce', ['get', 'name'], ['get', 'ref'], ''],
+        ],
         'text-font': ['Noto Sans Bold'],
         'text-size': ['interpolate', ['linear'], ['zoom'], 11.4, 10, 15, 12.2],
         'text-max-angle': 35,

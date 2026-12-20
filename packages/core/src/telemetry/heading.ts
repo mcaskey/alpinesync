@@ -1,4 +1,3 @@
-import { getResortGraph } from '../data/resorts50.js';
 import { angularDiffDeg, computeBearingDeg, haversineMeters } from '../geo.js';
 import type { GroupMember, HeadingIntent, MountainEdge, MountainNode, ResortGraph } from '../types.js';
 
@@ -227,8 +226,4 @@ export function predictHeadingIntent(
     speedKmh,
     summary: `Descending ${bestEdge.name} - Arriving ${target.name} in ~${etaMin} min`,
   };
-}
-
-export function createDemoMembersForResort(_resortId: string): GroupMember[] {
-  return [];
 }

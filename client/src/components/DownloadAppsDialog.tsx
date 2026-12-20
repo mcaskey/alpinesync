@@ -15,7 +15,7 @@ import {
   type DownloadManifest,
 } from '../lib/api';
 
-interface BeforeInstallPromptEvent extends Event {
+export interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
@@ -49,9 +49,16 @@ function formatShaPrefix(sha256: string | null): string | null {
 interface DownloadAppsDialogProps {
   open: boolean;
   onClose: () => void;
+  deferredInstallPrompt?: BeforeInstallPromptEvent | null;
+  onConsumedInstallPrompt?: () => void;
 }
 
-export function DownloadAppsDialog({ open, onClose }: DownloadAppsDialogProps) {
+export function DownloadAppsDialog({
+  open,
+  onClose,
+  deferredInstallPrompt = null,
+  onConsumedInstallPrompt,
+}: DownloadAppsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [detectedOs] = useState<DetectedOs>(() => detectUserOs());
   const [activeTab, setActiveTab] = useState<PlatformTab>(() =>
@@ -60,9 +67,17 @@ export function DownloadAppsDialog({ open, onClose }: DownloadAppsDialogProps) {
   const [manifest, setManifest] = useState<DownloadManifest>(() =>
     getFallbackDownloadManifest(),
   );
-  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(
+    deferredInstallPrompt,
+  );
   const [pwaInstalled, setPwaInstalled] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  useEffect(() => {
+    if (deferredInstallPrompt) {
+      setInstallPrompt(deferredInstallPrompt);
+    }
+  }, [deferredInstallPrompt]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -124,6 +139,7 @@ export function DownloadAppsDialog({ open, onClose }: DownloadAppsDialogProps) {
     if (choice.outcome === 'accepted') {
       setInstallPrompt(null);
       setPwaInstalled(true);
+      onConsumedInstallPrompt?.();
     }
   };
 

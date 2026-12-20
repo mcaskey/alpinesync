@@ -1,24 +1,19 @@
-import {
-  buildSosPayload,
-  findInterceptRoute,
-  findRoute,
-  getResortGraph,
-  listResortSummaries,
-  type GroupMember,
-  type InterceptRequest,
-  type InterceptResult,
-  type LastLiftAlert,
-  type LiftWaitEstimate,
-  type MeetupPin,
-  type OfflinePackManifest,
-  type OpsStatus,
-  type ResortGraph,
-  type ResortSummary,
-  type RouteRequest,
-  type RouteResult,
-  type RunLog,
-  type ShareSession,
-  type SosPayload,
+import type {
+  GroupMember,
+  InterceptRequest,
+  InterceptResult,
+  LastLiftAlert,
+  LiftWaitEstimate,
+  MeetupPin,
+  OfflinePackManifest,
+  OpsStatus,
+  ResortGraph,
+  ResortSummary,
+  RouteRequest,
+  RouteResult,
+  RunLog,
+  ShareSession,
+  SosPayload,
 } from '@alpinesync/core';
 import { packStore } from '../offline/packStore';
 
@@ -59,7 +54,7 @@ const FALLBACK_IOS_IPA_URL =
   'https://github.com/mcaskey/alpinesync/releases/latest/download/AlpineSync-ios.ipa';
 const FALLBACK_IOS_PROFILE_PATH = '/downloads/AlpineSync-iOS.mobileconfig';
 
-export const RELEASE_VERSION = '1.5.0';
+export const RELEASE_VERSION = '1.6.0';
 
 export function getFallbackDownloadManifest(): DownloadManifest {
   return {
@@ -117,6 +112,7 @@ export async function fetchResorts(offlineMode: boolean): Promise<ResortSummary[
       // Fallback to local core catalog
     }
   }
+  const { listResortSummaries } = await import('@alpinesync/core');
   return listResortSummaries();
 }
 
@@ -124,6 +120,7 @@ export async function fetchResortPack(resortId: string, offlineMode: boolean): P
   const cached = await packStore.getPack(resortId).catch(() => null);
   if (offlineMode || !navigator.onLine) {
     if (cached) return cached;
+    const { getResortGraph } = await import('@alpinesync/core');
     const graph = getResortGraph(resortId);
     return {
       resortId: graph.summary.id,
@@ -142,6 +139,7 @@ export async function fetchResortPack(resortId: string, offlineMode: boolean): P
     return pack;
   } catch {
     if (cached) return cached;
+    const { getResortGraph } = await import('@alpinesync/core');
     const graph = getResortGraph(resortId);
     return {
       resortId: graph.summary.id,
@@ -169,6 +167,7 @@ export async function computeRoute(
       // Fall back to deterministic offline A* engine
     }
   }
+  const { findRoute } = await import('@alpinesync/core');
   return findRoute(graph, req);
 }
 
@@ -187,6 +186,7 @@ export async function computeIntercept(
       // Fall back to offline intercept solver
     }
   }
+  const { findInterceptRoute } = await import('@alpinesync/core');
   return findInterceptRoute(graph, req);
 }
 
@@ -331,7 +331,10 @@ export async function fetchShareSnapshot(token: string): Promise<ShareSnapshot> 
     raw.graph ??
     (await fetchResortPack(raw.session.resortId, false)
       .then((p) => p.graph)
-      .catch(() => getResortGraph(raw.session.resortId)));
+      .catch(async () => {
+        const { getResortGraph } = await import('@alpinesync/core');
+        return getResortGraph(raw.session.resortId);
+      }));
 
   return {
     session: raw.session,
@@ -410,6 +413,7 @@ export async function fetchSosPayload(
       // Offline SOS fallback
     }
   }
+  const { buildSosPayload } = await import('@alpinesync/core');
   return buildSosPayload(graph, lng, lat, elevationM);
 }
 

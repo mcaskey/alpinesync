@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { normalizeHeadingDeg } from '../lib/compassService';
+import {
+  getCurrentNativePosition,
+  watchNativePosition,
+  type NativePositionSample,
+} from '../lib/nativeBridge';
 
 export interface UserGpsPosition {
   lng: number;
@@ -44,11 +49,11 @@ export function useUserLocation({
   compassHeadingRef.current = compassHeadingDeg;
   const onLocateFocusRef = useRef(onLocateFocus);
   onLocateFocusRef.current = onLocateFocus;
-  const watchIdRef = useRef<number | null>(null);
+  const watchStopRef = useRef<(() => void) | null>(null);
 
   const toUserPosition = useCallback(
     (
-      pos: GeolocationPosition,
+      pos: NativePositionSample,
     ): Omit<UserGpsPosition, 'bearingDeg'> & { gpsHeadingDeg: number | null } => {
       const elev =
         typeof pos.coords.altitude === 'number' && Number.isFinite(pos.coords.altitude)
@@ -83,19 +88,19 @@ export function useUserLocation({
   );
 
   const startWatch = useCallback(() => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    if (typeof navigator === 'undefined') {
       setStatus('unavailable');
       return;
     }
-    if (watchIdRef.current !== null) return;
+    if (watchStopRef.current !== null) return;
 
-    watchIdRef.current = navigator.geolocation.watchPosition(
+    watchStopRef.current = watchNativePosition(
       (geo) => {
         setRawPos(toUserPosition(geo));
         setStatus('active');
       },
       (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
+        if (err.code === 1) {
           setStatus('denied');
           setFollowing(false);
         }
@@ -111,9 +116,9 @@ export function useUserLocation({
   useEffect(() => {
     startWatch();
     return () => {
-      if (watchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-        watchIdRef.current = null;
+      if (watchStopRef.current) {
+        watchStopRef.current();
+        watchStopRef.current = null;
       }
     };
   }, [startWatch]);
@@ -137,7 +142,7 @@ export function useUserLocation({
     : null;
 
   const locateMe = useCallback(() => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    if (typeof navigator === 'undefined') {
       setStatus('unavailable');
       return;
     }
@@ -150,8 +155,12 @@ export function useUserLocation({
     }
 
     startWatch();
-    navigator.geolocation.getCurrentPosition(
-      (geo) => {
+    void getCurrentNativePosition({
+      enableHighAccuracy: true,
+      maximumAge: 4000,
+      timeout: 10000,
+    })
+      .then((geo) => {
         const nextRaw = toUserPosition(geo);
         setRawPos(nextRaw);
         setStatus('active');
@@ -170,19 +179,14 @@ export function useUserLocation({
           speedKmh: nextRaw.speedKmh,
           timestampMs: nextRaw.timestampMs,
         });
-      },
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
+      })
+      .catch((err) => {
+        const code = typeof err === 'object' && err !== null && 'code' in err ? Number((err as { code?: unknown }).code) : 0;
+        if (code === 1) {
           setStatus('denied');
           setFollowing(false);
         }
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 4000,
-        timeout: 10000,
-      },
-    );
+      });
   }, [position, startWatch, toUserPosition]);
 
   const stopFollowing = useCallback(() => {

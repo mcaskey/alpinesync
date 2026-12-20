@@ -1,13 +1,9 @@
-import {
-  consumePendingGoogleRedirectIdToken,
-  signInWithGooglePopupOrRedirect,
-  signOutFirebaseAuth,
-} from './firebaseAuth';
+import { apiUrl } from './api';
 import {
   getStoredSessionToken,
+  getSupabase,
   rpc,
   setStoredSessionToken,
-  supabase,
 } from './supabase';
 
 export interface AlpineProfile {
@@ -50,6 +46,8 @@ export interface ReferralEntry {
 
 const PENDING_REFERRAL_KEY = 'alpinesync:pending_referral';
 const PASSKEY_IDS_KEY = 'alpinesync:passkey_ids';
+const AUTH_PROVIDER_KEY = 'alpinesync:auth_provider';
+const GOOGLE_REDIRECT_PENDING_KEY = 'alpinesync:google_redirect_pending';
 
 function toBase64Url(bytes: Uint8Array): string {
   let bin = '';
@@ -140,7 +138,7 @@ export async function exchangeGoogleIdToken(
     }
   }
 
-  const res = await fetch('/api/auth/google', {
+  const res = await fetch(apiUrl('/api/auth/google'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -162,7 +160,9 @@ export async function exchangeGoogleIdToken(
   };
   setStoredSessionToken(session.token);
   try {
+    window.localStorage.setItem(AUTH_PROVIDER_KEY, 'google');
     window.localStorage.removeItem(PENDING_REFERRAL_KEY);
+    window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
   } catch {
     // Ignore
   }
@@ -182,12 +182,24 @@ export async function signInWithOAuth(
   }
 
   if (provider === 'google') {
+    try {
+      window.sessionStorage.setItem(GOOGLE_REDIRECT_PENDING_KEY, '1');
+    } catch {
+      // Ignore
+    }
+    const { signInWithGooglePopupOrRedirect } = await import('./firebaseAuth');
     const idToken = await signInWithGooglePopupOrRedirect();
     if (!idToken) return null;
+    try {
+      window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+    } catch {
+      // Ignore
+    }
     return exchangeGoogleIdToken(idToken, referralCode);
   }
 
-  const { error } = await supabase.auth.signInWithOAuth({
+  const sb = await getSupabase();
+  const { error } = await sb.auth.signInWithOAuth({
     provider,
     options: {
       redirectTo: window.location.origin,
@@ -200,7 +212,8 @@ export async function signInWithOAuth(
 }
 
 export async function syncOAuthSession(referralCode?: string): Promise<AuthSession | null> {
-  const { data } = await supabase.auth.getSession();
+  const sb = await getSupabase();
+  const { data } = await sb.auth.getSession();
   if (!data.session) return null;
 
   let pendingReferral = referralCode?.trim() || null;
@@ -240,13 +253,30 @@ export async function restoreSession(): Promise<AuthSession | null> {
     }
   }
 
+  let hasPendingGoogleRedirect = false;
   try {
-    const redirectIdToken = await consumePendingGoogleRedirectIdToken();
-    if (redirectIdToken) {
-      return await exchangeGoogleIdToken(redirectIdToken);
-    }
+    hasPendingGoogleRedirect =
+      window.sessionStorage.getItem(GOOGLE_REDIRECT_PENDING_KEY) === '1';
   } catch {
-    // Fall through to Supabase OAuth restore
+    hasPendingGoogleRedirect = false;
+  }
+
+  if (hasPendingGoogleRedirect) {
+    try {
+      const { consumePendingGoogleRedirectIdToken } = await import('./firebaseAuth');
+      const redirectIdToken = await consumePendingGoogleRedirectIdToken();
+      if (redirectIdToken) {
+        return await exchangeGoogleIdToken(redirectIdToken);
+      }
+    } catch {
+      // Fall through to Supabase OAuth restore
+    } finally {
+      try {
+        window.sessionStorage.removeItem(GOOGLE_REDIRECT_PENDING_KEY);
+      } catch {
+        // Ignore
+      }
+    }
   }
 
   try {
@@ -279,8 +309,19 @@ export async function logout(): Promise<void> {
   if (token) {
     await rpc<boolean>('alpinesync_logout', { p_token: token }).catch(() => false);
   }
-  await signOutFirebaseAuth().catch(() => undefined);
-  await supabase.auth.signOut().catch(() => undefined);
+  let usedGoogle = false;
+  try {
+    usedGoogle = window.localStorage.getItem(AUTH_PROVIDER_KEY) === 'google';
+    window.localStorage.removeItem(AUTH_PROVIDER_KEY);
+  } catch {
+    usedGoogle = false;
+  }
+  if (usedGoogle) {
+    const { signOutFirebaseAuth } = await import('./firebaseAuth');
+    await signOutFirebaseAuth().catch(() => undefined);
+  }
+  const sb = await getSupabase();
+  await sb.auth.signOut().catch(() => undefined);
 }
 
 export async function listReferrals(): Promise<ReferralEntry[]> {

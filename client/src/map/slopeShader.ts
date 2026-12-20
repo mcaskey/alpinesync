@@ -1,4 +1,5 @@
 import maplibregl from 'maplibre-gl';
+import { cachedFetchArrayBuffer } from '../lib/lazyTileCache';
 
 const MAPTERHORN_DEM_TILES = 'https://tiles.mapterhorn.com/{z}/{x}/{y}.webp';
 const MAX_CACHE_TILES = 80;
@@ -233,11 +234,10 @@ export function registerSlopeAngleProtocol(ml: typeof maplibregl = maplibregl): 
         .replace('{y}', String(parsed.y));
 
       try {
-        const response = await fetch(demUrl, { signal: abortController.signal });
-        if (!response.ok) {
-          return { data: await getEmptyTransparentPng() };
-        }
-        const blob = await response.blob();
+        const demBuffer = await cachedFetchArrayBuffer(`dem:${cacheKey}`, demUrl, {
+          signal: abortController.signal,
+        });
+        const blob = new Blob([demBuffer], { type: 'image/webp' });
         const bitmap = await createImageBitmap(blob);
         try {
           const srcData = extractImageData(bitmap);

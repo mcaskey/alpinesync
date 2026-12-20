@@ -172,3 +172,12 @@ dialog::backdrop {
     font-size: 16px;
   }
 }
+
+.alpine-contain-panel {
+  contain: layout style paint;
+}
+
+.alpine-lazy-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 4.25rem;
+}

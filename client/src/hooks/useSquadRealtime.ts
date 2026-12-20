@@ -41,7 +41,17 @@ export interface RunMessageSummary {
   runsCount: number;
 }
 
-export function useSquadRealtime(session: AuthSession | null) {
+export interface UseSquadRealtimeOptions {
+  isActiveForeground?: boolean;
+  isDrawerOpen?: boolean;
+}
+
+export function useSquadRealtime(
+  session: AuthSession | null,
+  options: UseSquadRealtimeOptions = {},
+) {
+  const isActiveForeground = options.isActiveForeground ?? true;
+  const isDrawerOpen = options.isDrawerOpen ?? false;
   const [groups, setGroups] = useState<AlpineGroup[]>([]);
   const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
   const [groupState, setGroupState] = useState<GroupStateSnapshot | null>(null);
@@ -111,8 +121,9 @@ export function useSquadRealtime(session: AuthSession | null) {
 
   useEffect(() => {
     void refreshAll();
-    if (!sessionToken) return;
+    if (!sessionToken || !isActiveForeground) return;
 
+    const pollMs = isDrawerOpen ? 8000 : 15000;
     const interval = window.setInterval(() => {
       void listFriends()
         .then(setFriends)
@@ -120,16 +131,18 @@ export function useSquadRealtime(session: AuthSession | null) {
       void listMyGroups()
         .then(setGroups)
         .catch(() => undefined);
-    }, 8000);
+    }, pollMs);
 
     return () => {
       window.clearInterval(interval);
     };
-  }, [refreshAll, sessionToken]);
+  }, [refreshAll, sessionToken, isActiveForeground, isDrawerOpen]);
 
   useEffect(() => {
-    if (!sessionToken || !activeGroupId) {
-      setGroupState(null);
+    if (!sessionToken || !activeGroupId || !isActiveForeground) {
+      if (!sessionToken || !activeGroupId) {
+        setGroupState(null);
+      }
       return;
     }
 
@@ -139,15 +152,16 @@ export function useSquadRealtime(session: AuthSession | null) {
       void refreshGroupState(activeGroupId);
     });
 
+    const pollMs = isDrawerOpen ? 8000 : 15000;
     const interval = window.setInterval(() => {
       void refreshGroupState(activeGroupId);
-    }, 8000);
+    }, pollMs);
 
     return () => {
       unsubscribe();
       window.clearInterval(interval);
     };
-  }, [sessionToken, activeGroupId, refreshGroupState]);
+  }, [sessionToken, activeGroupId, isActiveForeground, isDrawerOpen, refreshGroupState]);
 
   const sharingLocation = useMemo(() => {
     if (!currentUserId || !groupState) return false;

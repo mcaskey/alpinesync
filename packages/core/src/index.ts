@@ -6,7 +6,8 @@ export { findRoute } from './routing/astar.js';
 export { findInterceptRoute } from './routing/intercept.js';
 export { evaluateLastLiftGuardrails, getResortLocalMinutesOfDay } from './ops/lastLift.js';
 export { aggregateLiftWaitTimes } from './ops/waitTimes.js';
-export { predictHeadingIntent, createDemoMembersForResort } from './telemetry/heading.js';
+export { predictHeadingIntent } from './telemetry/heading.js';
+export { createDemoMembersForResort } from './telemetry/demoMembers.js';
 export {
   classifyActivityState,
   estimateAdaptiveBattery,

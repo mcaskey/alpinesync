@@ -413,7 +413,7 @@ export function SquadDrawer({
   return (
     <aside
       aria-label="Squad, chat, and radio"
-      className="pointer-events-auto fixed inset-x-2 bottom-[4.55rem] z-30 mx-auto max-h-[48vh] max-w-lg overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-xl backdrop-blur-md lg:inset-x-auto lg:bottom-[4.75rem] lg:left-4 lg:top-[4.5rem] lg:mx-0 lg:max-h-none lg:w-[372px]"
+      className="alpine-contain-panel pointer-events-auto fixed inset-x-2 bottom-[4.55rem] z-30 mx-auto max-h-[48vh] max-w-lg overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-xl backdrop-blur-md lg:inset-x-auto lg:bottom-[4.75rem] lg:left-4 lg:top-[4.5rem] lg:mx-0 lg:max-h-none lg:w-[372px]"
     >
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
@@ -678,7 +678,7 @@ export function SquadDrawer({
                         return (
                           <div
                             key={msg.id}
-                            className={`rounded-xl p-2.5 text-xs ${
+                            className={`alpine-lazy-row rounded-xl p-2.5 text-xs ${
                               isMine
                                 ? 'ml-6 bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]'
                                 : 'mr-6 bg-[var(--color-bg-elevated)] text-[var(--color-ink-primary)]'

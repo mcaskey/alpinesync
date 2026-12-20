@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
 
 const DEFAULT_SUPABASE_URL = 'https://izpuakeqwhvwqoatjjxg.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY =
@@ -11,15 +11,57 @@ export const SUPABASE_ANON_KEY: string =
   (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ||
   DEFAULT_SUPABASE_ANON_KEY;
 
-export const supabase: SupabaseClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: true,
-  },
-});
+let clientPromise: Promise<SupabaseClient> | null = null;
+
+/**
+ * Lazily loads @supabase/supabase-js only when auth, social, or realtime features are needed.
+ */
+export async function getSupabase(): Promise<SupabaseClient> {
+  if (!clientPromise) {
+    clientPromise = import('@supabase/supabase-js').then(({ createClient }) =>
+      createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true,
+        },
+      }),
+    );
+  }
+  return clientPromise;
+}
 
 export const ALPINESYNC_SESSION_KEY = 'alpinesync:session_token';
+
+/**
+ * Lightweight check for existing session tokens or OAuth callback params before loading Supabase/Firebase SDKs.
+ */
+export function hasLikelyAuthSession(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.localStorage.getItem(ALPINESYNC_SESSION_KEY)) return true;
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith('sb-') && k.includes('auth-token')) {
+        return true;
+      }
+    }
+    const loc = `${window.location.search}${window.location.hash}`;
+    if (
+      loc.includes('access_token=') ||
+      loc.includes('refresh_token=') ||
+      loc.includes('code=')
+    ) {
+      return true;
+    }
+    if (window.sessionStorage.getItem('alpinesync:google_redirect_pending') === '1') {
+      return true;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return false;
+}
 
 export function getStoredSessionToken(): string | null {
   try {
@@ -45,7 +87,8 @@ export async function rpc<T>(
   fnName: string,
   params: Record<string, unknown> = {},
 ): Promise<T> {
-  const { data, error } = await supabase.rpc(fnName, params);
+  const sb = await getSupabase();
+  const { data, error } = await sb.rpc(fnName, params);
   if (error) {
     throw new Error(error.message || `Supabase RPC ${fnName} failed`);
   }

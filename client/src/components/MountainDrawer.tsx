@@ -32,7 +32,12 @@ import {
   downloadGpxFile,
   parseGpxXml,
 } from '../lib/gpxExport';
+import {
+  clearLazyTileCache,
+  getLazyTileCacheStats,
+} from '../lib/lazyTileCache';
 import type { AlpinePeakInfo, OfflineMountainPackMeta } from '../lib/offlinePackService';
+import type { RenderQualityProfile } from '../lib/renderProfile';
 import {
   fetchMountainWeatherWithStatus,
   type MountainWeatherReport,
@@ -115,6 +120,8 @@ interface MountainDrawerProps {
   activeOfflinePackId?: string | null;
   canSaveOfflinePack?: boolean;
   savingOfflinePack?: boolean;
+  renderProfile?: RenderQualityProfile;
+  onChangeRenderProfile?: (profile: RenderQualityProfile) => void;
   onClose: () => void;
   onToggleUnits: () => void;
   onToggleOfflineMode: () => void;
@@ -141,6 +148,8 @@ export function MountainDrawer({
   activeOfflinePackId = null,
   canSaveOfflinePack = false,
   savingOfflinePack = false,
+  renderProfile = 'auto',
+  onChangeRenderProfile,
   onClose,
   onToggleUnits,
   onToggleOfflineMode,
@@ -155,6 +164,23 @@ export function MountainDrawer({
   onRouteToPeak,
 }: MountainDrawerProps) {
   const [subTab, setSubTab] = useState<'weather' | 'peaks' | 'runs' | 'offline'>('weather');
+
+  // Lazy Tile Cache stats (shown in Offline sub-tab)
+  const [tileCacheStats, setTileCacheStats] = useState<{ entries: number; totalBytes: number } | null>(null);
+  const [clearingTileCache, setClearingTileCache] = useState(false);
+
+  useEffect(() => {
+    if (!open || subTab !== 'offline') return;
+    let cancelled = false;
+    void getLazyTileCacheStats()
+      .then((stats) => {
+        if (!cancelled) setTileCacheStats(stats);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, subTab]);
 
   // Weather state
   const [weather, setWeather] = useState<MountainWeatherReport | null>(null);
@@ -201,13 +227,13 @@ export function MountainDrawer({
   };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || (subTab !== 'weather' && subTab !== 'offline')) return;
     void loadWeather();
-  }, [open, lat, lng, activeMountain.baseElevationM, activeMountain.summitElevationM]);
+  }, [open, subTab, lat, lng, activeMountain.baseElevationM, activeMountain.summitElevationM]);
 
-  // Fetch & subscribe to real Supabase lift/trail reports
+  // Fetch & subscribe to real Supabase lift/trail reports only when Weather sub-tab is active
   useEffect(() => {
-    if (!open) return;
+    if (!open || subTab !== 'weather') return;
     let cancelled = false;
     setReportsLoading(true);
     void listLiftReports(activeMountain.name)
@@ -229,11 +255,11 @@ export function MountainDrawer({
       cancelled = true;
       unsubscribe();
     };
-  }, [open, activeMountain.name]);
+  }, [open, subTab, activeMountain.name]);
 
-  // Load saved runs (cloud if signed in, localStorage if guest — 0 fake runs)
+  // Load saved runs (cloud if signed in, localStorage if guest — 0 fake runs) only when Runs sub-tab is active
   useEffect(() => {
-    if (!open) return;
+    if (!open || subTab !== 'runs') return;
     if (!profile) {
       const local = loadGuestRuns();
       setSavedRuns(local);
@@ -266,7 +292,7 @@ export function MountainDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, profile?.id]);
+  }, [open, subTab, profile?.id]);
 
   // Cleanup geolocation watch on unmount
   useEffect(() => {
@@ -629,7 +655,7 @@ export function MountainDrawer({
   return (
     <aside
       aria-label="Mountain live weather, GPS run log, and offline apps"
-      className="pointer-events-auto fixed inset-x-2 bottom-[4.55rem] z-30 mx-auto max-h-[46vh] max-w-lg overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-xl backdrop-blur-md lg:inset-x-auto lg:bottom-[4.75rem] lg:left-4 lg:top-[4.5rem] lg:mx-0 lg:max-h-none lg:w-[372px]"
+      className="alpine-contain-panel pointer-events-auto fixed inset-x-2 bottom-[4.55rem] z-30 mx-auto max-h-[46vh] max-w-lg overflow-y-auto rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/96 p-3.5 shadow-xl backdrop-blur-md lg:inset-x-auto lg:bottom-[4.75rem] lg:left-4 lg:top-[4.5rem] lg:mx-0 lg:max-h-none lg:w-[372px]"
     >
       <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -1049,7 +1075,7 @@ export function MountainDrawer({
               {viewportPeaks.map((peak) => (
                 <div
                   key={peak.id}
-                  className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5"
+                  className="alpine-lazy-row rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
@@ -1291,7 +1317,7 @@ export function MountainDrawer({
                 return (
                   <div
                     key={run.id}
-                    className={`flex items-center justify-between rounded-xl border p-2.5 text-xs ${
+                    className={`alpine-lazy-row flex items-center justify-between rounded-xl border p-2.5 text-xs ${
                       selected
                         ? 'border-[var(--color-ink-primary)] bg-[var(--color-bg-surface)]'
                         : 'border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]'
@@ -1387,6 +1413,79 @@ export function MountainDrawer({
                 {offlineMode ? 'ON' : 'OFF'}
               </span>
             </button>
+          </div>
+
+          <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-bold text-[var(--color-ink-primary)]">
+                  Render Quality
+                </div>
+                <div className="text-[11px] text-[var(--color-ink-muted)]">
+                  Tune 3D buildings, fine contours &amp; GPU resolution
+                </div>
+              </div>
+            </div>
+            <div
+              role="radiogroup"
+              aria-label="Render quality profile"
+              className="mt-2.5 grid grid-cols-3 gap-1 rounded-xl bg-[var(--color-bg-elevated)] p-1"
+            >
+              {(
+                [
+                  { id: 'auto', label: 'Auto' },
+                  { id: 'ultra', label: 'Ultra 3D' },
+                  { id: 'battery', label: 'Battery' },
+                ] as const
+              ).map((opt) => {
+                const selected = renderProfile === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    data-testid={`render-profile-${opt.id}`}
+                    onClick={() => onChangeRenderProfile?.(opt.id)}
+                    className={`min-h-[44px] rounded-lg px-2 text-xs font-semibold transition-colors duration-150 ${
+                      selected
+                        ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                        : 'text-[var(--color-ink-muted)] hover:text-[var(--color-ink-primary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-[var(--color-bg-elevated)] px-3 py-2">
+              <div>
+                <div className="text-xs font-semibold text-[var(--color-ink-primary)]">
+                  Lazy Map Tile Cache
+                </div>
+                <div className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                  {tileCacheStats
+                    ? `${tileCacheStats.entries} tiles · ${(tileCacheStats.totalBytes / (1024 * 1024)).toFixed(1)} MB`
+                    : 'Loading cache stats...'}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={clearingTileCache}
+                data-testid="clear-tile-cache-btn"
+                onClick={() => {
+                  setClearingTileCache(true);
+                  void clearLazyTileCache()
+                    .then(() => getLazyTileCacheStats())
+                    .then((stats) => setTileCacheStats(stats))
+                    .finally(() => setClearingTileCache(false));
+                }}
+                className="min-h-[44px] rounded-lg bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-ink-primary)] disabled:opacity-50"
+              >
+                {clearingTileCache ? 'Clearing...' : 'Clear Cache'}
+              </button>
+            </div>
           </div>
 
           <div className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3">

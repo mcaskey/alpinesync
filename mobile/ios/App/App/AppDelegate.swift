@@ -7,7 +7,26 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        // High-capacity native HTTP disk + memory cache for lazy-loaded map tiles, DEMs, and weather
+        URLCache.shared = URLCache(
+            memoryCapacity: 64 * 1024 * 1024,
+            diskCapacity: 256 * 1024 * 1024,
+            diskPath: "alpinesync-http-cache"
+        )
+
+        // Tune WKWebView for 120fps WebGL rendering without overscroll rubber-banding
+        DispatchQueue.main.async {
+            if let vc = self.window?.rootViewController as? CAPBridgeViewController,
+               let webView = vc.webView {
+                webView.scrollView.bounces = false
+                webView.scrollView.contentInsetAdjustmentBehavior = .never
+                webView.allowsLinkPreview = false
+                webView.isOpaque = true
+                let canvasBg = UIColor(red: 0.957, green: 0.961, blue: 0.969, alpha: 1.0)
+                webView.backgroundColor = canvasBg
+                webView.scrollView.backgroundColor = canvasBg
+            }
+        }
         return true
     }
 

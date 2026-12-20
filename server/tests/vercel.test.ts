@@ -221,10 +221,10 @@ describe('Vercel Serverless Handler, MemoryStore & Downloads', () => {
     });
     const res = await request(app).get('/api/downloads');
     expect(res.status).toBe(200);
-    expect(res.body.version).toBe('1.5.0');
+    expect(res.body.version).toBe('1.6.0');
     expect(res.body.android.published).toBe(false);
     expect(res.body.android.url).toBe(
-      'https://github.com/mcaskey/alpinesync/releases/download/v1.5.0/AlpineSync-android.apk',
+      'https://github.com/mcaskey/alpinesync/releases/download/v1.6.0/AlpineSync-android.apk',
     );
     expect(res.body.ios.published).toBe(false);
     expect(res.body.ios.mobileconfigPath).toBe(

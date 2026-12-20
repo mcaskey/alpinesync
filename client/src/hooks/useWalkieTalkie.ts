@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import type { AuthSession } from '../lib/authService';
-import { supabase } from '../lib/supabase';
+import { getSupabase } from '../lib/supabase';
 
 export interface IncomingSpeaker {
   senderId: string;
@@ -160,59 +160,73 @@ export function useWalkieTalkie({
       return;
     }
 
-    const channel = supabase.channel(`alpinesync:ptt:${groupId}`, {
-      config: { broadcast: { self: false } },
-    });
+    let cancelled = false;
+    let activeChannel: RealtimeChannel | null = null;
+    let clientRef: Awaited<ReturnType<typeof getSupabase>> | null = null;
 
-    channel
-      .on('broadcast', { event: 'ptt_audio' }, ({ payload }) => {
-        const msg = payload as PttBroadcastPayload | undefined;
-        if (!msg || !radioEnabledRef.current) return;
-        if (msg.senderId && msg.senderId === currentUserIdRef.current) return;
-        if (!msg.audioBase64) return;
+    void getSupabase()
+      .then((sb) => {
+        if (cancelled) return;
+        clientRef = sb;
+        const channel = sb.channel(`alpinesync:ptt:${groupId}`, {
+          config: { broadcast: { self: false } },
+        });
 
-        try {
-          if (activeAudioRef.current) {
-            activeAudioRef.current.pause();
-            activeAudioRef.current = null;
-          }
-          const mime = msg.mimeType || 'audio/webm';
-          const audio = new Audio(`data:${mime};base64,${msg.audioBase64}`);
-          activeAudioRef.current = audio;
-          setIncomingSpeaker({
-            senderId: msg.senderId,
-            senderName: msg.senderName || 'Squadmate',
-          });
+        channel
+          .on('broadcast', { event: 'ptt_audio' }, ({ payload }) => {
+            const msg = payload as PttBroadcastPayload | undefined;
+            if (!msg || !radioEnabledRef.current) return;
+            if (msg.senderId && msg.senderId === currentUserIdRef.current) return;
+            if (!msg.audioBase64) return;
 
-          const clearSpeaker = () => {
-            setIncomingSpeaker((prev) =>
-              prev?.senderId === msg.senderId ? null : prev,
-            );
-            if (activeAudioRef.current === audio) {
-              activeAudioRef.current = null;
+            try {
+              if (activeAudioRef.current) {
+                activeAudioRef.current.pause();
+                activeAudioRef.current = null;
+              }
+              const mime = msg.mimeType || 'audio/webm';
+              const audio = new Audio(`data:${mime};base64,${msg.audioBase64}`);
+              activeAudioRef.current = audio;
+              setIncomingSpeaker({
+                senderId: msg.senderId,
+                senderName: msg.senderName || 'Squadmate',
+              });
+
+              const clearSpeaker = () => {
+                setIncomingSpeaker((prev) =>
+                  prev?.senderId === msg.senderId ? null : prev,
+                );
+                if (activeAudioRef.current === audio) {
+                  activeAudioRef.current = null;
+                }
+              };
+
+              audio.onended = clearSpeaker;
+              audio.onerror = clearSpeaker;
+              void audio.play().catch(clearSpeaker);
+            } catch {
+              setIncomingSpeaker(null);
             }
-          };
+          })
+          .subscribe();
 
-          audio.onended = clearSpeaker;
-          audio.onerror = clearSpeaker;
-          void audio.play().catch(clearSpeaker);
-        } catch {
-          setIncomingSpeaker(null);
-        }
+        activeChannel = channel;
+        channelRef.current = channel;
       })
-      .subscribe();
-
-    channelRef.current = channel;
+      .catch(() => undefined);
 
     return () => {
+      cancelled = true;
       if (activeAudioRef.current) {
         activeAudioRef.current.pause();
         activeAudioRef.current = null;
       }
       setIncomingSpeaker(null);
-      void supabase.removeChannel(channel);
-      if (channelRef.current === channel) {
-        channelRef.current = null;
+      if (activeChannel && clientRef) {
+        void clientRef.removeChannel(activeChannel);
+        if (channelRef.current === activeChannel) {
+          channelRef.current = null;
+        }
       }
     };
   }, [groupId, session]);

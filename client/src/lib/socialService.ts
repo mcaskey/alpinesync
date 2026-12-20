@@ -1,4 +1,4 @@
-import { getStoredSessionToken, rpc, supabase } from './supabase';
+import { getStoredSessionToken, getSupabase, rpc } from './supabase';
 
 export interface UserSearchHit {
   id: string;
@@ -359,42 +359,57 @@ export async function createSpectatorPinByCode(params: {
 }
 
 export function subscribeToGroup(groupId: string, onChange: () => void): () => void {
-  const channel = supabase
-    .channel(`alpinesync-group-${groupId}`)
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'alpinesync_messages',
-        filter: `group_id=eq.${groupId}`,
-      },
-      onChange,
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'alpinesync_group_members',
-        filter: `group_id=eq.${groupId}`,
-      },
-      onChange,
-    )
-    .on(
-      'postgres_changes',
-      {
-        event: '*',
-        schema: 'public',
-        table: 'alpinesync_meetup_pins',
-        filter: `group_id=eq.${groupId}`,
-      },
-      onChange,
-    )
-    .subscribe();
+  let cancelled = false;
+  let activeChannel: { unsubscribe: () => Promise<unknown> } | null = null;
+  let clientRef: Awaited<ReturnType<typeof getSupabase>> | null = null;
+
+  void getSupabase()
+    .then((sb) => {
+      if (cancelled) return;
+      clientRef = sb;
+      const channel = sb
+        .channel(`alpinesync-group-${groupId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'alpinesync_messages',
+            filter: `group_id=eq.${groupId}`,
+          },
+          onChange,
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'alpinesync_group_members',
+            filter: `group_id=eq.${groupId}`,
+          },
+          onChange,
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'alpinesync_meetup_pins',
+            filter: `group_id=eq.${groupId}`,
+          },
+          onChange,
+        )
+        .subscribe();
+      activeChannel = channel;
+    })
+    .catch(() => undefined);
 
   return () => {
-    void supabase.removeChannel(channel);
+    cancelled = true;
+    if (activeChannel && clientRef) {
+      void clientRef.removeChannel(activeChannel as never);
+      activeChannel = null;
+    }
   };
 }
 
@@ -402,25 +417,40 @@ export function subscribeToLiftReports(
   mountainArea: string,
   onReport: (report: LiftReportRow) => void,
 ): () => void {
-  const channel = supabase
-    .channel(`alpinesync-lifts-${mountainArea}`)
-    .on(
-      'postgres_changes',
-      {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'alpinesync_lift_reports',
-        filter: `mountain_area=eq.${mountainArea}`,
-      },
-      (payload) => {
-        if (payload.new) {
-          onReport(payload.new as LiftReportRow);
-        }
-      },
-    )
-    .subscribe();
+  let cancelled = false;
+  let activeChannel: { unsubscribe: () => Promise<unknown> } | null = null;
+  let clientRef: Awaited<ReturnType<typeof getSupabase>> | null = null;
+
+  void getSupabase()
+    .then((sb) => {
+      if (cancelled) return;
+      clientRef = sb;
+      const channel = sb
+        .channel(`alpinesync-lifts-${mountainArea}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'alpinesync_lift_reports',
+            filter: `mountain_area=eq.${mountainArea}`,
+          },
+          (payload) => {
+            if (payload.new) {
+              onReport(payload.new as LiftReportRow);
+            }
+          },
+        )
+        .subscribe();
+      activeChannel = channel;
+    })
+    .catch(() => undefined);
 
   return () => {
-    void supabase.removeChannel(channel);
+    cancelled = true;
+    if (activeChannel && clientRef) {
+      void clientRef.removeChannel(activeChannel as never);
+      activeChannel = null;
+    }
   };
 }
