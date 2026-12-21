@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import type { GeoJSONSource, Map as MapLibreMap, Marker } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { AlpineMapStageProps } from '@alpinesync/core';
@@ -163,6 +164,13 @@ function bootstrapMapLibreV6Engine(): number {
   if (engineBootstrapped) return optimalWorkers;
   engineBootstrapped = true;
   try {
+    if (
+      typeof maplibreWorkerUrl === 'string' &&
+      maplibreWorkerUrl.length > 0 &&
+      typeof maplibregl.setWorkerUrl === 'function'
+    ) {
+      maplibregl.setWorkerUrl(maplibreWorkerUrl);
+    }
     if (typeof maplibregl.setWorkerCount === 'function') {
       maplibregl.setWorkerCount(optimalWorkers);
     }
