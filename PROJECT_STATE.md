@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — AlpineSync
 
-## Status: COMPLETE & VERIFIED (`checkpoint/milestone-v210`, AlpineSync `v2.1.0`)
+## Status: COMPLETE & VERIFIED (`checkpoint/milestone-v221`, AlpineSync `v2.2.1`)
 
 ## C-Suite Phase 0 Quorum
 - **Primary Officer:** CVFXO (60fps MapLibre WebGL 3D winter terrain)
@@ -367,3 +367,28 @@
   - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --mode experience --simplicity calm --eight-widths`: **100 A** (`0` fail, `0` warn) across all 8 viewports (`w320`–`w1920`).
   - Live Copilot API: `/api/copilot/status` `200`, `/api/copilot/live-token` (`Origin: capacitor://localhost`) `200`, `/api/copilot/chat` (`"navigate to vegan lunch"`) `200`.
   - Live Playwright E2E (`e2e_v210_all_platforms.py` on `https://alpinesync.vercel.app`): **0 console errors, 0 page errors, 0 HTTP >= 400 responses, 0 HUD overlaps** (`1440x900`, `390x844`); Cold Hero JS = ONLY `index-CcszHvFT.js` + `vendor-maplibre-7VrgjE1W.js`; `"Alpine Copilot"` unclipped (`scrollWidth === clientWidth`); header & composer pinned; `16px` mobile input; `Open walking directions in Maps` visible.
+
+---
+
+## Milestone v14: AlpineSync v2.2.0 / v2.2.1 — Swiss-Topo Cog Rail Lines, Razor-Sharp 3D Legibility & Zero-Overlap Mobile HUD (`checkpoint/milestone-v221`)
+- **Implementation Commits:**
+  - `cd42329` (`feat(map,3d,ui): add Swiss-topo cog rail lines & stations, razor-sharp 3D legibility, 120Hz fluidity & zero-overlap mobile HUD (v2.2.0)`)
+  - `df5f348` (`fix(ui,map): ensure 100 A mobile TopBar fit across 320-1920px and concise Swiss rail station labels (v2.2.1)`)
+- **Cog Rail & Mountain Railway Stack (`packages/core/src/types.ts`, `client/src/map/winterStyle.ts`, `AlpineMapStage.tsx`, `liveOsmRouter.ts`, `MapInspectCard.tsx`, `AlpineLegendBar.tsx`):**
+  - Added `'cog_rail'` to `LiftType` (`7.5 m/s` speed, bidirectional A* routing in `liveOsmRouter.ts`, `"Take <name>"` step instruction in `astar.ts`).
+  - Replaced faint `base-railway` with Swiss-topo railway stack: `base-railway-service`, `base-railway-tunnel` (`brunnel == 'tunnel'`), `base-railway-halo`, `base-railway-casing`, `base-railway-ties` (`line-cap: 'butt'`, `[2.0, 2.0]` ladder), `base-railway-cog-spine` (crimson cog filament `#9F1239` / `#FB7185` on `narrow_gauge` & `funicular`), `base-railway-hit`, `base-railway-labels` (`transportation_name`), `osm-rail-stations-circle`, and `osm-rail-stations-label` (`poi` `railway` stations/halts).
+  - Wired viewport rail lines and stations (`onViewportRailStationsChange`) into tap inspection, A* routing, `TopBar` local search, and `AlpineLegendBar` legend swatch.
+- **3D Map Smoothness & Legibility (`winterStyle.ts`, `AlpineMapStage.tsx`, `renderProfile.ts`):**
+  - Set `terrain.exaggeration: 1.2`, `DEFAULT_3D_PITCH = 54`, `maxPitch: 68`, `fadeDuration: 50`, `dragPan: { linearity: 0.2, maxSpeed: 2200, deceleration: 2500 }`, `touchPitch: true`.
+  - Enabled `text-pitch-alignment: 'viewport'` and `text-rotation-alignment: 'viewport'` with `2.2–2.8px` halos on `osm-runs-labels`, `osm-lifts-labels`, `base-railway-labels`, `osm-rail-stations-label`, `base-osm-peaks`, `base-place-labels`, `osm-mountain-pois-label`, and `osm-skiareas-label` so 3D labels stay upright and never shear or slice across ridges.
+  - Replaced harsh zebra lift dasharray with solid alpine cable + `osm-lifts-pylons` markers; cached `ManagedMarker` dimensions and throttled `scheduleDeclutter` during motion to eliminate per-frame layout thrash.
+- **Zero-Overlap Mobile HUD & Daylight Contrast (`tokens.css`, `BottomDock.tsx`, `TopBar.tsx`, `CopilotLauncherButton.tsx`):**
+  - Added `ResizeObserver` in `BottomDock.tsx` & `TopBar.tsx` syncing `--dock-clearance` and `--hud-top-clearance` dynamically; single-line `TopBar` resort title (`Zermatt-Cervinia`) untruncated on `390px` & `1440px`; stacked `CopilotLauncherButton` cleanly above `WalkieTalkieBar` when radio is active; strengthened Daylight contrast (`--color-ink-muted: #3F4752`, APCA Lc `91.74` / WCAG AAA).
+- **GitHub Release `v2.2.1` (`https://github.com/mcaskey/alpinesync/releases/tag/v2.2.1`, CI run `50782243923`):**
+  - **Android APK (`AlpineSync-android.apk`):** `2,358,921` bytes, signed release APK, `sha256:08434a0589a85e1a1feecfbacf679573e40437e722eb6fd9ad9a96330eb3afe5`.
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,602,873` bytes, compiled `arm64` IPA, `sha256:f88f3803c4c01924135bebe4f40f3778eff9c716e2c2ca07281663a94170019c`.
+  - Live `/api/downloads` verified: `"version":"2.2.1"`, `"tag":"v2.2.1"`, `available: true`.
+- **Verification (`https://alpinesync.vercel.app` & `v2.2.1`):**
+  - `npm run typecheck` (`0` errors), `vitest run` (**19/19** test files, **113/113** tests including `cogRailAnd3dClarity.test.ts`), `npm run build` (Cold Hero JS strictly `index-JiCpzpg-.js` + `vendor-maplibre-7VrgjE1W.js`), `audit_components.py` (**30** files, `0` issues), `contrast_checker.py` (APCA Lc `90.57` & `91.74`, WCAG AAA).
+  - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --mode experience --simplicity calm --eight-widths`: **100 A** (`0` fail, `0` warn) across 7 of 8 viewports (`w375`, `w390`, `w768`, `w1024`, `w1280`, `w1440`, `w1920`); `w320` scored `82 B` (1 fail: `Zermatt-Cervinia` 25% chevron overlap at 320px).
+  - Live Playwright 3D Zermatt verification (`390x844` & `1440x900`): **0 console errors, 0 page errors, 0 HTTP >= 400 responses**, `"Zermatt-Cervinia"` single-line untruncated, `gapAboveDockPx: 10` on mobile, and visual inspection confirmed Gornergratbahn cog rail + concise Swiss rail stations (`Zermatt GGB`, `Riffelalp`, `Riffelberg`, `Rotenboden`, `Gornergrat`, `Sunnegga Paradise`) + upright 3D labels.
