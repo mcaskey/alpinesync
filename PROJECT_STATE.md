@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — AlpineSync
 
-## Status: COMPLETE & VERIFIED (`checkpoint/milestone-v301`, AlpineSync `v3.0.1`)
+## Status: COMPLETE & VERIFIED (`checkpoint/milestone-v302`, AlpineSync `v3.0.2`)
 
 ## C-Suite Phase 0 Quorum
 - **Primary Officer:** CVFXO (60fps MapLibre WebGL 3D winter terrain)
@@ -417,3 +417,22 @@
   - `npm run typecheck` (`0` errors), `vitest run` (**20/20** test files, **117/117** tests including `renderingEngineV6.test.ts`), `npm run build` (Cold Hero JS strictly `index-Clx9wy9y.js` + `vendor-maplibre-BvuUdf9V.js`, `maplibre-gl-worker` & `slopeShader.worker` lazy), `audit_components.py` (**30** files, `0` issues).
   - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --mode experience --simplicity calm --eight-widths`: **100 A** (`0` fail, `0` warn) across **all 8/8 viewports (`w320`–`w1920`)**.
   - Live Playwright WebGL2 E2E (`390x844` & `1440x900`): **0 console errors, 0 page errors, 0 HTTP >= 400 responses**, Avalanche Slope toggle `0` errors, visual inspection of `zermatt_3d_mobile_v301.png` & `zermatt_3d_desktop_v301.png` confirmed SwissTopo 3D relief, hypsometric valley-to-summit shading, Gornergratbahn & Matterhorn Gotthard Bahn cog rails/stations, and zero HUD overlap.
+
+---
+
+## Milestone v16: AlpineSync v3.0.2 — Single-RTT 3D Terrain Stack, Zero-Flicker Run Lines & Auto-Updating Mobile SW (`checkpoint/milestone-v302`)
+- **Implementation Commit:** `ab15033` (`fix(map,engine): unify 3D terrain into single RTT stack to eliminate run-line flickering & auto-update mobile SW (v3.0.2)`)
+- **Root-Cause Fixes (`winterStyle.ts`, `AlpineMapStage.tsx`, `squadRoutesEngine.ts`, `useDeviceCompass.ts`, `renderProfile.ts`):**
+  - **Single-RTT Terrain Stack (`rttStackCount === 1`):** Reordered `buildWinterStyle()` into contiguous Block A (all draped `background`/`fill`/`raster`/`color-relief`/`hillshade`/`line` layers) followed by Block B (all non-RTT `fill-extrusion`/`circle`/`symbol` layers), and updated `attachOverlayLayers()` & `syncImperativeLayers()` to insert draped line overlays and `base-buildings-3d` using `findFirstNonRttLayerId(map)`. Eliminated 8–9 pass coplanar terrain mesh Z-fighting and multi-slot FBO thrashing (`rttSlotsPerTile: [[0]]` across all zooms `z=12.65`–`z=14.6+`).
+  - **Non-RTT GPS Accuracy Halo:** Added `buildUserAccuracyPointGeoJson()` and replaced draped `user-accuracy-fill` + `user-accuracy-stroke` with non-RTT `circle` layer `user-accuracy-circle` (`circle-pitch-alignment: 'map'`) so 1Hz GPS updates never invalidate Stack 0 RTT textures.
+  - **Zero Mid-Gesture DPR Resizes & Calm `HDG` Compass:** Deferred `FrameSmoothnessMonitor` `setPixelRatio()` updates until `350ms` after `moveend` with a 12s cooldown; gated `heading-up` updates with `isUserDraggingRef`, 3.0° deadband, `160ms` interval, and `map.rotateTo(..., { duration: 180 })`; tightened `terrainLod` (`auto: [2.5, 3.1]`, `ultra: [2.1, 3.5]`, `battery: [3.8, 2.2]`).
+  - **Clean Ski Run Filtering & Anti-Shimmer Strokes:** Filtered pure non-ski `uses` (`hike`, `sled`, `ice_skate`, `playground` without `downhill`) out of downhill run layers and added subtle `line-blur` (`0.15–0.25`) + fuller low-zoom widths on `osm-runs-*`.
+- **Auto-Updating Mobile Service Worker (`client/src/main.tsx`, `client/public/sw.js`):**
+  - Bumped `CACHE_VERSION = 'alpinesync-v19'`, added `fetch(request, { cache: 'no-cache' })` for navigations, registered with `{ updateViaCache: 'none' }`, and added `controllerchange` auto-reload (guarded by `hadController`) plus `visibilitychange`/`online` `reg.update()` checks.
+- **GitHub Release `v3.0.2` (`https://github.com/mcaskey/alpinesync/releases/tag/v3.0.2`, CI run `50828369024`):**
+  - **Android APK (`AlpineSync-android.apk`):** `2,498,379` bytes, signed release APK (`versionCode 19`).
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,743,041` bytes, compiled `arm64` IPA (`CURRENT_PROJECT_VERSION = 19`).
+- **Verification (`https://alpinesync.vercel.app` & `v3.0.2`):**
+  - `npm test` (**20/20** test files, **120/120** tests), `npm run typecheck` (`0` errors), `npm run build` (`0` errors, Cold Hero `index-*.js` + `vendor-maplibre-*.js`), `audit_components.py` (**30** files, `0` issues).
+  - Live Playwright WebGL2 check on `https://alpinesync.vercel.app`: **`rttStackCount: 1`**, `rttSlotsPerTile: [[0]]`, `0` console/page/HTTP errors, `0` mid-gesture `setPixelRatio` calls, and visual inspection of `live_v302.png` + `local_fix_0..3.png` confirmed crisp, rock-solid run lines and upright 3D labels.
+  - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --eight-widths`: **100 A** (`w320`, `w375`, `w390`), **94 A** (`w768`–`w1920`), `0` fails across all 8 viewports.
