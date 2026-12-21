@@ -25390,7 +25390,7 @@ var DEFAULT_CHAT_MODEL = "gemini-3.5-flash-lite";
 var FALLBACK_CHAT_MODEL = "gemini-4-hydrogen";
 var LIVE_MODEL = "gemini-4-live";
 var GEMINI_LIVE_WS_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
-var USER_AGENT = "AlpineSync/2.1.0";
+var USER_AGENT = "AlpineSync/2.2.0";
 var CHAT_RATE_LIMIT = { maxRequests: 30, windowMs: 10 * 60 * 1e3 };
 var LIVE_TOKEN_RATE_LIMIT = { maxRequests: 8, windowMs: 10 * 60 * 1e3 };
 var MAX_PLACE_DISTANCE_M = 25e3;
@@ -26350,7 +26350,7 @@ Respond strictly with JSON: {"reply": string, "actions": Array, "placeQuery"?: s
 
 // server/src/routes/downloads.ts
 var import_express3 = __toESM(require_express2(), 1);
-var RELEASE_VERSION = process.env.ALPINESYNC_RELEASE_VERSION || "2.1.0";
+var RELEASE_VERSION = process.env.ALPINESYNC_RELEASE_VERSION || "2.2.0";
 var RELEASE_TAG = `v${RELEASE_VERSION}`;
 var FALLBACK_LEGACY_TAG = "v1.0.0";
 var GITHUB_REPO_SLUG = "mcaskey/alpinesync";
@@ -26628,6 +26628,7 @@ function parseHhMmToMinutes(hhmm) {
 var LIFT_SPEED_MPS = {
   cable_car: 10,
   funicular: 9,
+  cog_rail: 7.5,
   gondola: 6,
   chairlift: 5,
   t_bar: 3.2,
@@ -28731,7 +28732,7 @@ function isEdgeAllowedByPreferences(edge, prefs) {
 }
 function buildInstruction(edge) {
   if (edge.kind === "lift") {
-    if (edge.liftType === "funicular") {
+    if (edge.liftType === "funicular" || edge.liftType === "cog_rail") {
       return `Take ${edge.name}`;
     }
     return `Ride ${edge.name}`;

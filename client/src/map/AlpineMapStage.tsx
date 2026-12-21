@@ -96,6 +96,16 @@ export interface ExtendedAlpineMapStageProps extends AlpineMapStageProps {
     sampleElevationM: (lng: number, lat: number) => number;
   }) => void;
   onViewportPeaksChange?: (peaks: AlpinePeakInfo[]) => void;
+  onViewportRailStationsChange?: (
+    stations: Array<{
+      id: string;
+      name: string;
+      subclass: string;
+      lng: number;
+      lat: number;
+      elevationM?: number;
+    }>,
+  ) => void;
 }
 import {
   buildActiveRouteGeoJson,
@@ -153,6 +163,8 @@ interface ManagedMarker {
   priority: number;
   baseDisplay: string;
   renderSig: string;
+  width?: number;
+  height?: number;
 }
 
 interface BoxRect {
@@ -186,12 +198,17 @@ const SOURCE_IDS = {
   attractions: 'alpinesync-attractions',
 } as const;
 
-const DEFAULT_3D_PITCH = 60;
-const DEFAULT_TERRAIN_EXAGGERATION = 1.32;
+const DEFAULT_3D_PITCH = 54;
+const DEFAULT_TERRAIN_EXAGGERATION = 1.2;
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 
 const OSM_SKIAREA_LAYERS = ['osm-skiareas-circle', 'osm-skiareas-label'] as const;
 const OSM_FEATURE_HIT_LAYERS = [
+  'osm-rail-stations-circle',
+  'osm-rail-stations-label',
+  'base-railway-hit',
+  'base-railway-casing',
+  'base-railway-tunnel',
   'osm-lifts-hit',
   'osm-runs-hit',
   'osm-lifts-line',
@@ -261,13 +278,24 @@ function buildOsmInspectFeature(
   map: MapLibreMap,
   fallbackLngLat: [number, number],
 ): OsmInspectFeature {
-  const props = (raw.properties ?? {}) as Record<string, unknown>;
+  const rawProps = (raw.properties ?? {}) as Record<string, unknown>;
   const layerId = raw.layer?.id ?? '';
-  const kind: OsmInspectFeature['kind'] = layerId.includes('lift')
-    ? 'lift'
-    : layerId.includes('spot') || layerId.includes('mountain-pois')
-      ? 'spot'
-      : 'run';
+  const isRailStation = layerId.includes('rail-stations');
+  const isRailwayLine = layerId.includes('railway');
+  const kind: OsmInspectFeature['kind'] =
+    layerId.includes('lift') || isRailwayLine
+      ? 'lift'
+      : isRailStation || layerId.includes('spot') || layerId.includes('mountain-pois')
+        ? 'spot'
+        : 'run';
+
+  const props = isRailStation
+    ? {
+        ...rawProps,
+        subclass: rawProps.subclass || 'rail_station',
+        _isRailStation: true,
+      }
+    : rawProps;
 
   const coordinates = extractCoordinates(raw.geometry as GeoJSON.Geometry);
   const center: [number, number] =
@@ -295,20 +323,38 @@ function buildOsmInspectFeature(
     }
   }
 
-  const rawName = String(props.name ?? props.name_and_type ?? props.ref ?? '').trim();
-  const fallbackName =
-    kind === 'lift' ? 'Ski Lift' : kind === 'spot' ? 'Alpine Spot' : 'Ski Run';
+  const rawName = String(
+    props['name:en'] ?? props.name ?? props.name_and_type ?? props.ref ?? '',
+  ).trim();
+  const railwayLiftType = isRailwayLine
+    ? String(props.subclass ?? '').toLowerCase() === 'funicular'
+      ? 'funicular'
+      : 'cog_rail'
+    : undefined;
+  const fallbackName = isRailStation
+    ? 'Rail Station'
+    : isRailwayLine
+      ? railwayLiftType === 'funicular'
+        ? 'Mountain Funicular'
+        : 'Cog Rail / Mountain Railway'
+      : kind === 'lift'
+        ? 'Ski Lift'
+        : kind === 'spot'
+          ? 'Alpine Spot'
+          : 'Ski Run';
 
   return {
     id: String(raw.id ?? props.id ?? `${kind}-${center[0].toFixed(4)}-${center[1].toFixed(4)}`),
     kind,
     name: rawName || fallbackName,
     difficulty: props.difficulty ? String(props.difficulty) : undefined,
-    liftType: props.lift_type
-      ? String(props.lift_type)
-      : props.type
-        ? String(props.type)
-        : undefined,
+    liftType:
+      railwayLiftType ??
+      (props.lift_type
+        ? String(props.lift_type)
+        : props.type
+          ? String(props.type)
+          : undefined),
     status: props.status ? String(props.status) : undefined,
     grooming: props.grooming ? String(props.grooming) : undefined,
     uses: props.uses ? String(props.uses) : undefined,
@@ -423,6 +469,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     onPickMapLocation,
     onViewportNetworkChange,
     onViewportPeaksChange,
+    onViewportRailStationsChange,
     onMapReady,
   } = props;
 
@@ -479,6 +526,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
   const onPickMapLocationRef = useRef(onPickMapLocation);
   const onViewportNetworkChangeRef = useRef(onViewportNetworkChange);
   const onViewportPeaksChangeRef = useRef(onViewportPeaksChange);
+  const onViewportRailStationsChangeRef = useRef(onViewportRailStationsChange);
   const onMapReadyRef = useRef(onMapReady);
   const onMapBearingChangeRef = useRef(onMapBearingChange);
   const onLongPressMapLocationRef = useRef(onLongPressMapLocation);
@@ -513,6 +561,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
   onPickMapLocationRef.current = onPickMapLocation;
   onViewportNetworkChangeRef.current = onViewportNetworkChange;
   onViewportPeaksChangeRef.current = onViewportPeaksChange;
+  onViewportRailStationsChangeRef.current = onViewportRailStationsChange;
   onMapReadyRef.current = onMapReady;
   onMapBearingChangeRef.current = onMapBearingChange;
   onLongPressMapLocationRef.current = onLongPressMapLocation;
@@ -1766,8 +1815,12 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
         pt.y <= containerRect.height + 10;
       visibilityDecisions[i] = inBounds;
       if (inBounds) {
-        const w = entry.element.offsetWidth || 36;
-        const h = entry.element.offsetHeight || 36;
+        if (entry.width === undefined || entry.height === undefined) {
+          entry.width = entry.element.offsetWidth || 36;
+          entry.height = entry.element.offsetHeight || 36;
+        }
+        const w = entry.width;
+        const h = entry.height;
         const left = containerRect.left + pt.x - w / 2;
         const top = containerRect.top + pt.y - h / 2;
         rects[i] = new DOMRect(left, top, w, h);
@@ -1815,12 +1868,22 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     }
   };
 
-  const scheduleDeclutter = () => {
+  let lastDeclutterAt = 0;
+  const scheduleDeclutter = (force = false) => {
+    const map = mapRef.current;
+    if (!force && map?.isMoving()) {
+      const now = performance.now();
+      if (now - lastDeclutterAt < 95) {
+        return;
+      }
+      lastDeclutterAt = now;
+    }
     if (declutterRafRef.current !== null) {
       cancelAnimationFrame(declutterRafRef.current);
     }
     declutterRafRef.current = requestAnimationFrame(() => {
       declutterRafRef.current = null;
+      lastDeclutterAt = performance.now();
       declutterMarkers();
     });
   };
@@ -1853,13 +1916,14 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
         zoom: resortZoom,
         pitch: is3D ? DEFAULT_3D_PITCH : 0,
         bearing: is3D ? resortBearing3D : 0,
-        maxPitch: 78,
+        maxPitch: 68,
         pixelRatio: cfg.pixelRatio,
         maxTileCacheSize: cfg.maxTileCacheSize,
         maxTileCacheZoomLevels: cfg.maxTileCacheZoomLevels,
         cancelPendingTileRequestsWhileZooming: true,
-        fadeDuration: 90,
-        dragPan: { linearity: 0.28, maxSpeed: 1800, deceleration: 2400 },
+        fadeDuration: 50,
+        dragPan: { linearity: 0.2, maxSpeed: 2200, deceleration: 2500 },
+        touchPitch: true,
         refreshExpiredTiles: false,
         attributionControl: false,
       });
@@ -2026,6 +2090,42 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
           };
           const runFeatures = dedupeOsmFeatures(rawRuns).filter(isOperating);
           const liftFeatures = dedupeOsmFeatures(rawLifts).filter(isOperating);
+
+          if (map.getSource('openmaptiles')) {
+            const rawTransport = map.querySourceFeatures('openmaptiles', {
+              sourceLayer: 'transportation',
+            });
+            const railRaw = rawTransport.filter((f) => {
+              const p = f.properties ?? {};
+              const cls = String(p.class ?? '');
+              const sub = String(p.subclass ?? '');
+              const svc = String(p.service ?? '');
+              if (['yard', 'siding', 'spur', 'crossover'].includes(svc)) return false;
+              return (
+                cls === 'rail' ||
+                (cls === 'transit' && ['funicular', 'tram', 'light_rail', 'rail'].includes(sub))
+              );
+            });
+            const railFeatures = dedupeOsmFeatures(railRaw).map((feat) => {
+              const sub = String(feat.properties?.subclass ?? '').toLowerCase();
+              const isFunicular = sub === 'funicular';
+              return {
+                ...feat,
+                properties: {
+                  ...feat.properties,
+                  liftType: isFunicular ? 'funicular' : 'cog_rail',
+                  name: String(
+                    feat.properties?.name ??
+                      (isFunicular ? 'Funicular Railway' : 'Mountain Cog Rail'),
+                  ),
+                  oneway: 'no',
+                  status: 'operating',
+                },
+              };
+            });
+            liftFeatures.push(...railFeatures);
+          }
+
           const netSig = `online:${runFeatures.length}:${liftFeatures.length}:${String(runFeatures[0]?.id ?? '')}:${String(liftFeatures[0]?.id ?? '')}`;
           if (netSig !== lastNetworkSig) {
             lastNetworkSig = netSig;
@@ -2086,6 +2186,48 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
           // Source may not be loaded yet during rapid panning
         }
       }
+
+      if (map.getSource('openmaptiles') && onViewportRailStationsChangeRef.current) {
+        try {
+          const rawPois = map.querySourceFeatures('openmaptiles', { sourceLayer: 'poi' });
+          const seenStations = new Set<string>();
+          const stations: Array<{
+            id: string;
+            name: string;
+            subclass: string;
+            lng: number;
+            lat: number;
+            elevationM?: number;
+          }> = [];
+
+          for (const rawPoi of rawPois) {
+            if (rawPoi.geometry?.type !== 'Point') continue;
+            const p = (rawPoi.properties ?? {}) as Record<string, unknown>;
+            if (String(p.class ?? '') !== 'railway') continue;
+            const subclass = String(p.subclass ?? '').toLowerCase();
+            if (!['station', 'halt', 'tram_stop', 'funicular'].includes(subclass)) continue;
+            const name = String(p['name:en'] ?? p.name ?? '').trim();
+            if (!name) continue;
+            const [lng, lat] = rawPoi.geometry.coordinates;
+            if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+            const key = `${name.toLowerCase()}:${Math.round(lng * 200)}:${Math.round(lat * 200)}`;
+            if (seenStations.has(key)) continue;
+            seenStations.add(key);
+            const elev = map.queryTerrainElevation([lng, lat]);
+            stations.push({
+              id: String(rawPoi.id ?? `rail-station-${key}`),
+              name,
+              subclass,
+              lng,
+              lat,
+              elevationM: typeof elev === 'number' && Number.isFinite(elev) ? Math.round(elev) : undefined,
+            });
+          }
+          onViewportRailStationsChangeRef.current(stations.slice(0, 32));
+        } catch {
+          // Source may not be loaded yet during rapid panning
+        }
+      }
     };
 
     const scheduleEmitViewportNetwork = () => {
@@ -2124,20 +2266,20 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
       }
       frameMonitor.start();
     });
-    map.on('move', scheduleDeclutter);
+    map.on('move', () => scheduleDeclutter(false));
     map.on('dragstart', (e) => {
       if ((e as { originalEvent?: unknown }).originalEvent) {
         onUserManualPanRef.current?.();
       }
     });
-    map.on('zoom', scheduleDeclutter);
-    map.on('resize', scheduleDeclutter);
+    map.on('resize', () => scheduleDeclutter(true));
     map.on('moveend', () => {
       if (typeof document !== 'undefined') {
         delete document.documentElement.dataset.mapMoving;
       }
       frameMonitor.stop();
       syncBearing(true);
+      scheduleDeclutter(true);
       scheduleEmitViewportNetwork();
     });
     map.on('idle', scheduleEmitViewportNetwork);

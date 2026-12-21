@@ -59,6 +59,7 @@ export interface PisteInput {
 const LIFT_SPEED_MPS: Record<LiftType, number> = {
   cable_car: 10.0,
   funicular: 9.0,
+  cog_rail: 7.5,
   gondola: 6.0,
   chairlift: 5.0,
   t_bar: 3.2,

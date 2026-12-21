@@ -12,12 +12,13 @@ export interface AlpineLegendBarProps {
 }
 
 const TRAIL_SWATCHES = [
-  { label: 'Novice', fill: '#18794E' },
-  { label: 'Easy', fill: '#1862B8' },
-  { label: 'Intermediate', fill: '#CE2D24' },
-  { label: 'Advanced', fill: '#141618' },
-  { label: 'Freeride', fill: '#C2850A' },
-  { label: 'Aerialway / Lift', fill: '#334155' },
+  { label: 'Novice', fill: '#18794E', kind: 'dot' as const },
+  { label: 'Easy', fill: '#1862B8', kind: 'dot' as const },
+  { label: 'Intermediate', fill: '#CE2D24', kind: 'dot' as const },
+  { label: 'Advanced', fill: '#141618', kind: 'dot' as const },
+  { label: 'Freeride', fill: '#C2850A', kind: 'dot' as const },
+  { label: 'Aerialway / Lift', fill: '#334155', kind: 'dot' as const },
+  { label: 'Cog Rail / Train', fill: '#9F1239', kind: 'rail' as const },
 ] as const;
 
 const SLOPE_SWATCHES = [
@@ -90,15 +91,30 @@ export const AlpineLegendBar = memo(function AlpineLegendBar({
           <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 pb-3">
             {TRAIL_SWATCHES.map((item) => (
               <div key={item.label} className="flex items-center gap-2">
-                <svg
-                  width="10"
-                  height="10"
-                  viewBox="0 0 10 10"
-                  aria-hidden="true"
-                  className="shrink-0"
-                >
-                  <circle cx="5" cy="5" r="4" fill={item.fill} />
-                </svg>
+                {item.kind === 'rail' ? (
+                  <svg
+                    width="14"
+                    height="10"
+                    viewBox="0 0 14 10"
+                    aria-hidden="true"
+                    className="shrink-0"
+                  >
+                    <rect x="0" y="2" width="14" height="6" rx="1.5" fill="#1E293B" />
+                    <rect x="2" y="3.5" width="3" height="3" fill="#FFFFFF" />
+                    <rect x="9" y="3.5" width="3" height="3" fill="#FFFFFF" />
+                    <line x1="0" y1="5" x2="14" y2="5" stroke="#9F1239" strokeWidth="1.2" />
+                  </svg>
+                ) : (
+                  <svg
+                    width="10"
+                    height="10"
+                    viewBox="0 0 10 10"
+                    aria-hidden="true"
+                    className="shrink-0"
+                  >
+                    <circle cx="5" cy="5" r="4" fill={item.fill} />
+                  </svg>
+                )}
                 <span className="text-xs font-medium text-[var(--color-ink-primary)]">
                   {item.label}
                 </span>

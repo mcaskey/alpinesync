@@ -729,6 +729,16 @@ function MainExperience() {
     sampleElevationM: (lng: number, lat: number) => number;
   } | null>(null);
   const [viewportPeaks, setViewportPeaks] = useState<AlpinePeakInfo[]>([]);
+  const [viewportRailStations, setViewportRailStations] = useState<
+    Array<{
+      id: string;
+      name: string;
+      subclass: string;
+      lng: number;
+      lat: number;
+      elevationM?: number;
+    }>
+  >([]);
   const [offlinePacks, setOfflinePacks] = useState<OfflineMountainPackMeta[]>([]);
   const [activeOfflinePack, setActiveOfflinePack] = useState<OfflineMountainPack | null>(null);
   const [savingOfflinePack, setSavingOfflinePack] = useState(false);
@@ -1561,6 +1571,21 @@ function MainExperience() {
         elevationM: peak.elevationM,
       });
     }
+    for (const station of viewportRailStations) {
+      const cleanName = station.name.trim();
+      if (!cleanName) continue;
+      const key = `station:${cleanName.toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({
+        id: station.id,
+        name: cleanName,
+        kind: 'spot',
+        subtitle: station.subclass === 'halt' ? 'Cog Rail Stop' : 'Rail Station',
+        lngLat: [station.lng, station.lat],
+        elevationM: station.elevationM,
+      });
+    }
     for (const attr of attractionsState.attractions) {
       if (items.length >= 220) break;
       const cleanTitle = attr.title.trim();
@@ -1576,7 +1601,7 @@ function MainExperience() {
       });
     }
     return items;
-  }, [osmGraph, viewportPeaks, attractionsState.attractions]);
+  }, [osmGraph, viewportPeaks, viewportRailStations, attractionsState.attractions]);
 
   const handleSelectLocalFeature = useCallback(
     (feat: {
@@ -1626,11 +1651,26 @@ function MainExperience() {
           center: feat.lngLat,
           properties: {},
         });
+      } else if (feat.kind === 'spot') {
+        const stationMatch = viewportRailStations.find((s) => s.id === feat.id);
+        setSelectedOsmFeature({
+          id: feat.id,
+          kind: 'spot',
+          name: feat.name,
+          minElevationM: feat.elevationM,
+          maxElevationM: feat.elevationM,
+          coordinates: [feat.lngLat],
+          center: feat.lngLat,
+          properties: {
+            subclass: stationMatch?.subclass || 'rail_station',
+            _isRailStation: true,
+          },
+        });
       } else {
         setSelectedOsmFeature(null);
       }
     },
-    [osmGraph],
+    [osmGraph, viewportRailStations],
   );
 
   const handleToggle3D = useCallback(() => setIs3D((v) => !v), []);
@@ -2077,6 +2117,7 @@ function MainExperience() {
           onPickMapLocation={handlePickMapLocation}
           onViewportNetworkChange={handleViewportNetworkChange}
           onViewportPeaksChange={setViewportPeaks}
+          onViewportRailStationsChange={setViewportRailStations}
           onSelectMember={handleSelectMember}
           powderRuns={powderRuns}
           showPowderRuns={showPowderRuns}
@@ -2734,10 +2775,10 @@ function MainExperience() {
           activeTab === 'map' &&
           !hasInspectCard &&
           !copilotOpen &&
-          !walkieBarVisible &&
           !autoEmergency.activeCheckIn
         }
         voiceActive={copilot.voiceState.active}
+        stackedAboveWalkie={walkieBarVisible}
         onOpenChat={handleOpenCopilotChat}
         onStartVoice={handleStartCopilotVoice}
       />

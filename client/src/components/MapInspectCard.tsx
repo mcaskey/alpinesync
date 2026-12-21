@@ -116,6 +116,14 @@ function formatSpotLabel(properties?: Record<string, unknown>): string {
       return 'Medical / Patrol';
     case 'information':
       return 'Trail Info';
+    case 'station':
+    case 'rail_station':
+    case 'railway':
+      return 'Rail Station';
+    case 'halt':
+      return 'Cog Rail Stop';
+    case 'tram_stop':
+      return 'Alpine Tram Stop';
     default:
       return normalized
         ? normalized.replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase())
@@ -351,11 +359,15 @@ export const MapInspectCard = memo(function MapInspectCard({
                   className={`h-1.5 w-1.5 rounded-full ${
                     selectedOsmFeature.kind === 'run'
                       ? getPisteDotClass(mappedDiff)
-                      : 'bg-[var(--color-piste-blue)]'
+                      : selectedOsmFeature.liftType === 'cog_rail'
+                        ? 'bg-[#9F1239]'
+                        : 'bg-[var(--color-piste-blue)]'
                   }`}
                 />
                 {selectedOsmFeature.kind === 'lift'
-                  ? selectedOsmFeature.liftType?.replace(/_/g, ' ') ?? 'Lift'
+                  ? selectedOsmFeature.liftType === 'cog_rail'
+                    ? 'Cog Rail'
+                    : selectedOsmFeature.liftType?.replace(/_/g, ' ') ?? 'Lift'
                   : isSpot
                     ? spotLabel
                     : mappedDiff

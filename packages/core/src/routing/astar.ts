@@ -44,7 +44,7 @@ function isEdgeAllowedByPreferences(edge: MountainEdge, prefs: RoutePreferences)
 
 function buildInstruction(edge: MountainEdge): string {
   if (edge.kind === 'lift') {
-    if (edge.liftType === 'funicular') {
+    if (edge.liftType === 'funicular' || edge.liftType === 'cog_rail') {
       return `Take ${edge.name}`;
     }
     return `Ride ${edge.name}`;

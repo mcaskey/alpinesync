@@ -401,7 +401,7 @@ export function buildWinterStyle({
   const isMajorAerialwayExpr: maplibregl.ExpressionSpecification = [
     'in',
     liftTypeExpr,
-    ['literal', ['cable_car', 'gondola', 'funicular']],
+    ['literal', ['cable_car', 'gondola', 'funicular', 'cog_rail']],
   ];
   const isSurfaceLiftExpr: maplibregl.ExpressionSpecification = [
     'in',
@@ -771,11 +771,12 @@ export function buildWinterStyle({
         type: 'line',
         source: 'contours-dem',
         'source-layer': 'contours',
-        minzoom: 12.2,
+        minzoom: 13.0,
         filter: ['==', ['get', 'level'], 0],
         paint: {
           'line-color': palette.contourMinor,
           'line-width': 0.65,
+          'line-opacity': is3D ? 0.52 : 0.72,
         },
       },
       {
@@ -783,11 +784,12 @@ export function buildWinterStyle({
         type: 'line',
         source: 'contours-dem',
         'source-layer': 'contours',
-        minzoom: 11,
+        minzoom: 11.4,
         filter: ['>', ['get', 'level'], 0],
         paint: {
           'line-color': palette.contourMajor,
           'line-width': 1.15,
+          'line-opacity': is3D ? 0.68 : 0.85,
         },
       },
     );
@@ -849,12 +851,12 @@ export function buildWinterStyle({
             type: 'fill-extrusion',
             source: 'openmaptiles',
             'source-layer': 'building',
-            minzoom: 14,
+            minzoom: 14.4,
             paint: {
               'fill-extrusion-color': effectiveDark ? '#243246' : '#DCE4EE',
               'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
               'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-              'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 14.6, 0.86],
+              'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 14.4, 0, 15.0, 0.82],
             },
           } as LayerSpecification,
         ]
@@ -899,17 +901,143 @@ export function buildWinterStyle({
         'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.9, 15, 3.1],
       },
     },
+  );
+  const isMainRailFilter: maplibregl.FilterSpecification = [
+    'all',
+    [
+      'any',
+      ['==', ['get', 'class'], 'rail'],
+      [
+        'all',
+        ['==', ['get', 'class'], 'transit'],
+        ['in', ['get', 'subclass'], ['literal', ['funicular', 'tram', 'light_rail', 'rail']]],
+      ],
+    ],
+    [
+      '!',
+      ['in', ['coalesce', ['get', 'service'], ''], ['literal', ['yard', 'siding', 'spur', 'crossover']]],
+    ],
+  ];
+  const isSurfaceRailFilter: maplibregl.FilterSpecification = [
+    'all',
+    isMainRailFilter,
+    ['!=', ['coalesce', ['get', 'brunnel'], ''], 'tunnel'],
+  ];
+  const isTunnelRailFilter: maplibregl.FilterSpecification = [
+    'all',
+    isMainRailFilter,
+    ['==', ['coalesce', ['get', 'brunnel'], ''], 'tunnel'],
+  ];
+  const isServiceRailFilter: maplibregl.FilterSpecification = [
+    'all',
+    ['==', ['get', 'class'], 'rail'],
+    ['in', ['coalesce', ['get', 'service'], ''], ['literal', ['yard', 'siding', 'spur', 'crossover']]],
+  ];
+  const railStationPoiFilter: maplibregl.FilterSpecification = [
+    'all',
+    ['==', ['get', 'class'], 'railway'],
+    ['in', ['coalesce', ['get', 'subclass'], ''], ['literal', ['station', 'halt', 'tram_stop', 'funicular']]],
+  ];
+
+  layers.push(
     {
-      id: 'base-railway',
+      id: 'base-railway-service',
       type: 'line',
       source: 'openmaptiles',
       'source-layer': 'transportation',
-      minzoom: 11.5,
-      filter: ['==', ['get', 'class'], 'rail'],
+      minzoom: 14.0,
+      filter: isServiceRailFilter,
+      layout: { 'line-cap': 'butt', 'line-join': 'round' },
       paint: {
-        'line-color': palette.railwayLine,
-        'line-width': 1.4,
-        'line-dasharray': [3, 2],
+        'line-color': effectiveDark || isSatellite ? 'rgba(148, 163, 184, 0.5)' : 'rgba(51, 65, 85, 0.45)',
+        'line-width': 1.2,
+      },
+    },
+    {
+      id: 'base-railway-tunnel',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 10.8,
+      filter: isTunnelRailFilter,
+      layout: { 'line-cap': 'butt', 'line-join': 'round' },
+      paint: {
+        'line-color': effectiveDark || isSatellite ? '#CBD5E1' : '#475569',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.8, 2.0, 14.5, 3.6],
+        'line-dasharray': [3, 2.5],
+        'line-opacity': 0.48,
+      },
+    },
+    {
+      id: 'base-railway-halo',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 10.5,
+      filter: isSurfaceRailFilter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': effectiveDark || isSatellite ? 'rgba(10, 16, 26, 0.92)' : 'rgba(255, 255, 255, 0.95)',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 6.4, 14.5, 10.4],
+      },
+    },
+    {
+      id: 'base-railway-casing',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 10.5,
+      filter: isSurfaceRailFilter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': effectiveDark || isSatellite ? '#F1F5F9' : '#1E293B',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 4.0, 14.5, 6.8],
+      },
+    },
+    {
+      id: 'base-railway-ties',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 10.5,
+      filter: isSurfaceRailFilter,
+      layout: { 'line-cap': 'butt', 'line-join': 'round' },
+      paint: {
+        'line-color': effectiveDark || isSatellite ? '#0F172A' : '#FFFFFF',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 2.1, 14.5, 3.8],
+        'line-dasharray': [2.0, 2.0],
+      },
+    },
+    {
+      id: 'base-railway-cog-spine',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 11.2,
+      filter: [
+        'all',
+        isSurfaceRailFilter,
+        ['in', ['coalesce', ['get', 'subclass'], ''], ['literal', ['narrow_gauge', 'funicular']]],
+      ],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': effectiveDark || isSatellite ? '#FB7185' : '#9F1239',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 11.2, 0.9, 14.5, 1.5],
+        'line-opacity': 0.82,
+      },
+    },
+    {
+      id: 'base-railway-hit',
+      type: 'line',
+      source: 'openmaptiles',
+      'source-layer': 'transportation',
+      minzoom: 10.5,
+      filter: isMainRailFilter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#000000',
+        'line-width': 18,
+        'line-opacity': 0.005,
       },
     },
     {
@@ -946,11 +1074,12 @@ export function buildWinterStyle({
       type: 'symbol',
       source: 'contours-dem',
       'source-layer': 'contours',
-      minzoom: 12.6,
+      minzoom: is3D ? 13.6 : 12.6,
       filter: ['>', ['get', 'level'], 0],
       layout: {
         'symbol-placement': 'line',
         'symbol-spacing': 420,
+        'text-pitch-alignment': is3D ? 'viewport' : 'auto',
         'text-font': ['Noto Sans Regular'],
         'text-size': 9.5,
         'text-field': [
@@ -963,7 +1092,8 @@ export function buildWinterStyle({
       paint: {
         'text-color': palette.contourText,
         'text-halo-color': palette.haloColor,
-        'text-halo-width': 1.6,
+        'text-halo-width': 1.8,
+        'text-halo-blur': 0.35,
       },
     });
   }
@@ -981,13 +1111,16 @@ export function buildWinterStyle({
         'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']],
         'text-font': ['Noto Sans Bold'],
         'text-size': ['match', ['get', 'class'], 'town', 13, 'village', 12, 10.5],
+        'text-pitch-alignment': 'viewport',
+        'text-rotation-alignment': 'viewport',
         'text-padding': 10,
         'text-max-width': 8,
       },
       paint: {
         'text-color': palette.placeText,
         'text-halo-color': palette.haloColor,
-        'text-halo-width': 2,
+        'text-halo-width': 2.3,
+        'text-halo-blur': 0.35,
       },
     },
     {
@@ -1013,15 +1146,18 @@ export function buildWinterStyle({
           ],
           ['concat', '▲ ', ['coalesce', ['get', 'name:en'], ['get', 'name']]],
         ],
-        'text-font': ['Noto Sans Italic'],
-        'text-size': 10.5,
+        'text-font': ['Noto Sans Bold'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 11.2, 10.5, 14.5, 12.5],
+        'text-pitch-alignment': 'viewport',
+        'text-rotation-alignment': 'viewport',
         'text-line-height': 1.15,
         'text-padding': 14,
       },
       paint: {
-        'text-color': palette.peakText,
+        'text-color': effectiveDark || isSatellite ? '#F1F5F9' : '#1E293B',
         'text-halo-color': palette.haloColor,
-        'text-halo-width': 1.8,
+        'text-halo-width': 2.4,
+        'text-halo-blur': 0.35,
       },
     },
   );
@@ -1086,8 +1222,8 @@ export function buildWinterStyle({
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': runCasingColor,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 3.2, 14.5, 6.4],
-        'line-opacity': 0.9,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 3.6, 14.5, 6.8],
+        'line-opacity': 0.92,
       },
     },
     {
@@ -1100,7 +1236,7 @@ export function buildWinterStyle({
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': runDifficultyColor,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 1.8, 14.5, 3.8],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 2.1, 14.5, 4.0],
         'line-opacity': 0.96,
       },
     },
@@ -1114,7 +1250,7 @@ export function buildWinterStyle({
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': runDifficultyColor,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 1.8, 14.5, 3.6],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 2.0, 14.5, 3.8],
         'line-dasharray': [2.2, 1.6],
         'line-opacity': 0.94,
       },
@@ -1154,11 +1290,11 @@ export function buildWinterStyle({
       type: 'symbol',
       source: 'openskimap',
       'source-layer': 'runs',
-      minzoom: 12,
+      minzoom: is3D ? 13.0 : 12.0,
       filter: ['all', isOperatingFilter, isDownhillFilter],
       layout: {
         'symbol-placement': 'line',
-        'symbol-spacing': 150,
+        'symbol-spacing': is3D ? 190 : 150,
         'symbol-sort-key': 20,
         'text-field': '▸',
         'text-font': ['Noto Sans Bold'],
@@ -1182,7 +1318,7 @@ export function buildWinterStyle({
       filter: ['all', isOperatingFilter, ['any', ['has', 'name'], ['has', 'ref']]],
       layout: {
         'symbol-placement': 'line',
-        'symbol-spacing': 260,
+        'symbol-spacing': is3D ? 320 : 260,
         'symbol-sort-key': 15,
         'text-field': [
           'case',
@@ -1191,14 +1327,20 @@ export function buildWinterStyle({
           ['coalesce', ['get', 'name'], ['get', 'ref'], ''],
         ],
         'text-font': ['Noto Sans Bold'],
-        'text-size': ['interpolate', ['linear'], ['zoom'], 11.4, 10, 15, 12.2],
+        'text-size': is3D
+          ? ['interpolate', ['linear'], ['zoom'], 11.4, 11, 15, 13]
+          : ['interpolate', ['linear'], ['zoom'], 11.4, 10, 15, 12.2],
+        'text-pitch-alignment': is3D ? 'viewport' : 'auto',
+        'text-rotation-alignment': is3D ? 'viewport' : 'auto',
         'text-max-angle': 35,
-        'text-padding': 12,
+        'text-max-width': is3D ? 11 : 10,
+        'text-padding': is3D ? 14 : 12,
       },
       paint: {
         'text-color': runLabelInkColor,
         'text-halo-color': effectiveDark || isSatellite ? 'rgba(10, 16, 26, 0.94)' : 'rgba(255, 255, 255, 0.96)',
-        'text-halo-width': 2.6,
+        'text-halo-width': is3D ? 2.8 : 2.6,
+        'text-halo-blur': 0.35,
       },
     },
     {
@@ -1228,10 +1370,10 @@ export function buildWinterStyle({
         'line-width': [
           'case',
           isMajorAerialwayExpr,
-          6.0,
+          5.2,
           isSurfaceLiftExpr,
-          3.8,
-          4.8,
+          3.4,
+          4.2,
         ],
       },
     },
@@ -1242,25 +1384,49 @@ export function buildWinterStyle({
       'source-layer': 'lifts',
       minzoom: 10.5,
       filter: isOperatingFilter,
-      layout: { 'line-cap': 'butt', 'line-join': 'round' },
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: {
         'line-color': [
           'case',
           isMajorAerialwayExpr,
-          effectiveDark || isSatellite ? '#E2E8F0' : '#334155',
+          effectiveDark || isSatellite ? '#E2E8F0' : '#273449',
           isSurfaceLiftExpr,
           effectiveDark || isSatellite ? '#94A3B8' : '#64748B',
-          effectiveDark || isSatellite ? '#CBD5E1' : '#475569',
+          effectiveDark || isSatellite ? '#CBD5E1' : '#334155',
         ],
         'line-width': [
           'case',
           isMajorAerialwayExpr,
-          3.0,
+          2.6,
           isSurfaceLiftExpr,
-          1.7,
-          2.3,
+          1.5,
+          2.0,
         ],
-        'line-dasharray': [5, 1.5],
+      },
+    },
+    {
+      id: 'osm-lifts-pylons',
+      type: 'symbol',
+      source: 'openskimap',
+      'source-layer': 'lifts',
+      minzoom: 13.2,
+      filter: isOperatingFilter,
+      layout: {
+        'symbol-placement': 'line',
+        'symbol-spacing': 130,
+        'symbol-sort-key': 25,
+        'text-field': '•',
+        'text-font': ['Noto Sans Bold'],
+        'text-size': 11,
+        'text-pitch-alignment': 'viewport',
+        'text-rotation-alignment': 'viewport',
+        'text-allow-overlap': true,
+        'text-ignore-placement': false,
+      },
+      paint: {
+        'text-color': effectiveDark || isSatellite ? '#F8FAFC' : '#1E293B',
+        'text-halo-color': palette.haloColor,
+        'text-halo-width': 1.2,
       },
     },
     {
@@ -1272,18 +1438,24 @@ export function buildWinterStyle({
       filter: ['all', isOperatingFilter, ['any', ['has', 'name_and_type'], ['has', 'name']]],
       layout: {
         'symbol-placement': 'line',
-        'symbol-spacing': 280,
+        'symbol-spacing': is3D ? 320 : 280,
         'symbol-sort-key': 12,
         'text-field': ['coalesce', ['get', 'name_and_type'], ['get', 'name'], ''],
         'text-font': ['Noto Sans Bold'],
-        'text-size': ['interpolate', ['linear'], ['zoom'], 11.4, 10, 15, 11.8],
+        'text-size': is3D
+          ? ['interpolate', ['linear'], ['zoom'], 11.4, 10.5, 15, 12.2]
+          : ['interpolate', ['linear'], ['zoom'], 11.4, 10, 15, 11.8],
+        'text-pitch-alignment': is3D ? 'viewport' : 'auto',
+        'text-rotation-alignment': is3D ? 'viewport' : 'auto',
         'text-max-angle': 30,
-        'text-padding': 10,
+        'text-max-width': is3D ? 11 : 10,
+        'text-padding': is3D ? 14 : 10,
       },
       paint: {
         'text-color': effectiveDark || isSatellite ? '#E2E8F0' : '#0F172A',
-        'text-halo-color': effectiveDark || isSatellite ? 'rgba(10, 16, 26, 0.94)' : 'rgba(255, 255, 255, 0.95)',
-        'text-halo-width': 2.2,
+        'text-halo-color': effectiveDark || isSatellite ? 'rgba(10, 16, 26, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+        'text-halo-width': is3D ? 2.6 : 2.2,
+        'text-halo-blur': 0.35,
       },
     },
     {
@@ -1298,6 +1470,73 @@ export function buildWinterStyle({
         'line-color': '#000000',
         'line-width': 16,
         'line-opacity': 0.005,
+      },
+    },
+    {
+      id: 'base-railway-labels',
+      type: 'symbol',
+      source: 'openmaptiles',
+      'source-layer': 'transportation_name',
+      minzoom: 11.2,
+      filter: ['all', ['in', ['get', 'class'], ['literal', ['rail', 'transit']]], ['has', 'name']],
+      layout: {
+        'symbol-placement': 'line',
+        'symbol-spacing': 300,
+        'symbol-sort-key': 11,
+        'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name'], ''],
+        'text-font': ['Noto Sans Bold'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 11.2, 10.5, 15, 12.5],
+        'text-pitch-alignment': is3D ? 'viewport' : 'auto',
+        'text-rotation-alignment': is3D ? 'viewport' : 'auto',
+        'text-max-angle': 30,
+        'text-padding': 10,
+      },
+      paint: {
+        'text-color': effectiveDark || isSatellite ? '#FDA4AF' : '#881337',
+        'text-halo-color': effectiveDark || isSatellite ? 'rgba(10, 16, 26, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+        'text-halo-width': 2.6,
+        'text-halo-blur': 0.35,
+      },
+    },
+    {
+      id: 'osm-rail-stations-circle',
+      type: 'circle',
+      source: 'openmaptiles',
+      'source-layer': 'poi',
+      minzoom: 11.2,
+      filter: railStationPoiFilter,
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 11.2, 4.6, 14.5, 6.8],
+        'circle-color': effectiveDark || isSatellite ? '#FB7185' : '#9F1239',
+        'circle-stroke-color': '#FFFFFF',
+        'circle-stroke-width': 2.2,
+        'circle-opacity': 0.96,
+      },
+    },
+    {
+      id: 'osm-rail-stations-label',
+      type: 'symbol',
+      source: 'openmaptiles',
+      'source-layer': 'poi',
+      minzoom: 11.4,
+      filter: ['all', railStationPoiFilter, ['has', 'name']],
+      layout: {
+        'symbol-sort-key': 10,
+        'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']],
+        'text-font': ['Noto Sans Bold'],
+        'text-size': ['interpolate', ['linear'], ['zoom'], 11.4, 10.5, 15, 12.8],
+        'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+        'text-radial-offset': 0.85,
+        'text-pitch-alignment': 'viewport',
+        'text-rotation-alignment': 'viewport',
+        'text-padding': 6,
+        'text-max-width': 10,
+      },
+      paint: {
+        'text-color': effectiveDark || isSatellite ? '#FFE4E6' : '#881337',
+        'text-halo-color': effectiveDark || isSatellite ? 'rgba(10, 16, 26, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+        'text-halo-width': 2.6,
+        'text-halo-blur': 0.35,
       },
     },
     {
@@ -1341,13 +1580,16 @@ export function buildWinterStyle({
         'text-size': ['interpolate', ['linear'], ['zoom'], 12.8, 9.5, 15.5, 11],
         'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
         'text-radial-offset': 0.7,
+        'text-pitch-alignment': 'viewport',
+        'text-rotation-alignment': 'viewport',
         'text-padding': 5,
         'text-max-width': 9,
       },
       paint: {
         'text-color': effectiveDark || isSatellite ? '#E2E8F0' : '#1E293B',
         'text-halo-color': palette.haloColor,
-        'text-halo-width': 1.8,
+        'text-halo-width': 2.2,
+        'text-halo-blur': 0.35,
       },
     },
     {
@@ -1448,13 +1690,16 @@ export function buildWinterStyle({
         'text-size': ['interpolate', ['linear'], ['zoom'], 6, 10.5, 11, 12.5],
         'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
         'text-radial-offset': 0.75,
+        'text-pitch-alignment': 'viewport',
+        'text-rotation-alignment': 'viewport',
         'text-padding': 6,
         'text-max-width': 10,
       },
       paint: {
         'text-color': effectiveDark || isSatellite ? '#F8FAFC' : '#0F172A',
         'text-halo-color': effectiveDark || isSatellite ? 'rgba(10, 16, 26, 0.94)' : 'rgba(255, 255, 255, 0.95)',
-        'text-halo-width': 2.1,
+        'text-halo-width': 2.2,
+        'text-halo-blur': 0.35,
       },
     },
   );
@@ -1476,7 +1721,7 @@ export function buildWinterStyle({
       ? {
           terrain: {
             source: 'terrain-dem',
-            exaggeration: 1.32,
+            exaggeration: 1.2,
           },
         }
       : {}),

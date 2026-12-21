@@ -55,9 +55,9 @@ export function resolveRenderConfig(
     return {
       profile,
       pixelRatio: Math.min(rawDpr, 1.5),
-      maxTileCacheSize: 80,
+      maxTileCacheSize: 90,
       maxTileCacheZoomLevels: 3,
-      terrainLod: [4.5, 2.0],
+      terrainLod: [4.2, 2.1],
       enable3DBuildings: false,
       fineContours: false,
     };
@@ -67,9 +67,9 @@ export function resolveRenderConfig(
     return {
       profile,
       pixelRatio: Math.min(rawDpr, 3.0),
-      maxTileCacheSize: 220,
+      maxTileCacheSize: 240,
       maxTileCacheZoomLevels: 5,
-      terrainLod: [3.0, 3.2],
+      terrainLod: [2.8, 3.2],
       enable3DBuildings: true,
       fineContours: true,
     };
@@ -79,9 +79,9 @@ export function resolveRenderConfig(
   return {
     profile: 'auto',
     pixelRatio: saveData ? Math.min(rawDpr, 1.5) : Math.min(rawDpr, isNativeOrMobile ? 2.25 : 2.0),
-    maxTileCacheSize: 140,
+    maxTileCacheSize: 160,
     maxTileCacheZoomLevels: 4,
-    terrainLod: [3.5, 2.5],
+    terrainLod: [3.2, 2.7],
     enable3DBuildings: !saveData,
     fineContours: true,
   };

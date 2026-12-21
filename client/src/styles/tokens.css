@@ -21,15 +21,15 @@
   color-scheme: light dark;
   --target-size: 48px;
   --hud-top-clearance: calc(4.75rem + max(0.5rem, env(safe-area-inset-top, 0px)));
-  --dock-clearance: calc(4.5rem + max(0.5rem, env(safe-area-inset-bottom, 0px)));
+  --dock-clearance: calc(5rem + max(0.75rem, env(safe-area-inset-bottom, 0px)));
 
   /* Daylight Glare Mode (Default) */
   --color-bg-canvas: #F4F5F7;
   --color-bg-surface: #E9ECF0;
   --color-bg-elevated: #FFFFFF;
   --color-ink-primary: #101418;
-  --color-ink-muted: #4A525C;
-  --color-border-whisper: oklch(0 0 0 / 0.10);
+  --color-ink-muted: #3F4752;
+  --color-border-whisper: oklch(0 0 0 / 0.13);
   --color-control-selected-bg: #101418;
   --color-control-selected-fg: #F4F6F9;
   --color-action-primary-bg: #1D5FA8;
@@ -112,6 +112,11 @@ a,
 .hud-glass {
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
+  box-shadow: 0 4px 16px oklch(0 0 0 / 0.10), inset 0 1px 0 oklch(1 0 0 / 0.45);
+}
+
+[data-theme="dark"] .hud-glass {
+  box-shadow: 0 4px 18px oklch(0 0 0 / 0.36), inset 0 1px 0 oklch(1 0 0 / 0.08);
 }
 
 [data-map-moving="true"] .hud-glass {
@@ -179,7 +184,7 @@ dialog::backdrop {
 @media (min-width: 768px) {
   :root {
     --hud-top-clearance: 4.85rem;
-    --dock-clearance: calc(4.5rem + max(0.75rem, env(safe-area-inset-bottom, 0px)));
+    --dock-clearance: calc(4.75rem + max(0.75rem, env(safe-area-inset-bottom, 0px)));
   }
 
   .maplibregl-ctrl-bottom-right {

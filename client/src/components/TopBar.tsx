@@ -177,6 +177,31 @@ export const TopBar = memo(function TopBar({
   const [locating, setLocating] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const el = headerRef.current;
+    if (!el) return;
+
+    const updateTopClearance = () => {
+      const bar = el.firstElementChild as HTMLElement | null;
+      const h = (bar ?? el).getBoundingClientRect().bottom;
+      if (h > 0) {
+        document.documentElement.style.setProperty('--hud-top-clearance', `${Math.ceil(h + 8)}px`);
+      }
+    };
+
+    updateTopClearance();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateTopClearance) : null;
+    ro?.observe(el);
+    window.visualViewport?.addEventListener('resize', updateTopClearance);
+
+    return () => {
+      ro?.disconnect();
+      window.visualViewport?.removeEventListener('resize', updateTopClearance);
+    };
+  }, []);
 
   useEffect(() => {
     if (searchOpenExternal && searchOpenExternal > 0) {
@@ -289,7 +314,10 @@ export const TopBar = memo(function TopBar({
   }, [profile]);
 
   return (
-    <header className="pointer-events-none fixed inset-x-0 top-0 z-30 flex flex-col gap-1.5 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3">
+    <header
+      ref={headerRef}
+      className="pointer-events-none fixed inset-x-0 top-0 z-30 flex flex-col gap-1.5 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3"
+    >
       <div className="hud-glass pointer-events-auto flex w-full items-center justify-between gap-1 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 px-1 py-1 shadow-md md:pointer-events-none md:border-none md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none">
         {/* Top-Left Pill: Active Mountain + Global Search Trigger */}
         <div className="hud-glass pointer-events-auto relative flex min-w-0 flex-1 items-center gap-0.5 md:flex-initial md:gap-1 md:rounded-2xl md:border md:border-[var(--color-border-whisper)] md:bg-[var(--color-bg-elevated)]/92 md:p-1 md:shadow-md">
@@ -306,7 +334,7 @@ export const TopBar = memo(function TopBar({
             <MapPin className="hidden h-4 w-4 shrink-0 text-[var(--color-ink-muted)] sm:block" />
             <span
               title={activeMountain.name}
-              className="min-w-0 flex-1 break-words font-[var(--font-display)] text-[13px] font-bold leading-[1.1] text-[var(--color-ink-primary)] min-[400px]:text-[15px] md:flex-initial md:whitespace-nowrap md:text-[17px]"
+              className="min-w-0 flex-1 truncate whitespace-nowrap font-[var(--font-display)] text-[14px] font-bold leading-[1.15] text-[var(--color-ink-primary)] min-[400px]:text-[15px] md:flex-initial md:text-[17px]"
             >
               {activeMountain.name}
             </span>

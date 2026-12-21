@@ -1,6 +1,6 @@
 export type PisteDifficulty = 'green' | 'blue' | 'red' | 'black' | 'double_black' | 'yellow';
 
-export type LiftType = 'gondola' | 'funicular' | 'cable_car' | 'chairlift' | 't_bar' | 'magic_carpet';
+export type LiftType = 'gondola' | 'funicular' | 'cog_rail' | 'cable_car' | 'chairlift' | 't_bar' | 'magic_carpet';
 
 export type OpsStatus = 'open' | 'wind_hold' | 'closed' | 'grooming';
 

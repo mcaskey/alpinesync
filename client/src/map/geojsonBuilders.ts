@@ -239,6 +239,7 @@ function getPylonTickHalfMeters(liftType: LiftType): number {
   switch (liftType) {
     case 'cable_car':
     case 'funicular':
+    case 'cog_rail':
     case 'gondola':
       return 23;
     case 'chairlift':

@@ -134,7 +134,7 @@ describe('renderProfile', () => {
 
     const ultra = resolveRenderConfig('ultra', { devicePixelRatio: 3 });
     expect(ultra.pixelRatio).toBe(3);
-    expect(ultra.maxTileCacheSize).toBe(220);
+    expect(ultra.maxTileCacheSize).toBe(240);
 
     const battery = resolveRenderConfig('battery', { devicePixelRatio: 3 });
     expect(battery.pixelRatio).toBe(1.5);

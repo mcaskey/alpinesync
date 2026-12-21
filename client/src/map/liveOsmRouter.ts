@@ -187,7 +187,9 @@ function mapOsmDifficulty(props: Record<string, any>): PisteDifficulty {
 }
 
 function mapOsmLiftType(props: Record<string, any>): LiftType {
-  const raw = String(props.liftType ?? props.aerialway ?? props.type ?? '').toLowerCase();
+  const raw = String(
+    props.liftType ?? props.aerialway ?? props.subclass ?? props.class ?? props.type ?? '',
+  ).toLowerCase();
   switch (raw) {
     case 'gondola':
       return 'gondola';
@@ -195,6 +197,13 @@ function mapOsmLiftType(props: Record<string, any>): LiftType {
       return 'cable_car';
     case 'funicular':
       return 'funicular';
+    case 'cog_rail':
+    case 'narrow_gauge':
+    case 'rail':
+    case 'railway':
+    case 'light_rail':
+    case 'tram':
+      return 'cog_rail';
     case 't-bar':
     case 't_bar':
     case 'j-bar':
@@ -239,11 +248,13 @@ function estimateDurationSec(
 ): number {
   if (kind === 'lift') {
     const speedMs =
-      liftType === 'gondola' || liftType === 'cable_car' || liftType === 'funicular'
-        ? 6.0
-        : liftType === 't_bar' || liftType === 'magic_carpet'
-          ? 2.8
-          : 4.5;
+      liftType === 'cog_rail'
+        ? 7.5
+        : liftType === 'gondola' || liftType === 'cable_car' || liftType === 'funicular'
+          ? 6.0
+          : liftType === 't_bar' || liftType === 'magic_carpet'
+            ? 2.8
+            : 4.5;
     return Math.max(45, Math.round(lengthM / speedMs) + 30);
   }
   const skiSpeedMs =
@@ -404,6 +415,8 @@ export function buildLiveOsmGraph(
           if (
             liftType === 'gondola' ||
             liftType === 'cable_car' ||
+            liftType === 'cog_rail' ||
+            liftType === 'funicular' ||
             props.oneway === 'no'
           ) {
             bidirectional = true;

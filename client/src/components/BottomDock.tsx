@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import { Compass, Map as MapIcon, Mountain, Users } from 'lucide-react';
 
 export type NavTab = 'map' | 'route' | 'group' | 'mountain';
@@ -17,8 +17,34 @@ const TABS: Array<{ id: NavTab; label: string; Icon: typeof MapIcon }> = [
 ];
 
 export const BottomDock = memo(function BottomDock({ activeTab, onSelectTab, unreadGroupCount }: BottomDockProps) {
+  const navRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const el = navRef.current;
+    if (!el) return;
+
+    const updateClearance = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) {
+        document.documentElement.style.setProperty('--dock-clearance', `${Math.ceil(h + 10)}px`);
+      }
+    };
+
+    updateClearance();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateClearance) : null;
+    ro?.observe(el);
+    window.visualViewport?.addEventListener('resize', updateClearance);
+
+    return () => {
+      ro?.disconnect();
+      window.visualViewport?.removeEventListener('resize', updateClearance);
+    };
+  }, []);
+
   return (
     <nav
+      ref={navRef}
       aria-label="Primary navigation"
       className="pointer-events-none fixed inset-x-0 bottom-0 z-30 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:pb-3"
     >

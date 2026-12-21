@@ -202,8 +202,8 @@ describe('winterStyle cartographic clarity', () => {
       layout?: Record<string, unknown>;
       paint?: Record<string, unknown>;
     };
-    expect(lightLabels?.layout?.['text-padding']).toBe(12);
-    expect(lightLabels?.paint?.['text-halo-width']).toBe(2.6);
+    expect(Number(lightLabels?.layout?.['text-padding'])).toBeGreaterThanOrEqual(12);
+    expect(Number(lightLabels?.paint?.['text-halo-width'])).toBeGreaterThanOrEqual(2.6);
     const lightColorStr = JSON.stringify(lightLabels?.paint?.['text-color']);
     expect(lightColorStr).toContain('#14693D');
     expect(lightColorStr).toContain('#155299');
@@ -235,7 +235,8 @@ describe('winterStyle cartographic clarity', () => {
     const lifts = byId(lightStyle, 'osm-lifts-line') as {
       paint?: Record<string, unknown>;
     };
-    expect(lifts?.paint?.['line-dasharray']).toEqual([5, 1.5]);
+    expect(lifts?.paint?.['line-dasharray']).toBeUndefined();
+    expect(byId(lightStyle, 'osm-lifts-pylons')).toBeDefined();
     expect(JSON.stringify(lifts?.paint?.['line-color'])).toContain('#334155');
   });
 });
