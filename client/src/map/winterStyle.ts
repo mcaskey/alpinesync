@@ -1522,11 +1522,11 @@ export function buildWinterStyle({
       filter: ['all', railStationPoiFilter, ['has', 'name']],
       layout: {
         'symbol-sort-key': 10,
-        'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']],
+        'text-field': ['coalesce', ['get', 'name'], ['get', 'name:en']],
         'text-font': ['Noto Sans Bold'],
         'text-size': ['interpolate', ['linear'], ['zoom'], 11.4, 10.5, 15, 12.8],
         'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
-        'text-radial-offset': 0.85,
+        'text-radial-offset': 1.0,
         'text-pitch-alignment': 'viewport',
         'text-rotation-alignment': 'viewport',
         'text-padding': 6,

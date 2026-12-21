@@ -334,7 +334,7 @@ export const TopBar = memo(function TopBar({
             <MapPin className="hidden h-4 w-4 shrink-0 text-[var(--color-ink-muted)] sm:block" />
             <span
               title={activeMountain.name}
-              className="min-w-0 flex-1 truncate whitespace-nowrap font-[var(--font-display)] text-[14px] font-bold leading-[1.15] text-[var(--color-ink-primary)] min-[400px]:text-[15px] md:flex-initial md:text-[17px]"
+              className="font-display min-w-0 flex-1 truncate whitespace-nowrap text-[15px] font-bold leading-none text-[var(--color-ink-primary)] min-[375px]:text-[16px] md:flex-initial md:text-[18px]"
             >
               {activeMountain.name}
             </span>
@@ -351,7 +351,7 @@ export const TopBar = memo(function TopBar({
               setLayersOpen(false);
             }}
             aria-label="Open global mountain search"
-            className={`hud-press flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl md:min-h-[46px] md:min-w-[46px] ${
+            className={`hud-press hidden sm:flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl md:min-h-[46px] md:min-w-[46px] ${
               searchOpen
                 ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
                 : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
@@ -407,7 +407,7 @@ export const TopBar = memo(function TopBar({
             <ShieldAlert
               className={`h-3.5 w-3.5 shrink-0 ${emergencyActive ? 'text-white' : 'text-[#B91C1C]'}`}
             />
-            <span className="hidden min-[360px]:inline">SOS</span>
+            <span className="hidden min-[390px]:inline">SOS</span>
           </button>
 
           {profile ? (

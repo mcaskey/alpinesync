@@ -324,7 +324,12 @@ function buildOsmInspectFeature(
   }
 
   const rawName = String(
-    props['name:en'] ?? props.name ?? props.name_and_type ?? props.ref ?? '',
+    (isRailStation
+      ? (props.name ?? props['name:en'])
+      : (props['name:en'] ?? props.name)) ??
+      props.name_and_type ??
+      props.ref ??
+      '',
   ).trim();
   const railwayLiftType = isRailwayLine
     ? String(props.subclass ?? '').toLowerCase() === 'funicular'
@@ -2206,7 +2211,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
             if (String(p.class ?? '') !== 'railway') continue;
             const subclass = String(p.subclass ?? '').toLowerCase();
             if (!['station', 'halt', 'tram_stop', 'funicular'].includes(subclass)) continue;
-            const name = String(p['name:en'] ?? p.name ?? '').trim();
+            const name = String(p.name ?? p['name:en'] ?? '').trim();
             if (!name) continue;
             const [lng, lat] = rawPoi.geometry.coordinates;
             if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;

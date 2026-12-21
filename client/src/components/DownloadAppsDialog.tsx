@@ -167,8 +167,8 @@ export function DownloadAppsDialog({
                 AlpineSync Mobile Apps
               </h2>
               <p className="mt-1 text-xs text-[var(--color-ink-muted)]">
-                {detectedOs === 'android' && 'Android detected on this device · v2.2.0'}
-                {detectedOs === 'ios' && 'iPhone or iPad detected on this device · v2.2.0'}
+                {detectedOs === 'android' && 'Android detected on this device · v2.2.1'}
+                {detectedOs === 'ios' && 'iPhone or iPad detected on this device · v2.2.1'}
                 {detectedOs === 'desktop' &&
                   'Gemini 4 Live voice, Powder & Avalanche 30–45°+ layers, and offline packs'}
               </p>
