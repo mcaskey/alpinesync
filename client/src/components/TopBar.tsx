@@ -316,7 +316,7 @@ export const TopBar = memo(function TopBar({
   return (
     <header
       ref={headerRef}
-      className="pointer-events-none fixed inset-x-0 top-0 z-30 flex flex-col gap-1.5 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3"
+      className="pointer-events-none fixed inset-x-0 top-0 z-30 flex flex-col gap-1.5 px-1.5 pt-[max(0.5rem,env(safe-area-inset-top))] min-[375px]:px-2 md:px-4 md:pt-3"
     >
       <div className="hud-glass pointer-events-auto flex w-full items-center justify-between gap-1 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/92 px-1 py-1 shadow-md md:pointer-events-none md:border-none md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none">
         {/* Top-Left Pill: Active Mountain + Global Search Trigger */}
@@ -329,12 +329,12 @@ export const TopBar = memo(function TopBar({
             }}
             aria-label="Search global mountains and ski areas"
             aria-expanded={searchOpen}
-            className="hud-press flex min-h-[44px] min-w-0 flex-1 items-center gap-1.5 rounded-xl px-2 text-left hover:bg-[var(--color-bg-surface)] md:min-h-[46px] md:flex-initial md:px-2.5"
+            className="hud-press flex min-h-[44px] min-w-0 flex-1 items-center gap-1 rounded-xl px-1.5 text-left hover:bg-[var(--color-bg-surface)] min-[375px]:gap-1.5 min-[375px]:px-2 md:min-h-[46px] md:flex-initial md:px-2.5"
           >
             <MapPin className="hidden h-4 w-4 shrink-0 text-[var(--color-ink-muted)] sm:block" />
             <span
               title={activeMountain.name}
-              className="font-display min-w-0 flex-1 truncate whitespace-nowrap text-[15px] font-bold leading-none text-[var(--color-ink-primary)] min-[375px]:text-[16px] md:flex-initial md:text-[18px]"
+              className="font-display min-w-0 flex-1 truncate whitespace-nowrap text-[13px] font-bold leading-none text-[var(--color-ink-primary)] min-[375px]:text-[16px] md:flex-initial md:text-[18px]"
             >
               {activeMountain.name}
             </span>

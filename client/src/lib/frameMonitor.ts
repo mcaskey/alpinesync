@@ -1,5 +1,39 @@
 import type { RenderQualityProfile } from './renderProfile';
 
+export interface RenderEngineTelemetry {
+  engine: string;
+  gpuRenderer: string;
+  workerCount: number;
+  pixelRatio: number;
+  fps: number;
+  refreshHz: 60 | 90 | 120;
+}
+
+/**
+ * Extracts the unmasked WebGL2 GPU renderer string when available, falling back cleanly.
+ */
+export function detectWebGL2Renderer(
+  gl: WebGL2RenderingContext | WebGLRenderingContext | null | undefined,
+): string {
+  if (!gl) return 'WebGL2 Hardware';
+  try {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    if (ext) {
+      const unmasked = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+      if (typeof unmasked === 'string' && unmasked.trim()) {
+        return unmasked.trim().replace(/^ANGLE \((.*)\)$/, '$1');
+      }
+    }
+    const renderer = gl.getParameter(gl.RENDERER);
+    if (typeof renderer === 'string' && renderer.trim()) {
+      return renderer.trim();
+    }
+  } catch {
+    // Ignore WebGL parameter probe errors
+  }
+  return 'WebGL2 Hardware';
+}
+
 export interface FrameSmoothnessOptions {
   profile: RenderQualityProfile;
   basePixelRatio: number;
@@ -51,6 +85,8 @@ export class FrameSmoothnessMonitor {
   private lastTs: number | null = null;
   private slowStreak = 0;
   private fastStreak = 0;
+  private emaDeltaMs = 16.67;
+  private minFastDeltaMs = 16.67;
 
   constructor(options: FrameSmoothnessOptions) {
     this.profile = options.profile;
@@ -79,6 +115,17 @@ export class FrameSmoothnessMonitor {
 
   public getCurrentPixelRatio(): number {
     return this.currentPixelRatio;
+  }
+
+  public getFps(): number {
+    if (!Number.isFinite(this.emaDeltaMs) || this.emaDeltaMs <= 0) return 60;
+    return Math.max(1, Math.min(240, Math.round(1000 / this.emaDeltaMs)));
+  }
+
+  public getEstimatedRefreshHz(): 60 | 90 | 120 {
+    if (this.minFastDeltaMs <= 9.6) return 120;
+    if (this.minFastDeltaMs <= 12.6) return 90;
+    return 60;
   }
 
   public start(): void {
@@ -121,6 +168,11 @@ export class FrameSmoothnessMonitor {
       this.slowStreak = 0;
       this.fastStreak = 0;
       return;
+    }
+
+    this.emaDeltaMs = this.emaDeltaMs * 0.8 + deltaMs * 0.2;
+    if (deltaMs >= 4 && deltaMs < this.minFastDeltaMs) {
+      this.minFastDeltaMs = this.minFastDeltaMs * 0.7 + deltaMs * 0.3;
     }
 
     if (deltaMs > this.slowFrameMs) {

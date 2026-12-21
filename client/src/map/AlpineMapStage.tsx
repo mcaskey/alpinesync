@@ -1,9 +1,9 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
 import type { GeoJSONSource, Map as MapLibreMap, Marker } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { AlpineMapStageProps } from '@alpinesync/core';
-import { buildWinterStyle, type BasemapMode } from './winterStyle';
+import { buildHillshadePaint, buildWinterStyle, type BasemapMode } from './winterStyle';
 import { computeSolarPosition } from './solarPosition';
 import {
   normalizeHeadingDeg,
@@ -22,7 +22,11 @@ import {
   resolveRenderConfig,
   type RenderQualityProfile,
 } from '../lib/renderProfile';
-import { FrameSmoothnessMonitor } from '../lib/frameMonitor';
+import {
+  FrameSmoothnessMonitor,
+  detectWebGL2Renderer,
+  type RenderEngineTelemetry,
+} from '../lib/frameMonitor';
 import { attachAlpineGestures } from './gestureEngine';
 import type { TrackCrumbRow } from '../lib/socialService';
 import {
@@ -106,6 +110,7 @@ export interface ExtendedAlpineMapStageProps extends AlpineMapStageProps {
       elevationM?: number;
     }>,
   ) => void;
+  onEngineInfoChange?: (info: RenderEngineTelemetry) => void;
 }
 import {
   buildActiveRouteGeoJson,
@@ -140,19 +145,37 @@ function isWebGLSupported(): boolean {
     return false;
   }
   try {
-    const maybeSupported = (maplibregl as unknown as { supported?: () => boolean }).supported;
-    if (typeof maybeSupported === 'function' && !maybeSupported()) {
-      return false;
-    }
     const canvas = document.createElement('canvas');
-    const gl =
-      canvas.getContext('webgl2', { failIfMajorPerformanceCaveat: false }) ||
-      canvas.getContext('webgl', { failIfMajorPerformanceCaveat: false }) ||
-      canvas.getContext('experimental-webgl');
-    return Boolean(gl);
+    const gl2 = canvas.getContext('webgl2', { failIfMajorPerformanceCaveat: false });
+    return Boolean(gl2);
   } catch {
     return false;
   }
+}
+
+let engineBootstrapped = false;
+function bootstrapMapLibreV6Engine(): number {
+  const hw =
+    typeof navigator !== 'undefined' && Number.isFinite(navigator.hardwareConcurrency)
+      ? navigator.hardwareConcurrency
+      : 4;
+  const optimalWorkers = Math.min(6, Math.max(2, Math.floor(hw / 2)));
+  if (engineBootstrapped) return optimalWorkers;
+  engineBootstrapped = true;
+  try {
+    if (typeof maplibregl.setWorkerCount === 'function') {
+      maplibregl.setWorkerCount(optimalWorkers);
+    }
+    if (typeof maplibregl.setMaxParallelImageRequests === 'function') {
+      maplibregl.setMaxParallelImageRequests(24);
+    }
+    if (typeof maplibregl.prewarm === 'function') {
+      maplibregl.prewarm();
+    }
+  } catch {
+    // Safe fallback if worker prewarm is unavailable in test environment
+  }
+  return optimalWorkers;
 }
 
 interface ManagedMarker {
@@ -475,6 +498,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     onViewportNetworkChange,
     onViewportPeaksChange,
     onViewportRailStationsChange,
+    onEngineInfoChange,
     onMapReady,
   } = props;
 
@@ -514,6 +538,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
   const markersRef = useRef<ManagedMarker[]>([]);
   const markerPoolRef = useRef<Map<string, ManagedMarker>>(new Map());
   const declutterRafRef = useRef<number | null>(null);
+  const lastDeclutterAtRef = useRef<number>(0);
   const styleReadyRef = useRef(false);
   const lastResortIdRef = useRef<string>(graph.summary.id);
   const lastStyleSigRef = useRef<string>('');
@@ -532,6 +557,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
   const onViewportNetworkChangeRef = useRef(onViewportNetworkChange);
   const onViewportPeaksChangeRef = useRef(onViewportPeaksChange);
   const onViewportRailStationsChangeRef = useRef(onViewportRailStationsChange);
+  const onEngineInfoChangeRef = useRef(onEngineInfoChange);
   const onMapReadyRef = useRef(onMapReady);
   const onMapBearingChangeRef = useRef(onMapBearingChange);
   const onLongPressMapLocationRef = useRef(onLongPressMapLocation);
@@ -567,6 +593,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
   onViewportNetworkChangeRef.current = onViewportNetworkChange;
   onViewportPeaksChangeRef.current = onViewportPeaksChange;
   onViewportRailStationsChangeRef.current = onViewportRailStationsChange;
+  onEngineInfoChangeRef.current = onEngineInfoChange;
   onMapReadyRef.current = onMapReady;
   onMapBearingChangeRef.current = onMapBearingChange;
   onLongPressMapLocationRef.current = onLongPressMapLocation;
@@ -819,6 +846,22 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
       }
     } else if (map.getLayer('base-buildings-3d')) {
       map.setLayoutProperty('base-buildings-3d', 'visibility', 'none');
+    }
+
+    // Imperatively align 3D/2D label billboard mode & contour contrast without rebuilding style
+    const mode3D = is3DRef.current;
+    for (const labelLayer of ['osm-runs-labels', 'osm-lifts-labels', 'base-railway-labels']) {
+      if (!map.getLayer(labelLayer)) continue;
+      map.setLayoutProperty(labelLayer, 'text-pitch-alignment', mode3D ? 'viewport' : 'auto');
+      map.setLayoutProperty(labelLayer, 'text-rotation-alignment', mode3D ? 'viewport' : 'auto');
+      map.setLayoutProperty(labelLayer, 'symbol-spacing', mode3D ? 320 : 260);
+      map.setLayoutProperty(labelLayer, 'text-padding', mode3D ? 14 : 11);
+    }
+    if (map.getLayer('topo-contours-minor')) {
+      map.setPaintProperty('topo-contours-minor', 'line-opacity', mode3D ? 0.52 : 0.72);
+    }
+    if (map.getLayer('topo-contours-major')) {
+      map.setPaintProperty('topo-contours-major', 'line-opacity', mode3D ? 0.68 : 0.85);
     }
   };
 
@@ -1873,30 +1916,30 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     }
   };
 
-  let lastDeclutterAt = 0;
   const scheduleDeclutter = (force = false) => {
     const map = mapRef.current;
     if (!force && map?.isMoving()) {
       const now = performance.now();
-      if (now - lastDeclutterAt < 95) {
+      if (now - lastDeclutterAtRef.current < 95) {
         return;
       }
-      lastDeclutterAt = now;
+      lastDeclutterAtRef.current = now;
     }
     if (declutterRafRef.current !== null) {
       cancelAnimationFrame(declutterRafRef.current);
     }
     declutterRafRef.current = requestAnimationFrame(() => {
       declutterRafRef.current = null;
-      lastDeclutterAt = performance.now();
+      lastDeclutterAtRef.current = performance.now();
       declutterMarkers();
     });
   };
 
-  // Initialize MapLibre GL JS v5 instance with 3D DEM Terrain & Up-Mountain Framing
+  // Initialize MapLibre GL JS v6 (WebGL2) instance with 3D DEM Terrain & Up-Mountain Framing
   useEffect(() => {
     if (webglFailed || !containerRef.current) return;
 
+    const workerCount = bootstrapMapLibreV6Engine();
     let map: MapLibreMap;
     try {
       const cfg = renderConfigRef.current;
@@ -1931,6 +1974,11 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
         touchPitch: true,
         refreshExpiredTiles: false,
         attributionControl: false,
+        canvasContextAttributes: {
+          antialias: true,
+          powerPreference: 'high-performance',
+          failIfMajorPerformanceCaveat: false,
+        },
       });
     } catch {
       setWebglFailed(true);
@@ -2061,6 +2109,15 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
       attachOverlayLayers(map);
       scheduleDeclutter();
       syncBearing(true);
+      const gl = (map.painter as { context?: { gl?: WebGL2RenderingContext } } | undefined)?.context?.gl;
+      onEngineInfoChangeRef.current?.({
+        engine: 'MapLibre GL JS v6 · WebGL2',
+        gpuRenderer: detectWebGL2Renderer(gl),
+        workerCount,
+        pixelRatio: renderConfigRef.current.pixelRatio,
+        fps: frameMonitor.getFps(),
+        refreshHz: frameMonitor.getEstimatedRefreshHz(),
+      });
       onMapReadyRef.current?.();
     });
 
@@ -2569,31 +2626,43 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
 
     const isSatellite = basemapMode === 'satellite';
     const effectiveDark = basemapMode === 'night' || (basemapMode !== 'satellite' && theme === 'dark');
+    const solar =
+      typeof sunHourLocal === 'number'
+        ? computeSolarPosition(graph.summary.center[1], graph.summary.center[0], sunHourLocal)
+        : null;
+    const paint = buildHillshadePaint({ isSatellite, effectiveDark, solar });
 
-    if (typeof sunHourLocal === 'number') {
-      const solar = computeSolarPosition(
-        graph.summary.center[1],
-        graph.summary.center[0],
-        sunHourLocal,
-      );
-      map.setPaintProperty(
-        'alpine-terrain-hillshade',
-        'hillshade-illumination-direction',
-        solar.hillshadeDirectionDeg,
-      );
-      map.setPaintProperty(
-        'alpine-terrain-hillshade',
-        'hillshade-exaggeration',
-        isSatellite ? Number((solar.hillshadeExaggeration * 0.5).toFixed(2)) : solar.hillshadeExaggeration,
-      );
-    } else {
-      map.setPaintProperty('alpine-terrain-hillshade', 'hillshade-illumination-direction', 315);
-      map.setPaintProperty(
-        'alpine-terrain-hillshade',
-        'hillshade-exaggeration',
-        isSatellite ? 0.24 : effectiveDark ? 0.48 : 0.58,
-      );
-    }
+    map.setPaintProperty('alpine-terrain-hillshade', 'hillshade-method', paint['hillshade-method']);
+    map.setPaintProperty(
+      'alpine-terrain-hillshade',
+      'hillshade-illumination-direction',
+      paint['hillshade-illumination-direction'],
+    );
+    map.setPaintProperty(
+      'alpine-terrain-hillshade',
+      'hillshade-illumination-altitude',
+      paint['hillshade-illumination-altitude'],
+    );
+    map.setPaintProperty(
+      'alpine-terrain-hillshade',
+      'hillshade-shadow-color',
+      paint['hillshade-shadow-color'],
+    );
+    map.setPaintProperty(
+      'alpine-terrain-hillshade',
+      'hillshade-highlight-color',
+      paint['hillshade-highlight-color'],
+    );
+    map.setPaintProperty(
+      'alpine-terrain-hillshade',
+      'hillshade-accent-color',
+      paint['hillshade-accent-color'],
+    );
+    map.setPaintProperty(
+      'alpine-terrain-hillshade',
+      'hillshade-exaggeration',
+      paint['hillshade-exaggeration'],
+    );
   }, [sunHourLocal, graph, basemapMode, theme]);
 
   const pendingResortJumpRef = useRef(false);

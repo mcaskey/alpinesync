@@ -1,5 +1,6 @@
-import maplibregl from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
 import type {
+  HillshadeLayerSpecification,
   LayerSpecification,
   SkySpecification,
   SourceSpecification,
@@ -13,9 +14,82 @@ import {
   createCachedPmtilesSource,
 } from '../lib/lazyTileCache';
 import type { OfflineMountainPack } from '../lib/offlinePackService';
-import { computeSolarPosition } from './solarPosition';
+import { computeSolarPosition, type SolarPosition } from './solarPosition';
 
 export type BasemapMode = 'topo' | 'satellite' | 'night';
+
+export function buildHillshadePaint(options: {
+  isSatellite: boolean;
+  effectiveDark: boolean;
+  solar: SolarPosition | null;
+}): NonNullable<HillshadeLayerSpecification['paint']> {
+  const { isSatellite, effectiveDark, solar } = options;
+  const palette = effectiveDark ? DARK_ALPINE : LIGHT_ALPINE;
+
+  if (solar) {
+    return {
+      'hillshade-method': 'combined',
+      'hillshade-illumination-direction': [solar.hillshadeDirectionDeg],
+      'hillshade-illumination-altitude': [Math.max(8, Math.min(75, Math.round(solar.altitudeDeg)))],
+      'hillshade-illumination-anchor': 'map',
+      'hillshade-exaggeration': isSatellite
+        ? Number((solar.hillshadeExaggeration * 0.5).toFixed(2))
+        : solar.hillshadeExaggeration,
+      'hillshade-shadow-color': [palette.hillshadeShadow],
+      'hillshade-highlight-color': [palette.hillshadeHighlight],
+      'hillshade-accent-color': palette.hillshadeAccent,
+    };
+  }
+
+  return {
+    'hillshade-method': 'multidirectional',
+    'hillshade-illumination-anchor': 'map',
+    'hillshade-illumination-direction': [270, 315, 0, 45],
+    'hillshade-illumination-altitude': [30, 35, 30, 35],
+    'hillshade-exaggeration': isSatellite ? 0.28 : effectiveDark ? 0.54 : 0.62,
+    'hillshade-highlight-color': isSatellite
+      ? [
+          'rgba(255,255,255,0.22)',
+          'rgba(255,255,255,0.30)',
+          'rgba(240,248,255,0.20)',
+          'rgba(255,250,240,0.20)',
+        ]
+      : effectiveDark
+        ? [
+            'rgba(78,108,144,0.34)',
+            'rgba(104,142,188,0.46)',
+            'rgba(64,92,126,0.32)',
+            'rgba(72,102,138,0.30)',
+          ]
+        : [
+            'rgba(255,252,244,0.68)',
+            'rgba(255,255,255,0.88)',
+            'rgba(244,250,255,0.62)',
+            'rgba(255,250,242,0.58)',
+          ],
+    'hillshade-shadow-color': isSatellite
+      ? [
+          'rgba(8,14,24,0.28)',
+          'rgba(6,12,22,0.34)',
+          'rgba(10,16,28,0.24)',
+          'rgba(8,14,24,0.26)',
+        ]
+      : effectiveDark
+        ? [
+            'rgba(3,7,16,0.58)',
+            'rgba(2,6,14,0.66)',
+            'rgba(4,9,20,0.52)',
+            'rgba(3,8,18,0.54)',
+          ]
+        : [
+            'rgba(58,86,124,0.42)',
+            'rgba(44,72,110,0.54)',
+            'rgba(66,94,132,0.38)',
+            'rgba(54,82,118,0.40)',
+          ],
+    'hillshade-accent-color': palette.hillshadeAccent,
+  };
+}
 
 export interface WinterStyleOptions {
   theme: 'light' | 'dark';
@@ -725,27 +799,55 @@ export function buildWinterStyle({
       ? computeSolarPosition(mountainLatLng[0], mountainLatLng[1], sunHourLocal)
       : null;
 
-  // 3. Sculpted 3D Alpine Snowpack Hillshade
+  // 2b. GPU Hypsometric Snow-Line Color Relief (zero extra tile fetches; driven by hillshade-dem)
+  if (!isSatellite) {
+    layers.push({
+      id: 'alpine-elevation-relief',
+      type: 'color-relief',
+      source: 'hillshade-dem',
+      paint: {
+        'color-relief-opacity': effectiveDark ? 0.24 : 0.25,
+        'color-relief-color': effectiveDark
+          ? [
+              'interpolate',
+              ['linear'],
+              ['elevation'],
+              500,
+              '#0E1A22',
+              1400,
+              '#132333',
+              2100,
+              '#1A2D42',
+              2900,
+              '#243A54',
+              3800,
+              '#324E6E',
+            ]
+          : [
+              'interpolate',
+              ['linear'],
+              ['elevation'],
+              500,
+              '#D4E4D8',
+              1400,
+              '#DFEAE8',
+              2000,
+              '#EBF2F8',
+              2800,
+              '#F5F9FD',
+              3800,
+              '#FFFFFF',
+            ],
+      },
+    });
+  }
+
+  // 3. Sculpted 3D Alpine Snowpack Multidirectional / Combined Solar Hillshade
   layers.push({
     id: 'alpine-terrain-hillshade',
     type: 'hillshade',
     source: 'hillshade-dem',
-    paint: {
-      'hillshade-illumination-direction': solar ? solar.hillshadeDirectionDeg : 315,
-      'hillshade-illumination-anchor': 'map',
-      'hillshade-exaggeration': solar
-        ? isSatellite
-          ? Number((solar.hillshadeExaggeration * 0.5).toFixed(2))
-          : solar.hillshadeExaggeration
-        : isSatellite
-          ? 0.24
-          : effectiveDark
-            ? 0.48
-            : 0.58,
-      'hillshade-shadow-color': palette.hillshadeShadow,
-      'hillshade-highlight-color': palette.hillshadeHighlight,
-      'hillshade-accent-color': palette.hillshadeAccent,
-    },
+    paint: buildHillshadePaint({ isSatellite, effectiveDark, solar }),
   });
 
   // 3b. Avalanche Slope-Angle (27 deg - 45+ deg) DEM Shader right above hillshade/satellite and below runs/lifts

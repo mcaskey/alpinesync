@@ -54,6 +54,7 @@ import {
 } from '../lib/lazyTileCache';
 import type { AlpinePeakInfo, OfflineMountainPackMeta } from '../lib/offlinePackService';
 import type { RenderQualityProfile } from '../lib/renderProfile';
+import type { RenderEngineTelemetry } from '../lib/frameMonitor';
 import type { SheetSize } from '../lib/sheetDetents';
 import { ExpandableSheet } from './ExpandableSheet';
 import {
@@ -139,6 +140,7 @@ interface MountainDrawerProps {
   canSaveOfflinePack?: boolean;
   savingOfflinePack?: boolean;
   renderProfile?: RenderQualityProfile;
+  engineInfo?: RenderEngineTelemetry | null;
   sheetSize?: SheetSize;
   autoSafetyArmedCount?: number;
   crashDetectionEnabled?: boolean;
@@ -184,6 +186,7 @@ export function MountainDrawer({
   canSaveOfflinePack = false,
   savingOfflinePack = false,
   renderProfile = 'auto',
+  engineInfo = null,
   sheetSize = 'default',
   autoSafetyArmedCount = 5,
   crashDetectionEnabled = true,
@@ -1801,6 +1804,15 @@ export function MountainDrawer({
                 <div className="text-[11px] text-[var(--color-ink-muted)]">
                   Tune 3D buildings, fine contours &amp; GPU resolution
                 </div>
+                {engineInfo && (
+                  <div
+                    data-testid="render-engine-readout"
+                    className="tabular-nums mt-0.5 truncate text-[10px] font-semibold text-[var(--color-ink-muted)]"
+                  >
+                    {engineInfo.engine} · {engineInfo.workerCount}W · {engineInfo.refreshHz}Hz ·{' '}
+                    {engineInfo.gpuRenderer}
+                  </div>
+                )}
               </div>
             </div>
             <div

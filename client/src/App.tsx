@@ -84,6 +84,7 @@ import {
   saveRenderProfile,
   type RenderQualityProfile,
 } from './lib/renderProfile';
+import type { RenderEngineTelemetry } from './lib/frameMonitor';
 import { computeSheetMapPadding, type SheetSize } from './lib/sheetDetents';
 import { getSupabase, hasLikelyAuthSession } from './lib/supabase';
 import { sendMessage } from './lib/socialService';
@@ -260,6 +261,7 @@ function MainExperience() {
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
   );
   const [renderProfile, setRenderProfile] = useState<RenderQualityProfile>(() => loadRenderProfile());
+  const [engineInfo, setEngineInfo] = useState<RenderEngineTelemetry | null>(null);
   const [isAppActive, setIsAppActive] = useState(true);
   const [networkState, setNetworkState] = useState<NativeNetworkState>({
     connected: true,
@@ -2118,6 +2120,7 @@ function MainExperience() {
           onViewportNetworkChange={handleViewportNetworkChange}
           onViewportPeaksChange={setViewportPeaks}
           onViewportRailStationsChange={setViewportRailStations}
+          onEngineInfoChange={setEngineInfo}
           onSelectMember={handleSelectMember}
           powderRuns={powderRuns}
           showPowderRuns={showPowderRuns}
@@ -2519,6 +2522,7 @@ function MainExperience() {
             canSaveOfflinePack={osmGraph.edges.length > 0}
             savingOfflinePack={savingOfflinePack}
             renderProfile={renderProfile}
+            engineInfo={engineInfo}
             autoSafetyArmedCount={autoEmergency.armedCount}
             crashDetectionEnabled={autoEmergency.settings.crashDetection}
             lastLiftGuardEnabled={autoEmergency.settings.lastLiftGuard}
