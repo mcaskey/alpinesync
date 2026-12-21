@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — AlpineSync
 
-## Status: COMPLETE & VERIFIED (`checkpoint/milestone-v221`, AlpineSync `v2.2.1`)
+## Status: COMPLETE & VERIFIED (`checkpoint/milestone-v301`, AlpineSync `v3.0.1`)
 
 ## C-Suite Phase 0 Quorum
 - **Primary Officer:** CVFXO (60fps MapLibre WebGL 3D winter terrain)
@@ -392,3 +392,28 @@
   - `npm run typecheck` (`0` errors), `vitest run` (**19/19** test files, **113/113** tests including `cogRailAnd3dClarity.test.ts`), `npm run build` (Cold Hero JS strictly `index-JiCpzpg-.js` + `vendor-maplibre-7VrgjE1W.js`), `audit_components.py` (**30** files, `0` issues), `contrast_checker.py` (APCA Lc `90.57` & `91.74`, WCAG AAA).
   - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --mode experience --simplicity calm --eight-widths`: **100 A** (`0` fail, `0` warn) across 7 of 8 viewports (`w375`, `w390`, `w768`, `w1024`, `w1280`, `w1440`, `w1920`); `w320` scored `82 B` (1 fail: `Zermatt-Cervinia` 25% chevron overlap at 320px).
   - Live Playwright 3D Zermatt verification (`390x844` & `1440x900`): **0 console errors, 0 page errors, 0 HTTP >= 400 responses**, `"Zermatt-Cervinia"` single-line untruncated, `gapAboveDockPx: 10` on mobile, and visual inspection confirmed Gornergratbahn cog rail + concise Swiss rail stations (`Zermatt GGB`, `Riffelalp`, `Riffelberg`, `Rotenboden`, `Gornergrat`, `Sunnegga Paradise`) + upright 3D labels.
+
+---
+
+## Milestone v15: AlpineSync v3.0.0 / v3.0.1 — MapLibre GL JS v6.23 WebGL2 Rendering Engine Upgrade (`checkpoint/milestone-v301`)
+- **Implementation Commits:**
+  - `4b90bf5` (`feat(engine): upgrade rendering engine to MapLibre GL JS v6.23 WebGL2, SwissTopo multidirectional relief, color-relief & Web Worker avalanche slope shader (v3.0.0)`)
+  - `6fd6f29` (`fix(engine): bundle MapLibre v6 WebGL2 worker via setWorkerUrl for Web, iOS & Android (v3.0.1)`)
+- **WebGL2 v6 Engine & Bundled Worker (`client/package.json`, `AlpineMapStage.tsx`, `vite-env.d.ts`):**
+  - Upgraded `maplibre-gl` from `5.24.2` to **`6.23.0`** (pure WebGL2, pure ES2022 ESM, `vendor-maplibre` chunk `292.87 kB` gzip).
+  - Bundled `maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url` (`maplibre-gl-worker-kIVlWn2N.js`) and wired `maplibregl.setWorkerUrl(...)`, `setWorkerCount(clamp(hw/2, 2..6))`, `setMaxParallelImageRequests(24)`, `prewarm()`, and `canvasContextAttributes: { antialias: true, powerPreference: 'high-performance' }`.
+- **SwissTopo Multidirectional Relief, Hypsometric `color-relief` & Web Worker Slope Shader (`winterStyle.ts`, `slopeShaderCore.ts`, `slopeShader.worker.ts`, `slopeShader.ts`):**
+  - Added `buildHillshadePaint()` supporting 4-azimuth SwissTopo `multidirectional` hillshading (`[270, 315, 0, 45]`) by default and seamless `combined` single-sun shading when scrubbing `sunHourLocal`.
+  - Added GPU `color-relief` elevation ramp (`alpine-elevation-relief`) sharing `hillshade-dem` (`0` extra tile fetches).
+  - Offloaded avalanche slope-angle pixel shading (`27–45+°`) to a lazy 2-worker `slopeShader.worker.ts` pool (`OffscreenCanvas` + transferable `ArrayBuffer`s) with main-thread fallback.
+  - Added `FrameSmoothnessMonitor` rolling FPS / ProMotion refresh-rate (`60`/`90`/`120 Hz`) + `detectWebGL2Renderer(gl)` telemetry readout in `MountainDrawer.tsx` and imperative 2D <-> 3D label alignment updates without `map.setStyle()`.
+- **Mobile `w320` TopBar Fix (`TopBar.tsx`):**
+  - Tightened mobile `< 375px` padding/font (`text-[13px] min-[375px]:text-[16px]`) so **all 8/8 viewports (`w320`–`w1920`) score `100 A`**.
+- **GitHub Release `v3.0.1` (`https://github.com/mcaskey/alpinesync/releases/tag/v3.0.1`, CI run `50784168714`):**
+  - **Android APK (`AlpineSync-android.apk`):** `2,498,379` bytes, signed release APK, `sha256:b4adb3243e7b72b28614ed9fd9de5527a941e373e0d6d7133e82d94a65510fe8`.
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,742,554` bytes, compiled `arm64` IPA, `sha256:25eb36d4147785ca043a07e96e2ca2fe5a0571252619652cf107552667f57718`.
+  - Live `/api/downloads` verified: `"version":"3.0.1"`, `"tag":"v3.0.1"`, `available: true`.
+- **Verification (`https://alpinesync.vercel.app` & `v3.0.1`):**
+  - `npm run typecheck` (`0` errors), `vitest run` (**20/20** test files, **117/117** tests including `renderingEngineV6.test.ts`), `npm run build` (Cold Hero JS strictly `index-Clx9wy9y.js` + `vendor-maplibre-BvuUdf9V.js`, `maplibre-gl-worker` & `slopeShader.worker` lazy), `audit_components.py` (**30** files, `0` issues).
+  - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --mode experience --simplicity calm --eight-widths`: **100 A** (`0` fail, `0` warn) across **all 8/8 viewports (`w320`–`w1920`)**.
+  - Live Playwright WebGL2 E2E (`390x844` & `1440x900`): **0 console errors, 0 page errors, 0 HTTP >= 400 responses**, Avalanche Slope toggle `0` errors, visual inspection of `zermatt_3d_mobile_v301.png` & `zermatt_3d_desktop_v301.png` confirmed SwissTopo 3D relief, hypsometric valley-to-summit shading, Gornergratbahn & Matterhorn Gotthard Bahn cog rails/stations, and zero HUD overlap.
