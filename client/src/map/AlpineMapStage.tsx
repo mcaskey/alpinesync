@@ -34,7 +34,7 @@ import {
   buildSquadHeatmapGeoJson,
   buildSquadRoutesGeoJson,
   buildSquadTrackLinesGeoJson,
-  buildUserAccuracyCircleGeoJson,
+  buildUserAccuracyPointGeoJson,
   type SquadMemberRoute,
 } from './squadRoutesEngine';
 import {
@@ -232,6 +232,28 @@ const SOURCE_IDS = {
 const DEFAULT_3D_PITCH = 54;
 const DEFAULT_TERRAIN_EXAGGERATION = 1.2;
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+const RTT_LAYER_TYPES = new Set([
+  'background',
+  'fill',
+  'line',
+  'raster',
+  'hillshade',
+  'color-relief',
+]);
+
+function findFirstNonRttLayerId(map: MapLibreMap, ignoreLayerId?: string): string | undefined {
+  const layers = map.getStyle()?.layers;
+  if (!layers) return undefined;
+  for (let i = 0; i < layers.length; i += 1) {
+    const layer = layers[i];
+    if (ignoreLayerId && layer.id === ignoreLayerId) continue;
+    if (!RTT_LAYER_TYPES.has(layer.type)) {
+      return layer.id;
+    }
+  }
+  return undefined;
+}
 
 const OSM_SKIAREA_LAYERS = ['osm-skiareas-circle', 'osm-skiareas-label'] as const;
 const OSM_FEATURE_HIT_LAYERS = [
@@ -554,6 +576,10 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
   const lastFramedStepKeyRef = useRef<string | null>(null);
   const lastEmittedBearingRef = useRef<number | null>(null);
   const lastHeadingAppliedRef = useRef<number | null>(null);
+  const isUserDraggingRef = useRef(false);
+  const pendingDprRef = useRef<number | null>(null);
+  const dprSettleTimerRef = useRef<number | null>(null);
+  const lastDprAppliedAtRef = useRef<number>(0);
 
   const onSelectNodeRef = useRef(onSelectNode);
   const onInspectNodeRef = useRef(onInspectNode);
@@ -714,7 +740,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
   const userLat = userPosition?.lat ?? null;
   const userAccuracyGeoJson = useMemo(
     () =>
-      buildUserAccuracyCircleGeoJson(
+      buildUserAccuracyPointGeoJson(
         userLng !== null && userLat !== null
           ? { lng: userLng, lat: userLat, accuracyM: userAccuracyM ?? 24 }
           : null,
@@ -849,7 +875,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
               'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 14.6, 0.86],
             },
           },
-          map.getLayer('base-roads-casing') ? 'base-roads-casing' : undefined,
+          findFirstNonRttLayerId(map, 'base-buildings-3d'),
         );
       }
     } else if (map.getLayer('base-buildings-3d')) {
@@ -915,52 +941,556 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
       );
     }
 
+    // Insert ALL draped line overlays before the first non-RTT layer (Block B) so terrain stays in 1 single RTT stack
+    const firstNonRttId = findFirstNonRttLayerId(map);
+
     if (!map.getLayer('selected-edge-halo')) {
-      map.addLayer({
-        id: 'selected-edge-halo',
-        type: 'line',
-        source: SOURCE_IDS.selectedEdge,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': isDark ? '#F4F6F9' : '#1862B8',
-          'line-width': 14,
-          'line-blur': 2.5,
-          'line-opacity': isDark ? 0.55 : 0.45,
+      map.addLayer(
+        {
+          id: 'selected-edge-halo',
+          type: 'line',
+          source: SOURCE_IDS.selectedEdge,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': isDark ? '#F4F6F9' : '#1862B8',
+            'line-width': 14,
+            'line-blur': 2.5,
+            'line-opacity': isDark ? 0.55 : 0.45,
+          },
         },
-      });
+        firstNonRttId,
+      );
     }
 
     if (!map.getLayer('selected-osm-glow')) {
-      map.addLayer({
-        id: 'selected-osm-glow',
-        type: 'line',
-        source: SOURCE_IDS.selectedOsm,
-        filter: ['==', ['geometry-type'], 'LineString'],
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': '#38BDF8',
-          'line-width': 14,
-          'line-blur': 4,
-          'line-opacity': 0.55,
+      map.addLayer(
+        {
+          id: 'selected-osm-glow',
+          type: 'line',
+          source: SOURCE_IDS.selectedOsm,
+          filter: ['==', ['geometry-type'], 'LineString'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#38BDF8',
+            'line-width': 14,
+            'line-blur': 4,
+            'line-opacity': 0.55,
+          },
         },
-      });
+        firstNonRttId,
+      );
     }
 
     if (!map.getLayer('selected-osm-core')) {
-      map.addLayer({
-        id: 'selected-osm-core',
-        type: 'line',
-        source: SOURCE_IDS.selectedOsm,
-        filter: ['==', ['geometry-type'], 'LineString'],
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': isDark ? '#7DD3FC' : '#0284C7',
-          'line-width': 4.5,
-          'line-opacity': 0.96,
+      map.addLayer(
+        {
+          id: 'selected-osm-core',
+          type: 'line',
+          source: SOURCE_IDS.selectedOsm,
+          filter: ['==', ['geometry-type'], 'LineString'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': isDark ? '#7DD3FC' : '#0284C7',
+            'line-width': 4.5,
+            'line-opacity': 0.96,
+          },
         },
-      });
+        firstNonRttId,
+      );
     }
 
+    if (!map.getLayer('pistes-casing')) {
+      map.addLayer(
+        {
+          id: 'pistes-casing',
+          type: 'line',
+          source: SOURCE_IDS.pistes,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': isDark ? 'rgba(9, 15, 26, 0.92)' : 'rgba(255, 255, 255, 0.96)',
+            'line-width': [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              11.5,
+              4.5,
+              14.5,
+              ['case', ['==', ['get', 'difficulty'], 'double_black'], 7.6, 6.6],
+            ],
+            'line-opacity': ['case', ['get', 'isClosed'], 0.36, 0.95],
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('pistes-open')) {
+      map.addLayer(
+        {
+          id: 'pistes-open',
+          type: 'line',
+          source: SOURCE_IDS.pistes,
+          filter: ['all', ['==', ['get', 'isClosed'], false], ['==', ['get', 'isYellow'], false]],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': [
+              'match',
+              ['get', 'difficulty'],
+              'green',
+              '#18794E',
+              'blue',
+              '#1862B8',
+              'red',
+              '#CE2D24',
+              'black',
+              isDark ? '#E2E8F0' : '#141618',
+              'double_black',
+              isDark ? '#F8FAFC' : '#090B0E',
+              '#1862B8',
+            ],
+            'line-width': [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              11.5,
+              2.4,
+              14.5,
+              ['case', ['==', ['get', 'difficulty'], 'double_black'], 4.3, 3.6],
+            ],
+            'line-opacity': 0.98,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('pistes-yellow')) {
+      map.addLayer(
+        {
+          id: 'pistes-yellow',
+          type: 'line',
+          source: SOURCE_IDS.pistes,
+          filter: ['all', ['==', ['get', 'isClosed'], false], ['==', ['get', 'isYellow'], true]],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#C2850A',
+            'line-width': ['interpolate', ['linear'], ['zoom'], 11.5, 2.3, 14.5, 3.5],
+            'line-dasharray': [2.4, 1.7],
+            'line-opacity': 0.96,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('pistes-closed')) {
+      map.addLayer(
+        {
+          id: 'pistes-closed',
+          type: 'line',
+          source: SOURCE_IDS.pistes,
+          filter: ['==', ['get', 'isClosed'], true],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': ['case', ['==', ['get', 'status'], 'wind_hold'], '#B4690E', '#94A3B8'],
+            'line-width': 2.6,
+            'line-dasharray': [2, 2],
+            'line-opacity': 0.52,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('lifts-casing')) {
+      map.addLayer(
+        {
+          id: 'lifts-casing',
+          type: 'line',
+          source: SOURCE_IDS.lifts,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': isDark ? 'rgba(12, 18, 28, 0.88)' : 'rgba(255, 255, 255, 0.94)',
+            'line-width': 4.8,
+            'line-opacity': ['case', ['==', ['get', 'status'], 'closed'], 0.34, 0.9],
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('lifts-open')) {
+      map.addLayer(
+        {
+          id: 'lifts-open',
+          type: 'line',
+          source: SOURCE_IDS.lifts,
+          filter: ['==', ['get', 'status'], 'open'],
+          layout: { 'line-cap': 'butt', 'line-join': 'round' },
+          paint: {
+            'line-color': isDark ? '#CBD5E1' : '#1E293B',
+            'line-width': 2.5,
+            'line-opacity': 0.96,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('lifts-hold-closed')) {
+      map.addLayer(
+        {
+          id: 'lifts-hold-closed',
+          type: 'line',
+          source: SOURCE_IDS.lifts,
+          filter: ['!=', ['get', 'status'], 'open'],
+          layout: { 'line-cap': 'butt', 'line-join': 'round' },
+          paint: {
+            'line-color': ['case', ['==', ['get', 'status'], 'wind_hold'], '#D97706', '#94A3B8'],
+            'line-width': 2.5,
+            'line-dasharray': [2.4, 2],
+            'line-opacity': ['case', ['==', ['get', 'status'], 'wind_hold'], 0.92, 0.45],
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('lifts-ticks')) {
+      map.addLayer(
+        {
+          id: 'lifts-ticks',
+          type: 'line',
+          source: SOURCE_IDS.liftTicks,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': [
+              'case',
+              ['==', ['get', 'status'], 'wind_hold'],
+              '#D97706',
+              ['!=', ['get', 'status'], 'open'],
+              '#94A3B8',
+              isDark ? '#E2E8F0' : '#1E293B',
+            ],
+            'line-width': ['case', ['==', ['get', 'tickKind'], 'terminal'], 2.8, 1.9],
+            'line-opacity': [
+              'case',
+              ['==', ['get', 'status'], 'open'],
+              0.94,
+              ['==', ['get', 'status'], 'wind_hold'],
+              0.9,
+              0.44,
+            ],
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    // Wide 18px glove-friendly transparent touch hit corridors for pistes & lifts
+    if (!map.getLayer('pistes-hit-area')) {
+      map.addLayer(
+        {
+          id: 'pistes-hit-area',
+          type: 'line',
+          source: SOURCE_IDS.pistes,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#000000',
+            'line-width': 18,
+            'line-opacity': 0.005,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('lifts-hit-area')) {
+      map.addLayer(
+        {
+          id: 'lifts-hit-area',
+          type: 'line',
+          source: SOURCE_IDS.lifts,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#000000',
+            'line-width': 18,
+            'line-opacity': 0.005,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('intercept-glow')) {
+      map.addLayer(
+        {
+          id: 'intercept-glow',
+          type: 'line',
+          source: SOURCE_IDS.intercept,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#18794E',
+            'line-width': 10,
+            'line-blur': 3,
+            'line-opacity': 0.3,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('intercept-line')) {
+      map.addLayer(
+        {
+          id: 'intercept-line',
+          type: 'line',
+          source: SOURCE_IDS.intercept,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#18794E',
+            'line-width': 4.4,
+            'line-dasharray': [2.2, 1.5],
+            'line-opacity': 0.98,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('active-route-glow')) {
+      map.addLayer(
+        {
+          id: 'active-route-glow',
+          type: 'line',
+          source: SOURCE_IDS.activeRoute,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': isDark ? '#60A5FA' : '#1D5FA8',
+            'line-width': ['case', ['get', 'isActiveStep'], 16, 11],
+            'line-blur': 4,
+            'line-opacity': ['case', ['get', 'isActiveStep'], 0.48, 0.28],
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('active-route-core')) {
+      map.addLayer(
+        {
+          id: 'active-route-core',
+          type: 'line',
+          source: SOURCE_IDS.activeRoute,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': isDark ? '#60A5FA' : '#1D5FA8',
+            'line-width': ['case', ['get', 'isActiveStep'], 6, 4.2],
+            'line-opacity': 0.98,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('replay-track-full')) {
+      map.addLayer(
+        {
+          id: 'replay-track-full',
+          type: 'line',
+          source: SOURCE_IDS.replay,
+          filter: ['==', ['get', 'segment'], 'full'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': isDark ? 'rgba(96, 165, 250, 0.36)' : 'rgba(29, 95, 168, 0.3)',
+            'line-width': 3.2,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('replay-track-travelled')) {
+      map.addLayer(
+        {
+          id: 'replay-track-travelled',
+          type: 'line',
+          source: SOURCE_IDS.replay,
+          filter: ['==', ['get', 'segment'], 'travelled'],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': isDark ? '#60A5FA' : '#1D5FA8',
+            'line-width': 4.8,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('squad-tracks-lines')) {
+      map.addLayer(
+        {
+          id: 'squad-tracks-lines',
+          type: 'line',
+          source: SOURCE_IDS.squadTrackLines,
+          minzoom: 13.4,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': ['coalesce', ['get', 'color'], '#1D5FA8'],
+            'line-width': 2.6,
+            'line-opacity': 0.68,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    // Auto-Route to Squad Mode (draped line tiers in Stack 0)
+    if (!map.getLayer('squad-routes-casing')) {
+      map.addLayer(
+        {
+          id: 'squad-routes-casing',
+          type: 'line',
+          source: SOURCE_IDS.squadRoutes,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': isDark ? 'rgba(9, 15, 26, 0.88)' : 'rgba(255, 255, 255, 0.92)',
+            'line-width': 7.5,
+            'line-opacity': 0.9,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('squad-routes-line')) {
+      map.addLayer(
+        {
+          id: 'squad-routes-line',
+          type: 'line',
+          source: SOURCE_IDS.squadRoutes,
+          filter: ['==', ['get', 'isDirectFallback'], false],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': ['coalesce', ['get', 'color'], '#1D5FA8'],
+            'line-width': 4.0,
+            'line-opacity': 0.95,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('squad-routes-direct')) {
+      map.addLayer(
+        {
+          id: 'squad-routes-direct',
+          type: 'line',
+          source: SOURCE_IDS.squadRoutes,
+          filter: ['==', ['get', 'isDirectFallback'], true],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': ['coalesce', ['get', 'color'], '#1D5FA8'],
+            'line-width': 3.2,
+            'line-dasharray': [2.5, 2.0],
+            'line-opacity': 0.85,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('squad-routes-hit')) {
+      map.addLayer(
+        {
+          id: 'squad-routes-hit',
+          type: 'line',
+          source: SOURCE_IDS.squadRoutes,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#000000',
+            'line-width': 18,
+            'line-opacity': 0.005,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    // Powder potential runs overlay (draped line tiers in Stack 0)
+    if (!map.getLayer('powder-runs-glow')) {
+      map.addLayer(
+        {
+          id: 'powder-runs-glow',
+          type: 'line',
+          source: SOURCE_IDS.powderRuns,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': [
+              'match',
+              ['get', 'tier'],
+              'prime',
+              '#06B6D4',
+              'likely',
+              '#0EA5E9',
+              'stash',
+              '#8B5CF6',
+              '#64748B',
+            ],
+            'line-width': ['interpolate', ['linear'], ['zoom'], 11, 7, 15, 11],
+            'line-opacity': 0.28,
+            'line-blur': 2.5,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('powder-runs-line')) {
+      map.addLayer(
+        {
+          id: 'powder-runs-line',
+          type: 'line',
+          source: SOURCE_IDS.powderRuns,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': [
+              'match',
+              ['get', 'tier'],
+              'prime',
+              '#06B6D4',
+              'likely',
+              '#0EA5E9',
+              'stash',
+              '#8B5CF6',
+              '#64748B',
+            ],
+            'line-width': ['interpolate', ['linear'], ['zoom'], 11, 3.0, 15, 4.6],
+            'line-opacity': 0.94,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    if (!map.getLayer('powder-runs-hit')) {
+      map.addLayer(
+        {
+          id: 'powder-runs-hit',
+          type: 'line',
+          source: SOURCE_IDS.powderRuns,
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: {
+            'line-color': '#000000',
+            'line-width': 18,
+            'line-opacity': 0.005,
+          },
+        },
+        firstNonRttId,
+      );
+    }
+
+    // Block B (Non-RTT) Overlays: Heatmap, GPS Accuracy Circle, Points & Symbols
     if (!map.getLayer('selected-osm-endpoints')) {
       map.addLayer({
         id: 'selected-osm-endpoints',
@@ -977,312 +1507,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
       });
     }
 
-    if (!map.getLayer('pistes-casing')) {
-      map.addLayer({
-        id: 'pistes-casing',
-        type: 'line',
-        source: SOURCE_IDS.pistes,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': isDark ? 'rgba(9, 15, 26, 0.92)' : 'rgba(255, 255, 255, 0.96)',
-          'line-width': [
-            'interpolate',
-            ['linear'],
-            ['zoom'],
-            11.5,
-            4.5,
-            14.5,
-            ['case', ['==', ['get', 'difficulty'], 'double_black'], 7.6, 6.6],
-          ],
-          'line-opacity': ['case', ['get', 'isClosed'], 0.36, 0.95],
-        },
-      });
-    }
-
-    if (!map.getLayer('pistes-open')) {
-      map.addLayer({
-        id: 'pistes-open',
-        type: 'line',
-        source: SOURCE_IDS.pistes,
-        filter: ['all', ['==', ['get', 'isClosed'], false], ['==', ['get', 'isYellow'], false]],
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': [
-            'match',
-            ['get', 'difficulty'],
-            'green',
-            '#18794E',
-            'blue',
-            '#1862B8',
-            'red',
-            '#CE2D24',
-            'black',
-            isDark ? '#E2E8F0' : '#141618',
-            'double_black',
-            isDark ? '#F8FAFC' : '#090B0E',
-            '#1862B8',
-          ],
-          'line-width': [
-            'interpolate',
-            ['linear'],
-            ['zoom'],
-            11.5,
-            2.4,
-            14.5,
-            ['case', ['==', ['get', 'difficulty'], 'double_black'], 4.3, 3.6],
-          ],
-          'line-opacity': 0.98,
-        },
-      });
-    }
-
-    if (!map.getLayer('pistes-yellow')) {
-      map.addLayer({
-        id: 'pistes-yellow',
-        type: 'line',
-        source: SOURCE_IDS.pistes,
-        filter: ['all', ['==', ['get', 'isClosed'], false], ['==', ['get', 'isYellow'], true]],
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': '#C2850A',
-          'line-width': ['interpolate', ['linear'], ['zoom'], 11.5, 2.3, 14.5, 3.5],
-          'line-dasharray': [2.4, 1.7],
-          'line-opacity': 0.96,
-        },
-      });
-    }
-
-    if (!map.getLayer('pistes-closed')) {
-      map.addLayer({
-        id: 'pistes-closed',
-        type: 'line',
-        source: SOURCE_IDS.pistes,
-        filter: ['==', ['get', 'isClosed'], true],
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': ['case', ['==', ['get', 'status'], 'wind_hold'], '#B4690E', '#94A3B8'],
-          'line-width': 2.6,
-          'line-dasharray': [2, 2],
-          'line-opacity': 0.52,
-        },
-      });
-    }
-
-    if (!map.getLayer('lifts-casing')) {
-      map.addLayer({
-        id: 'lifts-casing',
-        type: 'line',
-        source: SOURCE_IDS.lifts,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': isDark ? 'rgba(12, 18, 28, 0.88)' : 'rgba(255, 255, 255, 0.94)',
-          'line-width': 4.8,
-          'line-opacity': ['case', ['==', ['get', 'status'], 'closed'], 0.34, 0.9],
-        },
-      });
-    }
-
-    if (!map.getLayer('lifts-open')) {
-      map.addLayer({
-        id: 'lifts-open',
-        type: 'line',
-        source: SOURCE_IDS.lifts,
-        filter: ['==', ['get', 'status'], 'open'],
-        layout: { 'line-cap': 'butt', 'line-join': 'round' },
-        paint: {
-          'line-color': isDark ? '#CBD5E1' : '#1E293B',
-          'line-width': 2.5,
-          'line-opacity': 0.96,
-        },
-      });
-    }
-
-    if (!map.getLayer('lifts-hold-closed')) {
-      map.addLayer({
-        id: 'lifts-hold-closed',
-        type: 'line',
-        source: SOURCE_IDS.lifts,
-        filter: ['!=', ['get', 'status'], 'open'],
-        layout: { 'line-cap': 'butt', 'line-join': 'round' },
-        paint: {
-          'line-color': ['case', ['==', ['get', 'status'], 'wind_hold'], '#D97706', '#94A3B8'],
-          'line-width': 2.5,
-          'line-dasharray': [2.4, 2],
-          'line-opacity': ['case', ['==', ['get', 'status'], 'wind_hold'], 0.92, 0.45],
-        },
-      });
-    }
-
-    if (!map.getLayer('lifts-ticks')) {
-      map.addLayer({
-        id: 'lifts-ticks',
-        type: 'line',
-        source: SOURCE_IDS.liftTicks,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': [
-            'case',
-            ['==', ['get', 'status'], 'wind_hold'],
-            '#D97706',
-            ['!=', ['get', 'status'], 'open'],
-            '#94A3B8',
-            isDark ? '#E2E8F0' : '#1E293B',
-          ],
-          'line-width': ['case', ['==', ['get', 'tickKind'], 'terminal'], 2.8, 1.9],
-          'line-opacity': [
-            'case',
-            ['==', ['get', 'status'], 'open'],
-            0.94,
-            ['==', ['get', 'status'], 'wind_hold'],
-            0.9,
-            0.44,
-          ],
-        },
-      });
-    }
-
-    // Wide 18px glove-friendly transparent touch hit corridors for pistes & lifts
-    if (!map.getLayer('pistes-hit-area')) {
-      map.addLayer({
-        id: 'pistes-hit-area',
-        type: 'line',
-        source: SOURCE_IDS.pistes,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': '#000000',
-          'line-width': 18,
-          'line-opacity': 0.005,
-        },
-      });
-    }
-
-    if (!map.getLayer('lifts-hit-area')) {
-      map.addLayer({
-        id: 'lifts-hit-area',
-        type: 'line',
-        source: SOURCE_IDS.lifts,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': '#000000',
-          'line-width': 18,
-          'line-opacity': 0.005,
-        },
-      });
-    }
-
-    if (!map.getLayer('intercept-glow')) {
-      map.addLayer({
-        id: 'intercept-glow',
-        type: 'line',
-        source: SOURCE_IDS.intercept,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': '#18794E',
-          'line-width': 10,
-          'line-blur': 3,
-          'line-opacity': 0.3,
-        },
-      });
-    }
-
-    if (!map.getLayer('intercept-line')) {
-      map.addLayer({
-        id: 'intercept-line',
-        type: 'line',
-        source: SOURCE_IDS.intercept,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': '#18794E',
-          'line-width': 4.4,
-          'line-dasharray': [2.2, 1.5],
-          'line-opacity': 0.98,
-        },
-      });
-    }
-
-    if (!map.getLayer('active-route-glow')) {
-      map.addLayer({
-        id: 'active-route-glow',
-        type: 'line',
-        source: SOURCE_IDS.activeRoute,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': isDark ? '#60A5FA' : '#1D5FA8',
-          'line-width': ['case', ['get', 'isActiveStep'], 16, 11],
-          'line-blur': 4,
-          'line-opacity': ['case', ['get', 'isActiveStep'], 0.48, 0.28],
-        },
-      });
-    }
-
-    if (!map.getLayer('active-route-core')) {
-      map.addLayer({
-        id: 'active-route-core',
-        type: 'line',
-        source: SOURCE_IDS.activeRoute,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': isDark ? '#60A5FA' : '#1D5FA8',
-          'line-width': ['case', ['get', 'isActiveStep'], 6, 4.2],
-          'line-opacity': 0.98,
-        },
-      });
-    }
-
-    if (!map.getLayer('replay-track-full')) {
-      map.addLayer({
-        id: 'replay-track-full',
-        type: 'line',
-        source: SOURCE_IDS.replay,
-        filter: ['==', ['get', 'segment'], 'full'],
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': isDark ? 'rgba(96, 165, 250, 0.36)' : 'rgba(29, 95, 168, 0.3)',
-          'line-width': 3.2,
-        },
-      });
-    }
-
-    if (!map.getLayer('replay-track-travelled')) {
-      map.addLayer({
-        id: 'replay-track-travelled',
-        type: 'line',
-        source: SOURCE_IDS.replay,
-        filter: ['==', ['get', 'segment'], 'travelled'],
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': isDark ? '#60A5FA' : '#1D5FA8',
-          'line-width': 4.8,
-        },
-      });
-    }
-
-    // Live self GPS accuracy halo
-    if (!map.getLayer('user-accuracy-fill')) {
-      map.addLayer({
-        id: 'user-accuracy-fill',
-        type: 'fill',
-        source: SOURCE_IDS.userAccuracy,
-        paint: {
-          'fill-color': isDark ? '#3B82F6' : '#1D5FA8',
-          'fill-opacity': 0.14,
-        },
-      });
-    }
-    if (!map.getLayer('user-accuracy-stroke')) {
-      map.addLayer({
-        id: 'user-accuracy-stroke',
-        type: 'line',
-        source: SOURCE_IDS.userAccuracy,
-        paint: {
-          'line-color': isDark ? '#60A5FA' : '#1D5FA8',
-          'line-width': 1.4,
-          'line-opacity': 0.45,
-        },
-      });
-    }
-
-    // GPU Squad Track Heatmap + High-Zoom Individual Track Ribbons
+    // GPU Squad Track Heatmap (non-RTT layer in Block B)
     if (!map.getLayer('squad-tracks-heatmap')) {
       map.addLayer({
         id: 'squad-tracks-heatmap',
@@ -1313,77 +1538,28 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
       });
     }
 
-    if (!map.getLayer('squad-tracks-lines')) {
+    // Live self GPS accuracy halo (non-RTT circle layer so 1Hz GPS fixes never invalidate Stack 0 RTT textures)
+    if (!map.getLayer('user-accuracy-circle')) {
       map.addLayer({
-        id: 'squad-tracks-lines',
-        type: 'line',
-        source: SOURCE_IDS.squadTrackLines,
-        minzoom: 13.4,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        id: 'user-accuracy-circle',
+        type: 'circle',
+        source: SOURCE_IDS.userAccuracy,
         paint: {
-          'line-color': ['coalesce', ['get', 'color'], '#1D5FA8'],
-          'line-width': 2.6,
-          'line-opacity': 0.68,
-        },
-      });
-    }
-
-    // Auto-Route to Squad Mode (color-coded per teammate + clickable ETA labels)
-    if (!map.getLayer('squad-routes-casing')) {
-      map.addLayer({
-        id: 'squad-routes-casing',
-        type: 'line',
-        source: SOURCE_IDS.squadRoutes,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': isDark ? 'rgba(9, 15, 26, 0.88)' : 'rgba(255, 255, 255, 0.92)',
-          'line-width': 7.5,
-          'line-opacity': 0.9,
-        },
-      });
-    }
-
-    if (!map.getLayer('squad-routes-line')) {
-      map.addLayer({
-        id: 'squad-routes-line',
-        type: 'line',
-        source: SOURCE_IDS.squadRoutes,
-        filter: ['==', ['get', 'isDirectFallback'], false],
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': ['coalesce', ['get', 'color'], '#1D5FA8'],
-          'line-width': 4.0,
-          'line-opacity': 0.95,
-        },
-      });
-    }
-
-    if (!map.getLayer('squad-routes-direct')) {
-      map.addLayer({
-        id: 'squad-routes-direct',
-        type: 'line',
-        source: SOURCE_IDS.squadRoutes,
-        filter: ['==', ['get', 'isDirectFallback'], true],
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': ['coalesce', ['get', 'color'], '#1D5FA8'],
-          'line-width': 3.2,
-          'line-dasharray': [2.5, 2.0],
-          'line-opacity': 0.85,
-        },
-      });
-    }
-
-    if (!map.getLayer('squad-routes-hit')) {
-      map.addLayer({
-        id: 'squad-routes-hit',
-        type: 'line',
-        source: SOURCE_IDS.squadRoutes,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': '#000000',
-          'line-width': 18,
-          'line-opacity': 0.005,
+          'circle-pitch-alignment': 'map',
+          'circle-radius': [
+            'interpolate',
+            ['exponential', 2],
+            ['zoom'],
+            10,
+            ['coalesce', ['get', 'radiusZ10'], 1],
+            18,
+            ['coalesce', ['get', 'radiusZ18'], 42],
+          ],
+          'circle-color': isDark ? '#3B82F6' : '#1D5FA8',
+          'circle-opacity': 0.14,
+          'circle-stroke-color': isDark ? '#60A5FA' : '#1D5FA8',
+          'circle-stroke-width': 1.4,
+          'circle-stroke-opacity': 0.45,
         },
       });
     }
@@ -1404,70 +1580,6 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
           'text-color': isDark ? '#F8FAFC' : '#0F172A',
           'text-halo-color': haloColor,
           'text-halo-width': 2.2,
-        },
-      });
-    }
-
-    // Powder potential runs overlay
-    if (!map.getLayer('powder-runs-glow')) {
-      map.addLayer({
-        id: 'powder-runs-glow',
-        type: 'line',
-        source: SOURCE_IDS.powderRuns,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': [
-            'match',
-            ['get', 'tier'],
-            'prime',
-            '#06B6D4',
-            'likely',
-            '#0EA5E9',
-            'stash',
-            '#8B5CF6',
-            '#64748B',
-          ],
-          'line-width': ['interpolate', ['linear'], ['zoom'], 11, 7, 15, 11],
-          'line-opacity': 0.28,
-          'line-blur': 2.5,
-        },
-      });
-    }
-
-    if (!map.getLayer('powder-runs-line')) {
-      map.addLayer({
-        id: 'powder-runs-line',
-        type: 'line',
-        source: SOURCE_IDS.powderRuns,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': [
-            'match',
-            ['get', 'tier'],
-            'prime',
-            '#06B6D4',
-            'likely',
-            '#0EA5E9',
-            'stash',
-            '#8B5CF6',
-            '#64748B',
-          ],
-          'line-width': ['interpolate', ['linear'], ['zoom'], 11, 3.0, 15, 4.6],
-          'line-opacity': 0.94,
-        },
-      });
-    }
-
-    if (!map.getLayer('powder-runs-hit')) {
-      map.addLayer({
-        id: 'powder-runs-hit',
-        type: 'line',
-        source: SOURCE_IDS.powderRuns,
-        layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: {
-          'line-color': '#000000',
-          'line-width': 18,
-          'line-opacity': 0.005,
         },
       });
     }
@@ -2017,14 +2129,10 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
       profile: renderConfigRef.current.profile,
       basePixelRatio: renderConfigRef.current.pixelRatio,
       onStepDownDpr: (nextDpr) => {
-        if (typeof map.setPixelRatio === 'function') {
-          map.setPixelRatio(nextDpr);
-        }
+        pendingDprRef.current = nextDpr;
       },
       onRestoreDpr: (nextDpr) => {
-        if (typeof map.setPixelRatio === 'function') {
-          map.setPixelRatio(nextDpr);
-        }
+        pendingDprRef.current = nextDpr;
       },
     });
     frameMonitorRef.current = frameMonitor;
@@ -2064,15 +2172,20 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     };
 
     map.on('rotate', () => syncBearing(false));
-    map.on('rotateend', () => syncBearing(true));
+    map.on('rotateend', () => {
+      isUserDraggingRef.current = false;
+      syncBearing(true);
+    });
     map.on('rotatestart', (e) => {
-      if (
-        (e as { originalEvent?: unknown }).originalEvent &&
-        compassModeRef.current &&
-        compassModeRef.current !== 'north-up' &&
-        compassModeRef.current !== 'free'
-      ) {
-        onUserManualRotateRef.current?.();
+      if ((e as { originalEvent?: unknown }).originalEvent) {
+        isUserDraggingRef.current = true;
+        if (
+          compassModeRef.current &&
+          compassModeRef.current !== 'north-up' &&
+          compassModeRef.current !== 'free'
+        ) {
+          onUserManualRotateRef.current?.();
+        }
       }
     });
 
@@ -2331,6 +2444,10 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     };
 
     map.on('movestart', () => {
+      if (dprSettleTimerRef.current !== null) {
+        window.clearTimeout(dprSettleTimerRef.current);
+        dprSettleTimerRef.current = null;
+      }
       if (typeof document !== 'undefined') {
         document.documentElement.dataset.mapMoving = 'true';
       }
@@ -2339,8 +2456,12 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     map.on('move', () => scheduleDeclutter(false));
     map.on('dragstart', (e) => {
       if ((e as { originalEvent?: unknown }).originalEvent) {
+        isUserDraggingRef.current = true;
         onUserManualPanRef.current?.();
       }
+    });
+    map.on('dragend', () => {
+      isUserDraggingRef.current = false;
     });
     map.on('resize', () => scheduleDeclutter(true));
     map.on('moveend', () => {
@@ -2351,6 +2472,25 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
       syncBearing(true);
       scheduleDeclutter(true);
       scheduleEmitViewportNetwork();
+
+      const pendingDpr = pendingDprRef.current;
+      if (pendingDpr !== null && typeof map.setPixelRatio === 'function') {
+        if (dprSettleTimerRef.current !== null) {
+          window.clearTimeout(dprSettleTimerRef.current);
+        }
+        dprSettleTimerRef.current = window.setTimeout(() => {
+          dprSettleTimerRef.current = null;
+          const next = pendingDprRef.current;
+          if (next === null || map.isMoving()) return;
+          const now = performance.now();
+          if (lastDprAppliedAtRef.current > 0 && now - lastDprAppliedAtRef.current < 12_000) {
+            return;
+          }
+          pendingDprRef.current = null;
+          lastDprAppliedAtRef.current = now;
+          map.setPixelRatio(next);
+        }, 350);
+      }
     });
     map.on('idle', scheduleEmitViewportNetwork);
 
@@ -2520,6 +2660,11 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     }
 
     return () => {
+      if (dprSettleTimerRef.current !== null) {
+        window.clearTimeout(dprSettleTimerRef.current);
+        dprSettleTimerRef.current = null;
+      }
+      pendingDprRef.current = null;
       if (emitTimer !== null) {
         window.clearTimeout(emitTimer);
         emitTimer = null;
@@ -2846,17 +2991,17 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
   // Live Heading Up tracking when sensor/GPS/route bearing updates
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || compassMode !== 'heading-up') return;
+    if (!map || compassMode !== 'heading-up' || isUserDraggingRef.current) return;
     if (typeof liveHeadingDeg !== 'number' || !Number.isFinite(liveHeadingDeg)) return;
 
     if (
       lastHeadingAppliedRef.current !== null &&
-      Math.abs(shortestAngleDeltaDeg(lastHeadingAppliedRef.current, liveHeadingDeg)) < 1.5
+      Math.abs(shortestAngleDeltaDeg(lastHeadingAppliedRef.current, liveHeadingDeg)) < 3.0
     ) {
       return;
     }
     lastHeadingAppliedRef.current = liveHeadingDeg;
-    map.easeTo({ bearing: liveHeadingDeg, duration: 220, essential: true });
+    map.rotateTo(liveHeadingDeg, { duration: 180, essential: true });
   }, [compassMode, liveHeadingDeg]);
 
   // FlyTo explicit focusTarget

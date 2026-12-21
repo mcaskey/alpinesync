@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'alpinesync-v18';
+const CACHE_VERSION = 'alpinesync-v19';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 const API_CACHE = `${CACHE_VERSION}-api`;
@@ -152,10 +152,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Navigation requests: network-first, fallback to cached app shell
+  // Navigation requests: network-first (bypassing HTTP cache), fallback to cached app shell
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-cache' })
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();

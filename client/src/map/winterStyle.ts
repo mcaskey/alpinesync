@@ -946,23 +946,6 @@ export function buildWinterStyle({
         'fill-opacity': ['interpolate', ['linear'], ['zoom'], 13, 0.35, 15, 0.82],
       },
     },
-    ...(is3D && enable3DBuildings && !isSatellite
-      ? [
-          {
-            id: 'base-buildings-3d',
-            type: 'fill-extrusion',
-            source: 'openmaptiles',
-            'source-layer': 'building',
-            minzoom: 14.4,
-            paint: {
-              'fill-extrusion-color': effectiveDark ? '#243246' : '#DCE4EE',
-              'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
-              'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-              'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 14.4, 0, 15.0, 0.82],
-            },
-          } as LayerSpecification,
-        ]
-      : []),
     {
       id: 'base-roads-casing',
       type: 'line',
@@ -1047,12 +1030,13 @@ export function buildWinterStyle({
       type: 'line',
       source: 'openmaptiles',
       'source-layer': 'transportation',
-      minzoom: 14.0,
+      minzoom: 12.6,
       filter: isServiceRailFilter,
       layout: { 'line-cap': 'butt', 'line-join': 'round' },
       paint: {
         'line-color': effectiveDark || isSatellite ? 'rgba(148, 163, 184, 0.5)' : 'rgba(51, 65, 85, 0.45)',
         'line-width': 1.2,
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.8, 0, 14.0, 0.45],
       },
     },
     {
@@ -1060,7 +1044,7 @@ export function buildWinterStyle({
       type: 'line',
       source: 'openmaptiles',
       'source-layer': 'transportation',
-      minzoom: 10.8,
+      minzoom: 10.5,
       filter: isTunnelRailFilter,
       layout: { 'line-cap': 'butt', 'line-join': 'round' },
       paint: {
@@ -1115,7 +1099,7 @@ export function buildWinterStyle({
       type: 'line',
       source: 'openmaptiles',
       'source-layer': 'transportation',
-      minzoom: 11.2,
+      minzoom: 10.5,
       filter: [
         'all',
         isSurfaceRailFilter,
@@ -1125,7 +1109,7 @@ export function buildWinterStyle({
       paint: {
         'line-color': effectiveDark || isSatellite ? '#FB7185' : '#9F1239',
         'line-width': ['interpolate', ['linear'], ['zoom'], 11.2, 0.9, 14.5, 1.5],
-        'line-opacity': 0.82,
+        'line-opacity': ['interpolate', ['linear'], ['zoom'], 10.5, 0, 11.2, 0.82],
       },
     },
     {
@@ -1147,7 +1131,7 @@ export function buildWinterStyle({
       type: 'line',
       source: 'openmaptiles',
       'source-layer': 'transportation',
-      minzoom: 12.2,
+      minzoom: 12.6,
       filter: ['==', ['get', 'class'], 'aerialway'],
       paint: {
         'line-color': palette.osmAerialway,
@@ -1169,7 +1153,243 @@ export function buildWinterStyle({
     },
   );
 
-  // 6. Subtle background contour numerals, valley village names & surrounding OSM alpine peaks
+  // 6. Global OpenSkiMap Draped Vector Lines (kept contiguous in Block A for 1 single RTT stack)
+  const usesStrExpr: maplibregl.ExpressionSpecification = ['coalesce', ['get', 'uses'], ''];
+  const isNonSkiUseFilter: maplibregl.FilterSpecification = [
+    'all',
+    ['!', ['in', 'downhill', usesStrExpr]],
+    [
+      'any',
+      ['in', 'hike', usesStrExpr],
+      ['in', 'sled', usesStrExpr],
+      ['in', 'ice_skate', usesStrExpr],
+      ['in', 'playground', usesStrExpr],
+    ],
+  ];
+  const isSkiRunOperatingFilter: maplibregl.FilterSpecification = [
+    'all',
+    isOperatingFilter,
+    ['!', isNonSkiUseFilter],
+  ];
+  const isNordicFilter: maplibregl.FilterSpecification = [
+    'in',
+    'nordic',
+    usesStrExpr,
+  ];
+  const isSkitourFilter: maplibregl.FilterSpecification = [
+    'in',
+    'skitour',
+    usesStrExpr,
+  ];
+  const isUngroomedFilter: maplibregl.FilterSpecification = [
+    'all',
+    ['!', isNordicFilter],
+    ['!', isSkitourFilter],
+    [
+      'any',
+      ['==', ['get', 'grooming'], 'backcountry'],
+      ['==', ['get', 'difficulty'], 'freeride'],
+    ],
+  ];
+  const isDownhillFilter: maplibregl.FilterSpecification = [
+    'all',
+    ['!', isNordicFilter],
+    ['!', isSkitourFilter],
+    ['!', isUngroomedFilter],
+  ];
+
+  const mountainPoiFilter: maplibregl.FilterSpecification = [
+    'in',
+    ['coalesce', ['get', 'subclass'], ['get', 'class'], ''],
+    [
+      'literal',
+      [
+        'alpine_hut',
+        'wilderness_hut',
+        'restaurant',
+        'cafe',
+        'biergarten',
+        'shelter',
+        'toilets',
+        'viewpoint',
+        'hospital',
+        'doctors',
+        'information',
+      ],
+    ],
+  ];
+
+  layers.push(
+    {
+      id: 'osm-runs-casing',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 10.5,
+      filter: isSkiRunOperatingFilter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': runCasingColor,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 4.2, 14.5, 7.0],
+        'line-blur': 0.25,
+        'line-opacity': 0.94,
+      },
+    },
+    {
+      id: 'osm-runs-downhill',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 10.5,
+      filter: ['all', isSkiRunOperatingFilter, isDownhillFilter],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': runDifficultyColor,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 2.5, 14.5, 4.2],
+        'line-blur': 0.15,
+        'line-opacity': 0.98,
+      },
+    },
+    {
+      id: 'osm-runs-ungroomed',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 10.5,
+      filter: ['all', isSkiRunOperatingFilter, isUngroomedFilter],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': runDifficultyColor,
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 2.3, 14.5, 4.0],
+        'line-dasharray': [2.2, 1.6],
+        'line-blur': 0.15,
+        'line-opacity': 0.96,
+      },
+    },
+    {
+      id: 'osm-runs-skitour',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 10.5,
+      filter: ['all', isOperatingFilter, isSkitourFilter],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#C2850A',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 1.6, 14.5, 3.2],
+        'line-dasharray': [3, 2],
+        'line-opacity': 0.92,
+      },
+    },
+    {
+      id: 'osm-runs-nordic',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 10.5,
+      filter: ['all', isOperatingFilter, isNordicFilter],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#0F766E',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 1.4, 14.5, 2.8],
+        'line-dasharray': [1.6, 1.4],
+        'line-opacity': 0.9,
+      },
+    },
+    {
+      id: 'osm-runs-hit',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'runs',
+      minzoom: 10.5,
+      filter: isSkiRunOperatingFilter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#000000',
+        'line-width': 16,
+        'line-opacity': 0.005,
+      },
+    },
+    {
+      id: 'osm-lifts-casing',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'lifts',
+      minzoom: 10.5,
+      filter: isOperatingFilter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': effectiveDark ? 'rgba(12, 18, 28, 0.94)' : 'rgba(255, 255, 255, 0.96)',
+        'line-width': [
+          'case',
+          isMajorAerialwayExpr,
+          5.2,
+          isSurfaceLiftExpr,
+          3.4,
+          4.2,
+        ],
+      },
+    },
+    {
+      id: 'osm-lifts-line',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'lifts',
+      minzoom: 10.5,
+      filter: isOperatingFilter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': [
+          'case',
+          isMajorAerialwayExpr,
+          effectiveDark || isSatellite ? '#E2E8F0' : '#273449',
+          isSurfaceLiftExpr,
+          effectiveDark || isSatellite ? '#94A3B8' : '#64748B',
+          effectiveDark || isSatellite ? '#CBD5E1' : '#334155',
+        ],
+        'line-width': [
+          'case',
+          isMajorAerialwayExpr,
+          2.6,
+          isSurfaceLiftExpr,
+          1.5,
+          2.0,
+        ],
+      },
+    },
+    {
+      id: 'osm-lifts-hit',
+      type: 'line',
+      source: 'openskimap',
+      'source-layer': 'lifts',
+      minzoom: 10.5,
+      filter: isOperatingFilter,
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': '#000000',
+        'line-width': 16,
+        'line-opacity': 0.005,
+      },
+    },
+  );
+
+  // 7. Block B — Non-RTT 3D & Screen-Space Layers (fill-extrusion, circle, symbol ONLY)
+  if (is3D && enable3DBuildings && !isSatellite) {
+    layers.push({
+      id: 'base-buildings-3d',
+      type: 'fill-extrusion',
+      source: 'openmaptiles',
+      'source-layer': 'building',
+      minzoom: 14.4,
+      paint: {
+        'fill-extrusion-color': effectiveDark ? '#243246' : '#DCE4EE',
+        'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
+        'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+        'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], 14.4, 0, 15.0, 0.82],
+      },
+    });
+  }
+
   if (contourDem) {
     layers.push({
       id: 'topo-contours-label',
@@ -1262,138 +1482,13 @@ export function buildWinterStyle({
         'text-halo-blur': 0.35,
       },
     },
-  );
-
-  // 7. Global OpenSkiMap Vector Layers (Runs, Lifts, Spots, Ski Areas)
-  const isNordicFilter: maplibregl.FilterSpecification = [
-    'in',
-    'nordic',
-    ['coalesce', ['get', 'uses'], ''],
-  ];
-  const isSkitourFilter: maplibregl.FilterSpecification = [
-    'in',
-    'skitour',
-    ['coalesce', ['get', 'uses'], ''],
-  ];
-  const isUngroomedFilter: maplibregl.FilterSpecification = [
-    'all',
-    ['!', isNordicFilter],
-    ['!', isSkitourFilter],
-    [
-      'any',
-      ['==', ['get', 'grooming'], 'backcountry'],
-      ['==', ['get', 'difficulty'], 'freeride'],
-    ],
-  ];
-  const isDownhillFilter: maplibregl.FilterSpecification = [
-    'all',
-    ['!', isNordicFilter],
-    ['!', isSkitourFilter],
-    ['!', isUngroomedFilter],
-  ];
-
-  const mountainPoiFilter: maplibregl.FilterSpecification = [
-    'in',
-    ['coalesce', ['get', 'subclass'], ['get', 'class'], ''],
-    [
-      'literal',
-      [
-        'alpine_hut',
-        'wilderness_hut',
-        'restaurant',
-        'cafe',
-        'biergarten',
-        'shelter',
-        'toilets',
-        'viewpoint',
-        'hospital',
-        'doctors',
-        'information',
-      ],
-    ],
-  ];
-
-  layers.push(
-    {
-      id: 'osm-runs-casing',
-      type: 'line',
-      source: 'openskimap',
-      'source-layer': 'runs',
-      minzoom: 10.5,
-      filter: isOperatingFilter,
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': runCasingColor,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 3.6, 14.5, 6.8],
-        'line-opacity': 0.92,
-      },
-    },
-    {
-      id: 'osm-runs-downhill',
-      type: 'line',
-      source: 'openskimap',
-      'source-layer': 'runs',
-      minzoom: 10.5,
-      filter: ['all', isOperatingFilter, isDownhillFilter],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': runDifficultyColor,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 2.1, 14.5, 4.0],
-        'line-opacity': 0.96,
-      },
-    },
-    {
-      id: 'osm-runs-ungroomed',
-      type: 'line',
-      source: 'openskimap',
-      'source-layer': 'runs',
-      minzoom: 10.5,
-      filter: ['all', isOperatingFilter, isUngroomedFilter],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': runDifficultyColor,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 2.0, 14.5, 3.8],
-        'line-dasharray': [2.2, 1.6],
-        'line-opacity': 0.94,
-      },
-    },
-    {
-      id: 'osm-runs-skitour',
-      type: 'line',
-      source: 'openskimap',
-      'source-layer': 'runs',
-      minzoom: 10.5,
-      filter: ['all', isOperatingFilter, isSkitourFilter],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': '#C2850A',
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 1.6, 14.5, 3.2],
-        'line-dasharray': [3, 2],
-        'line-opacity': 0.92,
-      },
-    },
-    {
-      id: 'osm-runs-nordic',
-      type: 'line',
-      source: 'openskimap',
-      'source-layer': 'runs',
-      minzoom: 10.5,
-      filter: ['all', isOperatingFilter, isNordicFilter],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': '#0F766E',
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10.5, 1.4, 14.5, 2.8],
-        'line-dasharray': [1.6, 1.4],
-        'line-opacity': 0.9,
-      },
-    },
     {
       id: 'osm-runs-arrows',
       type: 'symbol',
       source: 'openskimap',
       'source-layer': 'runs',
       minzoom: is3D ? 13.0 : 12.0,
-      filter: ['all', isOperatingFilter, isDownhillFilter],
+      filter: ['all', isSkiRunOperatingFilter, isDownhillFilter],
       layout: {
         'symbol-placement': 'line',
         'symbol-spacing': is3D ? 190 : 150,
@@ -1417,7 +1512,7 @@ export function buildWinterStyle({
       source: 'openskimap',
       'source-layer': 'runs',
       minzoom: 11.4,
-      filter: ['all', isOperatingFilter, ['any', ['has', 'name'], ['has', 'ref']]],
+      filter: ['all', isSkiRunOperatingFilter, ['any', ['has', 'name'], ['has', 'ref']]],
       layout: {
         'symbol-placement': 'line',
         'symbol-spacing': is3D ? 320 : 260,
@@ -1443,67 +1538,6 @@ export function buildWinterStyle({
         'text-halo-color': effectiveDark || isSatellite ? 'rgba(10, 16, 26, 0.94)' : 'rgba(255, 255, 255, 0.96)',
         'text-halo-width': is3D ? 2.8 : 2.6,
         'text-halo-blur': 0.35,
-      },
-    },
-    {
-      id: 'osm-runs-hit',
-      type: 'line',
-      source: 'openskimap',
-      'source-layer': 'runs',
-      minzoom: 10.5,
-      filter: isOperatingFilter,
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': '#000000',
-        'line-width': 16,
-        'line-opacity': 0.005,
-      },
-    },
-    {
-      id: 'osm-lifts-casing',
-      type: 'line',
-      source: 'openskimap',
-      'source-layer': 'lifts',
-      minzoom: 10.5,
-      filter: isOperatingFilter,
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': effectiveDark ? 'rgba(12, 18, 28, 0.94)' : 'rgba(255, 255, 255, 0.96)',
-        'line-width': [
-          'case',
-          isMajorAerialwayExpr,
-          5.2,
-          isSurfaceLiftExpr,
-          3.4,
-          4.2,
-        ],
-      },
-    },
-    {
-      id: 'osm-lifts-line',
-      type: 'line',
-      source: 'openskimap',
-      'source-layer': 'lifts',
-      minzoom: 10.5,
-      filter: isOperatingFilter,
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': [
-          'case',
-          isMajorAerialwayExpr,
-          effectiveDark || isSatellite ? '#E2E8F0' : '#273449',
-          isSurfaceLiftExpr,
-          effectiveDark || isSatellite ? '#94A3B8' : '#64748B',
-          effectiveDark || isSatellite ? '#CBD5E1' : '#334155',
-        ],
-        'line-width': [
-          'case',
-          isMajorAerialwayExpr,
-          2.6,
-          isSurfaceLiftExpr,
-          1.5,
-          2.0,
-        ],
       },
     },
     {
@@ -1558,20 +1592,6 @@ export function buildWinterStyle({
         'text-halo-color': effectiveDark || isSatellite ? 'rgba(10, 16, 26, 0.94)' : 'rgba(255, 255, 255, 0.96)',
         'text-halo-width': is3D ? 2.6 : 2.2,
         'text-halo-blur': 0.35,
-      },
-    },
-    {
-      id: 'osm-lifts-hit',
-      type: 'line',
-      source: 'openskimap',
-      'source-layer': 'lifts',
-      minzoom: 10.5,
-      filter: isOperatingFilter,
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': '#000000',
-        'line-width': 16,
-        'line-opacity': 0.005,
       },
     },
     {

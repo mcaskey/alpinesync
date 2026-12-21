@@ -97,7 +97,7 @@ export function useDeviceCompass({
       );
       if (rawHeading === null) return;
 
-      const smoothed = smoothHeadingDeg(lastSmoothedRef.current, rawHeading, 0.25);
+      const smoothed = smoothHeadingDeg(lastSmoothedRef.current, rawHeading, 0.22);
       if (
         lastSmoothedRef.current !== null &&
         Math.abs(shortestAngleDeltaDeg(lastSmoothedRef.current, smoothed)) < 0.5
@@ -121,8 +121,8 @@ export function useDeviceCompass({
       const now = performance.now();
       const isFirst = lastStateHeadingRef.current === null;
       const deltaOk =
-        isFirst || Math.abs(shortestAngleDeltaDeg(lastStateHeadingRef.current!, smoothed)) >= 2.5;
-      const intervalOk = isFirst || now - lastStateUpdateAtRef.current >= 120;
+        isFirst || Math.abs(shortestAngleDeltaDeg(lastStateHeadingRef.current!, smoothed)) >= 3.0;
+      const intervalOk = isFirst || now - lastStateUpdateAtRef.current >= 160;
 
       if (deltaOk && intervalOk) {
         lastStateHeadingRef.current = smoothed;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildWinterStyle, type BasemapMode } from '../src/map/winterStyle';
+import { buildUserAccuracyPointGeoJson } from '../src/map/squadRoutesEngine';
 import { shadeTerrariumSlopePixels } from '../src/map/slopeShaderCore';
 import { FrameSmoothnessMonitor } from '../src/lib/frameMonitor';
 
@@ -142,5 +143,72 @@ describe('AlpineSync v3.0.0 WebGL2 Rendering Engine', () => {
     }
     expect(mon.getEstimatedRefreshHz()).toBe(120);
     expect(mon.getFps()).toBeGreaterThanOrEqual(105);
+  });
+
+  it('keeps all draped layers in a single contiguous RTT stack across basemaps, 2D/3D, slope, and 3D buildings', () => {
+    const rttTypes = new Set(['background', 'fill', 'line', 'raster', 'hillshade', 'color-relief']);
+    const modes: BasemapMode[] = ['topo', 'night', 'satellite'];
+    for (const basemapMode of modes) {
+      for (const is3D of [true, false]) {
+        for (const showSlopeAngle of [true, false]) {
+          for (const enable3DBuildings of [true, false]) {
+            const style = buildWinterStyle({
+              theme: basemapMode === 'night' ? 'dark' : 'light',
+              basemapMode,
+              is3D,
+              showSlopeAngle,
+              enable3DBuildings,
+              offlineMode: false,
+              showOnlineTerrain: true,
+            });
+            let stacks = 0;
+            let inRtt = false;
+            for (const layer of style.layers) {
+              const isRtt = rttTypes.has(layer.type);
+              if (isRtt && !inRtt) {
+                stacks += 1;
+              }
+              inRtt = isRtt;
+            }
+            expect(
+              stacks,
+              `Expected 1 RTT stack for ${basemapMode} is3D=${is3D} slope=${showSlopeAngle} b3d=${enable3DBuildings}`,
+            ).toBe(1);
+          }
+        }
+      }
+    }
+  });
+
+  it('excludes non-ski uses (hike, sled, ice_skate) while keeping downhill ski runs', () => {
+    const style = buildWinterStyle({
+      theme: 'light',
+      basemapMode: 'topo',
+      is3D: true,
+      offlineMode: false,
+      showOnlineTerrain: true,
+    });
+    const downhill = style.layers.find((l) => l.id === 'osm-runs-downhill') as {
+      filter?: unknown;
+    };
+    const filterStr = JSON.stringify(downhill?.filter ?? '');
+    expect(filterStr).toContain('hike');
+    expect(filterStr).toContain('sled');
+    expect(filterStr).toContain('ice_skate');
+    expect(filterStr).toContain('downhill');
+  });
+
+  it('emits a non-RTT GPS accuracy Point with monotonic zoom-scaled radii', () => {
+    const fc = buildUserAccuracyPointGeoJson({ lng: 7.749, lat: 46.022, accuracyM: 32 });
+    expect(fc.features).toHaveLength(1);
+    expect(fc.features[0]?.geometry.type).toBe('Point');
+    const props = fc.features[0]?.properties as {
+      accuracyM: number;
+      radiusZ10: number;
+      radiusZ18: number;
+    };
+    expect(props.accuracyM).toBe(32);
+    expect(props.radiusZ10).toBeGreaterThanOrEqual(1);
+    expect(props.radiusZ18).toBeGreaterThan(props.radiusZ10);
   });
 });

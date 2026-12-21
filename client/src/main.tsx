@@ -6,9 +6,38 @@ import { App } from './App';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {
-      // Service worker registration is best-effort
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let isReloading = false;
+    let lastUpdateCheckAt = Date.now();
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || isReloading) return;
+      isReloading = true;
+      window.location.reload();
     });
+
+    navigator.serviceWorker
+      .register('/sw.js', { updateViaCache: 'none' })
+      .then((reg) => {
+        void reg.update().catch(() => undefined);
+
+        const checkForUpdate = () => {
+          const now = Date.now();
+          if (now - lastUpdateCheckAt < 60_000) return;
+          lastUpdateCheckAt = now;
+          void reg.update().catch(() => undefined);
+        };
+
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            checkForUpdate();
+          }
+        });
+        window.addEventListener('online', checkForUpdate);
+      })
+      .catch(() => {
+        // Service worker registration is best-effort
+      });
   });
 }
 

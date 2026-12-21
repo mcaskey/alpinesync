@@ -304,3 +304,29 @@ export function buildUserAccuracyCircleGeoJson(
     ],
   };
 }
+
+export function buildUserAccuracyPointGeoJson(
+  pos: { lng: number; lat: number; accuracyM?: number } | null,
+): GeoJSON.FeatureCollection {
+  if (!pos || !Number.isFinite(pos.lng) || !Number.isFinite(pos.lat)) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+
+  const radiusM = Math.max(8, Math.min(120, pos.accuracyM ?? 24));
+  const cosLat = Math.max(0.2, Math.cos((pos.lat * Math.PI) / 180));
+  const mPerPx10 = (156543.03392 * cosLat) / Math.pow(2, 10);
+  const mPerPx18 = (156543.03392 * cosLat) / Math.pow(2, 18);
+  const radiusZ10 = Math.max(1, Number((radiusM / mPerPx10).toFixed(3)));
+  const radiusZ18 = Math.min(320, Math.max(radiusZ10 + 1, Number((radiusM / mPerPx18).toFixed(2))));
+
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: { accuracyM: radiusM, radiusZ10, radiusZ18 },
+        geometry: { type: 'Point', coordinates: [pos.lng, pos.lat] },
+      },
+    ],
+  };
+}
