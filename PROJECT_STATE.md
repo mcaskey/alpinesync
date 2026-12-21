@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — AlpineSync
 
-## Status: COMPLETE & VERIFIED (`checkpoint/milestone-v200`, AlpineSync `v2.0.0`)
+## Status: COMPLETE & VERIFIED (`checkpoint/milestone-v210`, AlpineSync `v2.1.0`)
 
 ## C-Suite Phase 0 Quorum
 - **Primary Officer:** CVFXO (60fps MapLibre WebGL 3D winter terrain)
@@ -343,3 +343,27 @@
   - Live Copilot API: `GET /api/copilot/status` (`geminiChatAvailable: true`, `geminiLiveAvailable: true`), `POST /api/copilot/live-token` (`HTTP 200`, `auth_tokens/...`, `gemini-4-live`), `POST /api/copilot/chat` powder+avalanche (`set_map_layers` `showPowderRuns: true`, `showAvalancheLayers: true` + `avalancheBrief`), `POST /api/copilot/chat` `"navigate to vegan lunch"` (`navigate_to` + 4 Zermatt places: `Whymper-Stube`, `Findlerhof`, `Chez Vrony`, `Zermatt - Breuil-Cervinia`).
   - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --mode experience --simplicity calm --eight-widths`: **100 A** (`0` fail, `0` warn) across all 8 viewports (`w320`, `w375`, `w390`, `w768`, `w1024`, `w1280`, `w1440`, `w1920`).
   - Live Playwright E2E (`e2e_v200_copilot.py` on `https://alpinesync.vercel.app`): **0 console errors, 0 page errors, 0 HTTP >= 400 responses, 0 HUD overlaps** (`1440x900`, `390x844`); Cold Hero JS = ONLY `index-CNQEbEjE.js` + `vendor-maplibre-7VrgjE1W.js` (no `AlpineCopilotPanel`, `geminiLiveVoice`, `vendor-supabase`, `vendor-firebase`); Powder Runs ON + Avalanche 30-45° ON pills + Avalanche Slope Key rendered; `"navigate to vegan lunch"` returned verified Zermatt place (`Biner @ 46.0288,7.7536`) + `navigate_to` action.
+
+---
+
+## Milestone v13: AlpineSync v2.1.0 — Cross-Platform Native Voice, Pinned Copilot & Global Release (`checkpoint/milestone-v210`)
+- **Implementation Commit:** `7c1a621` (`feat(cross-platform): polish Android/iOS native voice, pinned Copilot sheet, vegan POI ranking & PWA shortcuts (v2.1.0)`)
+- **Native Android & iOS Voice/Audio Polish:**
+  - `mobile/android/app/src/main/java/dev/alpinesync/app/MainActivity.java`: added `BridgeWebChromeClient.onPermissionRequest` + `onRequestPermissionsResult` runtime `RECORD_AUDIO` grant on trusted origins (`localhost`, `127.0.0.1`, `alpinesync.vercel.app`), `AudioManager.STREAM_MUSIC`, and `setGeolocationEnabled(true)`.
+  - `mobile/ios/App/App/AppDelegate.swift` & `Info.plist`: configured `AVAudioSession` `.playAndRecord` / `.voiceChat` with `.defaultToSpeaker`, `.allowBluetooth`, `.allowBluetoothA2DP`, `.mixWithOthers`, updated `NSMicrophoneUsageDescription`, and added `NSSpeechRecognitionUsageDescription`.
+- **iOS Web Audio Unlock & Zero-Echo Mic Pipeline (`client/src/lib/geminiLiveVoice.ts`, `client/src/hooks/useAlpineCopilot.ts`):**
+  - Added synchronous `unlockLivePlaybackContext()` inside `startVoice()` before `fetchLiveVoiceToken()` so iOS Safari / WKWebView playback stays unlocked across async WebSocket setup.
+  - Added 0-gain `silentSinkNode` in mic capture so local mic audio never feeds back into speakers.
+- **Pinned Copilot Sheet, iOS 16px Inputs, 1-Tap Maps Handoff & PWA Shortcuts (`ExpandableSheet.tsx`, `AlpineCopilotPanel.tsx`, `manifest.webmanifest`, `App.tsx`, `server/src/routes/copilot.ts`):**
+  - Added `pinnedLayout` to `ExpandableSheet.tsx` and refactored `AlpineCopilotPanel.tsx` so header + scrollable messages + bottom composer stay pinned inside the viewport (`16px` mobile inputs prevent iOS auto-zoom; `"Alpine Copilot"` heading unclipped; 1-tap `Maps` walking directions link on place cards).
+  - Updated `manifest.webmanifest` (`background_color: "#F4F5F7"`, shortcuts `/?copilot=1`, `/?copilot=voice`, `/?sos=1`) + `App.tsx` shortcut param handler.
+  - Strengthened vegan dining ranking & prompt in `server/src/routes/copilot.ts` (demotes fondue/steakhouse-only venues) and allowed `alpinesync*.vercel.app` preview origins on `/api/copilot/live-token`.
+- **GitHub Release `v2.1.0` (`https://github.com/mcaskey/alpinesync/releases/tag/v2.1.0`, CI run `50773947875`):**
+  - **Android APK (`AlpineSync-android.apk`):** `2,354,825` bytes, signed release APK, `sha256:710345ff7c21fd6ce7f185ea805bc0eedcebcc14eb7c692ac5dde395c6a6befc` (`HTTP 200`).
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,600,640` bytes, compiled `arm64` IPA, `sha256:834d51689cfb08037d9f01be63f1e6af40c8c55d27e7541d9fcd2f4fed62d0ac` (`HTTP 200`).
+  - Live `/api/downloads` verified: `"version":"2.1.0"`, `"tag":"v2.1.0"`.
+- **Verification (`https://alpinesync.vercel.app` & `v2.1.0`):**
+  - `npm run typecheck` (`0` errors), `vitest run` (**18/18** test files, **110/110** tests), `npm run build` (`AlpineCopilotPanel` lazy chunk `17.94 kB`), `audit_components.py` (**30** files, `0` issues), `contrast_checker.py` (WCAG AAA), `wiring_guard.py` (`0` fail, `0` warn).
+  - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --mode experience --simplicity calm --eight-widths`: **100 A** (`0` fail, `0` warn) across all 8 viewports (`w320`–`w1920`).
+  - Live Copilot API: `/api/copilot/status` `200`, `/api/copilot/live-token` (`Origin: capacitor://localhost`) `200`, `/api/copilot/chat` (`"navigate to vegan lunch"`) `200`.
+  - Live Playwright E2E (`e2e_v210_all_platforms.py` on `https://alpinesync.vercel.app`): **0 console errors, 0 page errors, 0 HTTP >= 400 responses, 0 HUD overlaps** (`1440x900`, `390x844`); Cold Hero JS = ONLY `index-CcszHvFT.js` + `vendor-maplibre-7VrgjE1W.js`; `"Alpine Copilot"` unclipped (`scrollWidth === clientWidth`); header & composer pinned; `16px` mobile input; `Open walking directions in Maps` visible.
