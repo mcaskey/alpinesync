@@ -54,7 +54,7 @@ const FALLBACK_IOS_IPA_URL =
   'https://github.com/mcaskey/alpinesync/releases/latest/download/AlpineSync-ios.ipa';
 const FALLBACK_IOS_PROFILE_PATH = '/downloads/AlpineSync-iOS.mobileconfig';
 
-export const RELEASE_VERSION = '2.0.0';
+export const RELEASE_VERSION = '2.1.0';
 
 export function getFallbackDownloadManifest(): DownloadManifest {
   return {

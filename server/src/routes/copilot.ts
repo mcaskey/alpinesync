@@ -129,7 +129,7 @@ const FALLBACK_CHAT_MODEL = 'gemini-4-hydrogen';
 const LIVE_MODEL = 'gemini-4-live';
 const GEMINI_LIVE_WS_URL =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
-const USER_AGENT = 'AlpineSync/2.0.0';
+const USER_AGENT = 'AlpineSync/2.1.0';
 
 const CHAT_RATE_LIMIT = { maxRequests: 30, windowMs: 10 * 60 * 1000 };
 const LIVE_TOKEN_RATE_LIMIT = { maxRequests: 8, windowMs: 10 * 60 * 1000 };
@@ -405,7 +405,11 @@ function isOriginAllowedForLiveToken(req: Request): boolean {
     if (parsed.protocol === 'capacitor:' && parsed.hostname === 'localhost') {
       return true;
     }
-    return ALLOWED_LIVE_ORIGINS.has(parsed.hostname.toLowerCase());
+    const hostname = parsed.hostname.toLowerCase();
+    if (hostname.startsWith('alpinesync') && hostname.endsWith('.vercel.app')) {
+      return true;
+    }
+    return ALLOWED_LIVE_ORIGINS.has(hostname);
   } catch {
     return false;
   }
@@ -691,11 +695,15 @@ export async function resolveCopilotPlaces(
     if (isVegan) {
       if (p.dietaryNote) score += 200;
       if (/vegan|plant[- ]based/.test(text)) score += 150;
-      if (/vegetarian|falafel|thai|indian|asian|ramen|mediterranean|salad|bowl|bakery|cafe/.test(text)) {
-        score += 60;
+      if (
+        /vegetarian|falafel|thai|indian|asian|ramen|mediterranean|salad|bowl|bakery|cafe|bistro|hut/.test(
+          text,
+        )
+      ) {
+        score += 65;
       }
-      if (/fondue|raclette|steakhouse|steak house|butcher|grillhouse/.test(text) && !/vegan/.test(text)) {
-        score -= 200;
+      if (/fondue|raclette|whymper|steakhouse|steak house|butcher|metzgerei|churrasco|grillhouse/.test(text) && !/vegan/.test(text)) {
+        score -= 220;
       }
     } else if (p.source === 'local') {
       score += 40;
@@ -757,7 +765,7 @@ function buildSystemPrompt(ctx: CopilotContextSnapshot): string {
   lines.push(
     'Tool Rules:',
     `- When asked about powder AND avalanche layers, call BOTH set_map_layers (show_powder_runs: true, show_avalanche_layers: true) AND get_powder_report.`,
-    `- When asked for food, vegan lunch, or places, ALWAYS call search_places_and_navigate with up to 4 real known local places near ${mountainName} in place_hints. For vegan requests, pick genuine plant-based/vegan-friendly cafes, bakeries, Asian/Mediterranean/alpine-hut menus with vegan bowls/curries/soups, and avoid steakhouse-only or cheese-fondue-only places.`,
+    `- When asked for food, vegan lunch, or places, ALWAYS call search_places_and_navigate with up to 4 real known local places near ${mountainName} in place_hints. For vegan requests, NEVER suggest cheese-fondue-only or steakhouse-only venues (such as Whymper-Stube) — pick genuine plant-based/vegan-friendly restaurants, cafes, bakeries, or Asian/Mediterranean/alpine-hut spots with vegan bowls, curries, or soups.`,
     '- Keep replies crisp (1-3 spoken-friendly sentences) confirming actions taken.',
   );
 

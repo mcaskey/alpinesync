@@ -27,6 +27,7 @@ import {
 import {
   BrowserSpeechVoiceFallback,
   GeminiLiveVoiceSession,
+  unlockLivePlaybackContext,
   type GeminiLiveVoiceState,
 } from '../lib/geminiLiveVoice';
 
@@ -589,6 +590,7 @@ export function useAlpineCopilot({
         return;
       }
 
+      const unlockedPlaybackCtx = unlockLivePlaybackContext();
       try {
         const tokenResp = await fetchLiveVoiceToken();
         const session = new GeminiLiveVoiceSession({
@@ -596,6 +598,7 @@ export function useAlpineCopilot({
           wsUrl: tokenResp.wsUrl,
           model: tokenResp.model,
           voiceName,
+          playbackContext: unlockedPlaybackCtx,
           systemPrompt: buildCopilotSystemPrompt(ctx),
           onStateChange: (s) => {
             const active =
@@ -669,6 +672,9 @@ export function useAlpineCopilot({
         await session.connect();
       } catch {
         liveSessionRef.current = null;
+        if (unlockedPlaybackCtx) {
+          void unlockedPlaybackCtx.close().catch(() => {});
+        }
         startSpeechFallback(voiceName);
       }
     },

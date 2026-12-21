@@ -15,6 +15,7 @@ interface ExpandableSheetProps {
   icon: ReactNode;
   size: SheetSize;
   variant?: 'standard' | 'tall';
+  pinnedLayout?: boolean;
   headerExtra?: ReactNode;
   onChangeSize: (next: SheetSize) => void;
   onClose: () => void;
@@ -45,6 +46,7 @@ export const ExpandableSheet = memo(function ExpandableSheet({
   icon,
   size,
   variant = 'standard',
+  pinnedLayout = false,
   headerExtra,
   onChangeSize,
   onClose,
@@ -131,12 +133,17 @@ export const ExpandableSheet = memo(function ExpandableSheet({
     }
   };
 
+  const baseSheetClasses = getSheetContainerClasses(size, variant);
+  const resolvedSheetClasses = pinnedLayout
+    ? baseSheetClasses.replace('overflow-y-auto', 'flex flex-col overflow-hidden')
+    : baseSheetClasses;
+
   return (
     <aside
       aria-label={ariaLabel}
       data-testid={sheetTestId}
       data-sheet-size={size}
-      className={`hud-glass ${getSheetContainerClasses(size, variant)}`}
+      className={`hud-glass ${resolvedSheetClasses}`}
       style={{
         transform: `translate3d(0, ${dragOffsetPx}px, 0)`,
         transition: isDragging
@@ -154,13 +161,13 @@ export const ExpandableSheet = memo(function ExpandableSheet({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={resetDrag}
-        className="flex cursor-ns-resize touch-none items-center justify-center pb-1.5 pt-0.5"
+        className="flex shrink-0 cursor-ns-resize touch-none items-center justify-center pb-1.5 pt-0.5"
       >
         <span className="h-1 w-9 rounded-full bg-[var(--color-border-whisper)]" />
       </div>
 
       {/* Header Row with Contract / Expand / Close */}
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex shrink-0 items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => {
@@ -172,7 +179,11 @@ export const ExpandableSheet = memo(function ExpandableSheet({
         >
           <span className="shrink-0">{icon}</span>
           <div className="min-w-0 flex-1">
-            <h2 className="truncate font-[var(--font-display)] text-2xl font-bold leading-none text-[var(--color-ink-primary)]">
+            <h2
+              className={`truncate font-[var(--font-display)] font-bold text-[var(--color-ink-primary)] ${
+                pinnedLayout ? 'text-xl leading-tight' : 'text-2xl leading-none'
+              }`}
+            >
               {title}
             </h2>
             {subtitle && (
@@ -218,7 +229,15 @@ export const ExpandableSheet = memo(function ExpandableSheet({
         </div>
       </div>
 
-      {size !== 'compact' && <div className="mt-3">{children}</div>}
+      {size !== 'compact' && (
+        <div
+          className={
+            pinnedLayout ? 'mt-2.5 flex min-h-0 flex-1 flex-col overflow-hidden' : 'mt-3'
+          }
+        >
+          {children}
+        </div>
+      )}
     </aside>
   );
 });

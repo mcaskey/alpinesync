@@ -1,14 +1,37 @@
 {
   "name": "AlpineSync — Offline Mountain Navigation",
   "short_name": "AlpineSync",
-  "description": "Offline-first 60fps ski resort navigation, live group tracking, last-lift guardrails, and smart meetup routing.",
+  "description": "Offline-first 3D ski navigation, Gemini 4 Live voice copilot, powder & avalanche layers, live squad tracking, and emergency safety.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#0B1220",
+  "background_color": "#F4F5F7",
   "theme_color": "#1D5FA8",
   "categories": ["navigation", "sports", "travel"],
+  "shortcuts": [
+    {
+      "name": "Ask Alpine AI",
+      "short_name": "Ask AI",
+      "description": "Open Alpine Copilot chat for powder, avalanche, and dining.",
+      "url": "/?copilot=1",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Live Voice Copilot",
+      "short_name": "Voice AI",
+      "description": "Start Gemini 4 Live hands-free voice navigation.",
+      "url": "/?copilot=voice",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Emergency SOS",
+      "short_name": "SOS",
+      "description": "Open ski patrol numbers, coordinates, whistle, and strobe.",
+      "url": "/?sos=1",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
   "icons": [
     {
       "src": "/icons/icon-180.png",

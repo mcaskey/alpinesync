@@ -9,6 +9,7 @@ import {
 import {
   Check,
   Compass,
+  ExternalLink,
   MapPin,
   Mic,
   MicOff,
@@ -322,15 +323,9 @@ export const AlpineCopilotPanel = memo(function AlpineCopilotPanel({
     0.24 + rmsLevel * 0.48,
   ];
 
-  const headerExtra = (
-    <div className="flex items-center gap-1">
-      <span
-        data-testid="copilot-engine-badge"
-        className="rounded-lg border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-2 py-1 text-[11px] font-semibold text-[var(--color-ink-primary)]"
-      >
-        {badgeLabel}
-      </span>
-      {messages.length > 0 && onClearMessages && (
+  const headerExtra =
+    messages.length > 0 && onClearMessages ? (
+      <div className="flex items-center gap-1">
         <button
           type="button"
           data-testid="copilot-clear-btn"
@@ -341,9 +336,8 @@ export const AlpineCopilotPanel = memo(function AlpineCopilotPanel({
         >
           <Trash2 className="h-4 w-4" />
         </button>
-      )}
-    </div>
-  );
+      </div>
+    ) : undefined;
 
   return (
     <ExpandableSheet
@@ -353,22 +347,31 @@ export const AlpineCopilotPanel = memo(function AlpineCopilotPanel({
       icon={<Sparkles className="h-5 w-5 text-[var(--color-ink-muted)]" />}
       size={normalizedSize}
       variant="tall"
+      pinnedLayout
       headerExtra={headerExtra}
       onChangeSize={(next) => onChangeSheetSize?.(next)}
       onClose={onClose}
       closeAriaLabel="Close Alpine Copilot"
       sheetTestId="alpine-copilot-sheet"
     >
-      <div className="flex flex-col gap-3">
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5">
         {/* Collapsed-by-default Voice & Compute Settings */}
-        <details className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)]/75 px-3 py-2">
+        <details className="shrink-0 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)]/75 px-3 py-2">
           <summary className="flex min-h-[36px] cursor-pointer list-none items-center justify-between text-xs font-semibold text-[var(--color-ink-muted)]">
             <span className="flex items-center gap-1.5">
               <Settings2 className="h-3.5 w-3.5" />
               <span>Voice &amp; Compute Settings</span>
             </span>
-            <span className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
-              {selectedVoice}
+            <span className="flex items-center gap-1.5">
+              <span
+                data-testid="copilot-engine-badge"
+                className="rounded-md border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-ink-primary)]"
+              >
+                {badgeLabel}
+              </span>
+              <span className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                {selectedVoice}
+              </span>
             </span>
           </summary>
           <div className="mt-2.5 grid gap-2.5 border-t border-[var(--color-border-whisper)] pt-2.5">
@@ -397,7 +400,7 @@ export const AlpineCopilotPanel = memo(function AlpineCopilotPanel({
                 onChange={(e) => setLocalMetalUrl(e.target.value)}
                 onBlur={handleMetalUrlBlur}
                 placeholder="http://127.0.0.1:8081/v1"
-                className="min-h-[44px] rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-2.5 text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)]/70"
+                className="min-h-[44px] rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)] px-2.5 text-[16px] text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)]/70 sm:text-sm"
               />
             </label>
           </div>
@@ -408,7 +411,7 @@ export const AlpineCopilotPanel = memo(function AlpineCopilotPanel({
           <div
             role="status"
             aria-live="polite"
-            className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3"
+            className="shrink-0 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-3"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
@@ -477,7 +480,7 @@ export const AlpineCopilotPanel = memo(function AlpineCopilotPanel({
 
         {/* Empty State or Message List */}
         {messages.length === 0 ? (
-          <div className="space-y-2">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pr-0.5">
             <p className="text-xs font-medium text-[var(--color-ink-muted)]">
               Ask for powder stashes, avalanche slope angles, vegan dining, or live mountain conditions.
             </p>
@@ -499,7 +502,7 @@ export const AlpineCopilotPanel = memo(function AlpineCopilotPanel({
         ) : (
           <div
             aria-live="polite"
-            className="flex max-h-[38dvh] flex-col gap-2.5 overflow-y-auto pr-0.5 lg:max-h-[46dvh]"
+            className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overscroll-contain pr-0.5"
           >
             {messages.map((msg) => {
               const isUser = msg.role === 'user';
@@ -620,6 +623,23 @@ export const AlpineCopilotPanel = memo(function AlpineCopilotPanel({
                               <MapPin className="h-3.5 w-3.5" />
                               <span>Show on Map</span>
                             </button>
+                            {place.lngLat && (
+                              <a
+                                href={
+                                  typeof navigator !== 'undefined' &&
+                                  /iphone|ipad|ipod/i.test(navigator.userAgent || '')
+                                    ? `maps://?daddr=${place.lngLat[1]},${place.lngLat[0]}&dirflg=w`
+                                    : `https://www.google.com/maps/dir/?api=1&destination=${place.lngLat[1]},${place.lngLat[0]}&travelmode=walking`
+                                }
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label="Open walking directions in Maps"
+                                className="hud-press flex min-h-[44px] shrink-0 items-center justify-center gap-1 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-2.5 text-xs font-semibold text-[var(--color-ink-primary)]"
+                              >
+                                <ExternalLink className="h-3.5 w-3.5" />
+                                <span>Maps</span>
+                              </a>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -724,7 +744,10 @@ export const AlpineCopilotPanel = memo(function AlpineCopilotPanel({
         )}
 
         {/* Bottom Composer */}
-        <form onSubmit={handleFormSubmit} className="flex items-center gap-1.5 pt-1">
+        <form
+          onSubmit={handleFormSubmit}
+          className="flex shrink-0 items-center gap-1.5 border-t border-[var(--color-border-whisper)] pt-2"
+        >
           <input
             type="text"
             data-testid="copilot-chat-input"
@@ -732,7 +755,7 @@ export const AlpineCopilotPanel = memo(function AlpineCopilotPanel({
             onChange={(e) => setDraft(e.target.value)}
             placeholder="Ask about powder, avalanche layers, vegan lunch..."
             aria-label="Ask Alpine Copilot"
-            className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-xs text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)]/75"
+            className="min-h-[44px] min-w-0 flex-1 rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] px-3 text-[16px] text-[var(--color-ink-primary)] placeholder:text-[var(--color-ink-muted)]/75 sm:text-sm"
           />
           <button
             type="submit"

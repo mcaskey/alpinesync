@@ -11,7 +11,7 @@ on:
       release_tag:
         description: "GitHub Release tag to publish or update"
         required: false
-        default: "v2.0.0"
+        default: "v2.1.0"
         type: string
   push:
     tags:
@@ -178,7 +178,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          RELEASE_TAG="${{ inputs.release_tag || 'v2.0.0' }}"
+          RELEASE_TAG="${{ inputs.release_tag || 'v2.1.0' }}"
           if [[ "${{ github.ref_type }}" == "tag" ]]; then
             RELEASE_TAG="${{ github.ref_name }}"
           fi

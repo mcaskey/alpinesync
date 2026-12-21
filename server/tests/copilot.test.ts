@@ -423,6 +423,11 @@ describe('Copilot API routes (/api/copilot/*)', () => {
       expect(typeof okRes.body.expiresAt).toBe('string');
       expect(JSON.stringify(okRes.body)).not.toContain(secretKey);
 
+      const previewRes = await request(app)
+        .post('/api/copilot/live-token')
+        .set('Origin', 'https://alpinesync-preview-123.vercel.app');
+      expect(previewRes.status).toBe(200);
+
       // 7 more allowed on this app (1 already used by okRes = 8 total)
       const rateApp = createVercelApp({ fetchImpl: fetchMock });
       for (let i = 0; i < 8; i++) {

@@ -9,6 +9,7 @@ import {
   downsampleBuffer,
   float32ToPcm16Base64,
   pcm16Base64ToFloat32,
+  unlockLivePlaybackContext,
 } from '../src/lib/geminiLiveVoice';
 
 function makeContext(): CopilotContextSnapshot {
@@ -276,5 +277,9 @@ describe('copilotLocalFallback offline engine', () => {
         targetName: 'Blue Sky Tree Stash',
       }),
     );
+  });
+
+  it('safely returns null from unlockLivePlaybackContext outside a browser DOM', () => {
+    expect(unlockLivePlaybackContext()).toBeNull();
   });
 });

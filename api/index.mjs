@@ -25390,7 +25390,7 @@ var DEFAULT_CHAT_MODEL = "gemini-3.5-flash-lite";
 var FALLBACK_CHAT_MODEL = "gemini-4-hydrogen";
 var LIVE_MODEL = "gemini-4-live";
 var GEMINI_LIVE_WS_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
-var USER_AGENT = "AlpineSync/2.0.0";
+var USER_AGENT = "AlpineSync/2.1.0";
 var CHAT_RATE_LIMIT = { maxRequests: 30, windowMs: 10 * 60 * 1e3 };
 var LIVE_TOKEN_RATE_LIMIT = { maxRequests: 8, windowMs: 10 * 60 * 1e3 };
 var MAX_PLACE_DISTANCE_M = 25e3;
@@ -25619,7 +25619,11 @@ function isOriginAllowedForLiveToken(req) {
     if (parsed.protocol === "capacitor:" && parsed.hostname === "localhost") {
       return true;
     }
-    return ALLOWED_LIVE_ORIGINS.has(parsed.hostname.toLowerCase());
+    const hostname = parsed.hostname.toLowerCase();
+    if (hostname.startsWith("alpinesync") && hostname.endsWith(".vercel.app")) {
+      return true;
+    }
+    return ALLOWED_LIVE_ORIGINS.has(hostname);
   } catch {
     return false;
   }
@@ -25820,11 +25824,13 @@ async function resolveCopilotPlaces(params, fetchImpl = fetch) {
     if (isVegan) {
       if (p.dietaryNote) score += 200;
       if (/vegan|plant[- ]based/.test(text)) score += 150;
-      if (/vegetarian|falafel|thai|indian|asian|ramen|mediterranean|salad|bowl|bakery|cafe/.test(text)) {
-        score += 60;
+      if (/vegetarian|falafel|thai|indian|asian|ramen|mediterranean|salad|bowl|bakery|cafe|bistro|hut/.test(
+        text
+      )) {
+        score += 65;
       }
-      if (/fondue|raclette|steakhouse|steak house|butcher|grillhouse/.test(text) && !/vegan/.test(text)) {
-        score -= 200;
+      if (/fondue|raclette|whymper|steakhouse|steak house|butcher|metzgerei|churrasco|grillhouse/.test(text) && !/vegan/.test(text)) {
+        score -= 220;
       }
     } else if (p.source === "local") {
       score += 40;
@@ -25880,7 +25886,7 @@ function buildSystemPrompt(ctx) {
   lines.push(
     "Tool Rules:",
     `- When asked about powder AND avalanche layers, call BOTH set_map_layers (show_powder_runs: true, show_avalanche_layers: true) AND get_powder_report.`,
-    `- When asked for food, vegan lunch, or places, ALWAYS call search_places_and_navigate with up to 4 real known local places near ${mountainName} in place_hints. For vegan requests, pick genuine plant-based/vegan-friendly cafes, bakeries, Asian/Mediterranean/alpine-hut menus with vegan bowls/curries/soups, and avoid steakhouse-only or cheese-fondue-only places.`,
+    `- When asked for food, vegan lunch, or places, ALWAYS call search_places_and_navigate with up to 4 real known local places near ${mountainName} in place_hints. For vegan requests, NEVER suggest cheese-fondue-only or steakhouse-only venues (such as Whymper-Stube) \u2014 pick genuine plant-based/vegan-friendly restaurants, cafes, bakeries, or Asian/Mediterranean/alpine-hut spots with vegan bowls, curries, or soups.`,
     "- Keep replies crisp (1-3 spoken-friendly sentences) confirming actions taken."
   );
   return lines.join("\n");
@@ -26344,7 +26350,7 @@ Respond strictly with JSON: {"reply": string, "actions": Array, "placeQuery"?: s
 
 // server/src/routes/downloads.ts
 var import_express3 = __toESM(require_express2(), 1);
-var RELEASE_VERSION = process.env.ALPINESYNC_RELEASE_VERSION || "2.0.0";
+var RELEASE_VERSION = process.env.ALPINESYNC_RELEASE_VERSION || "2.1.0";
 var RELEASE_TAG = `v${RELEASE_VERSION}`;
 var FALLBACK_LEGACY_TAG = "v1.0.0";
 var GITHUB_REPO_SLUG = "mcaskey/alpinesync";

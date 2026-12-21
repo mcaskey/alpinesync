@@ -20,6 +20,7 @@ export interface GeminiLiveVoiceOptions {
   systemPrompt: string;
   voiceName?: string;
   model?: string;
+  playbackContext?: AudioContext | null;
   onStateChange?: (state: GeminiLiveVoiceState) => void;
   onMicLevel?: (level: number) => void;
   onInputTranscript?: (text: string) => void;
@@ -108,6 +109,40 @@ function computeRms(samples: Float32Array): number {
   return Math.min(1, Math.sqrt(sumSq / samples.length) * 3.2);
 }
 
+/**
+ * Must be called synchronously inside a user tap/click handler on iOS Safari / WKWebView
+ * so Web Audio playback stays unlocked across async token fetch & WebSocket setup.
+ */
+export function unlockLivePlaybackContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+
+  let ctx: AudioContext;
+  try {
+    ctx = new AudioCtx({ sampleRate: LIVE_OUTPUT_SAMPLE_RATE });
+  } catch {
+    ctx = new AudioCtx();
+  }
+
+  try {
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    const silentBuffer = ctx.createBuffer(1, 1, ctx.sampleRate || LIVE_OUTPUT_SAMPLE_RATE);
+    const src = ctx.createBufferSource();
+    src.buffer = silentBuffer;
+    src.connect(ctx.destination);
+    src.start(0);
+  } catch {
+    // Ignore autoplay-policy restrictions in headless/restricted environments
+  }
+
+  return ctx;
+}
+
 const WORKLET_PROCESSOR_CODE = `
 class PcmCaptureProcessor extends AudioWorkletProcessor {
   process(inputs) {
@@ -163,6 +198,7 @@ export class GeminiLiveVoiceSession {
   private sourceNode: MediaStreamAudioSourceNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
   private scriptNode: ScriptProcessorNode | null = null;
+  private silentSinkNode: GainNode | null = null;
   private workletBlobUrl: string | null = null;
   private pcmAccum: number[] = [];
 
@@ -173,6 +209,7 @@ export class GeminiLiveVoiceSession {
 
   constructor(options: GeminiLiveVoiceOptions) {
     this.options = options;
+    this.playbackCtx = options.playbackContext ?? null;
   }
 
   getState(): GeminiLiveVoiceState {
@@ -420,6 +457,10 @@ export class GeminiLiveVoiceSession {
 
     const source = ctx.createMediaStreamSource(stream);
     this.sourceNode = source;
+    const silentSink = ctx.createGain();
+    silentSink.gain.value = 0;
+    silentSink.connect(ctx.destination);
+    this.silentSinkNode = silentSink;
     const inputRate = ctx.sampleRate;
 
     if (ctx.audioWorklet && typeof Blob !== 'undefined') {
@@ -435,7 +476,7 @@ export class GeminiLiveVoiceSession {
           this.handleMicSamples(e.data, inputRate);
         };
         source.connect(worklet);
-        worklet.connect(ctx.destination);
+        worklet.connect(silentSink);
         this.workletNode = worklet;
         return;
       } catch {
@@ -449,7 +490,7 @@ export class GeminiLiveVoiceSession {
       this.handleMicSamples(new Float32Array(channelData), inputRate);
     };
     source.connect(processor);
-    processor.connect(ctx.destination);
+    processor.connect(silentSink);
     this.scriptNode = processor;
   }
 
@@ -589,6 +630,10 @@ export class GeminiLiveVoiceSession {
     if (this.sourceNode) {
       this.sourceNode.disconnect();
       this.sourceNode = null;
+    }
+    if (this.silentSinkNode) {
+      this.silentSinkNode.disconnect();
+      this.silentSinkNode = null;
     }
     if (this.workletBlobUrl) {
       URL.revokeObjectURL(this.workletBlobUrl);

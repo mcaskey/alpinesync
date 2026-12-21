@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 import Capacitor
 
@@ -14,11 +15,27 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             diskPath: "alpinesync-http-cache"
         )
 
+        configureAudioSession()
+
         // Tune WKWebView for 120fps WebGL rendering without overscroll rubber-banding or touch delay
         DispatchQueue.main.async {
             self.configureWebViewPerformance()
         }
         return true
+    }
+
+    private func configureAudioSession() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(
+                .playAndRecord,
+                mode: .voiceChat,
+                options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP, .mixWithOthers]
+            )
+            try session.setActive(true)
+        } catch {
+            // Ignore audio session configuration failures on simulators or restricted audio routes
+        }
     }
 
     private func configureWebViewPerformance() {
@@ -64,6 +81,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func applicationDidBecomeActive(_ application: UIApplication) {
         // Restart any tasks that were paused (or not yet started) while the application was inactive. If the application was previously in the background, optionally refresh the user interface.
+        configureAudioSession()
         configureWebViewPerformance()
     }
 

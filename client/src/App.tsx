@@ -1349,6 +1349,32 @@ function MainExperience() {
     ],
   );
 
+  // PWA & deep-link shortcut handling (?copilot=1, ?copilot=voice, ?sos=1)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const copilotParam = params.get('copilot');
+    const sosParam = params.get('sos');
+    if (!copilotParam && !sosParam) return;
+
+    if (copilotParam === 'voice') {
+      setCopilotAutoStartVoice(true);
+      setCopilotOpen(true);
+      params.delete('copilot');
+    } else if (copilotParam === '1' || copilotParam === 'true') {
+      setCopilotAutoStartVoice(false);
+      setCopilotOpen(true);
+      params.delete('copilot');
+    }
+    if (sosParam === '1' || sosParam === 'true') {
+      handleOpenSos(false);
+      params.delete('sos');
+    }
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', nextUrl);
+  }, [handleOpenSos]);
+
   const prefetchedChunksRef = useRef(false);
   const handleMapReady = useCallback(() => {
     hideNativeSplashScreen();
