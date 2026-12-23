@@ -436,3 +436,28 @@
   - `npm test` (**20/20** test files, **120/120** tests), `npm run typecheck` (`0` errors), `npm run build` (`0` errors, Cold Hero `index-*.js` + `vendor-maplibre-*.js`), `audit_components.py` (**30** files, `0` issues).
   - Live Playwright WebGL2 check on `https://alpinesync.vercel.app`: **`rttStackCount: 1`**, `rttSlotsPerTile: [[0]]`, `0` console/page/HTTP errors, `0` mid-gesture `setPixelRatio` calls, and visual inspection of `live_v302.png` + `local_fix_0..3.png` confirmed crisp, rock-solid run lines and upright 3D labels.
   - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --eight-widths`: **100 A** (`w320`, `w375`, `w390`), **94 A** (`w768`–`w1920`), `0` fails across all 8 viewports.
+
+---
+
+## Milestone v17: AlpineSync v3.1.0 / v3.1.1 — Unified Zero-Overlap HUD, On-Slope Elevation/TBT Evolution, Hardened SW Auto-Refresh & Native Release (`checkpoint/milestone-v311`)
+- **Implementation Commits:**
+  - `e4647cb` (`feat(v3.1.0): add 3D trail elevation profiles & flyover, live auto-advancing TBT, ski cockpit pill, difficulty filter, mobile sun scrubber, tilt presets & snow-line bar`)
+  - `1c8b44c` (`fix(hud,sw,ci): unify bottom-left HUD stack, harden SW cache auto-refresh & switch iOS CI to macos-14 (v3.1.1)`)
+  - `d93efaf` (`fix(ui,ci): remove desktop TopBar backdrop bridge, ignore pre-tile 0m DEM read & use macos-latest runner`)
+- **On-Slope Feature & Wayfind Evolution (`v3.1.0`):**
+  - **3D Trail Elevation & Steepness Sparkline + 1-Tap Flyover (`FeatureElevationSparkline.tsx`, `MapInspectCard.tsx`, `AlpineMapStage.tsx`):** 24-point DEM terrain elevation profile (`min/max`, `maxPitchDeg`) plus smooth 8-keyframe 3D trail/lift `flyoverFeatureCoords` tour.
+  - **Live Auto-Advancing Turn-by-Turn & Off-Route Recalculate (`client/src/lib/routeProgress.ts`, `TurnByTurnBanner.tsx`):** Live GPS progress bar, remaining distance/ETA, automatic step advancement, and 1-tap `Off route · Recalculate from GPS` (`> 140m`).
+  - **Progressive `LiveSkiCockpitPill` + Real DEM Altitude Fusion (`LiveSkiCockpitPill.tsx`, `AlpineMapStage.tsx`, `App.tsx`):** Lazy `0.75 kB` gzip pill (shown only when real GPS is active) fusing real Mapterhorn DEM altitude (`elev > 1` + post-`idle` fallback) when GPS `altitude` is absent, with 1-tap `Log Run`.
+  - **Mobile & Desktop Controls (`TopBar.tsx`, `AlpineLegendBar.tsx`, `CompassControl.tsx`, `MountainDrawer.tsx`, `tokens.css`):** Imperative `Trail Difficulty` 4-pill filter (preserving `rttStackCount === 1`), mobile `Sun & Shade` scrubber, `Get Android & iOS Apps` button in `TopBar -> Layers`, `3D Camera Tilt` (`2D`/`35°`/`54°`/`66°`) presets in `CompassControl`, Swiss `Snow-Line & Dry Zone` elevation ruler in `MountainDrawer`, desktop MapLibre `ScaleControl` at `top: 4.9rem; left: 1rem`, `60s` `/api/downloads` cache TTL, and removal of dead fake-data `useRunRecorder.ts`.
+- **Zero-Overlap Unified HUD Stack & Cache Hardening (`v3.1.1`):**
+  - **Unified Bottom-Left HUD Flex Stack (`App.tsx`, `WalkieTalkieBar.tsx`, `LiveSkiCockpitPill.tsx`, `CopilotLauncherButton.tsx`, `AlpineLegendBar.tsx`, `BottomDock.tsx`):** Consolidated all bottom-left floating pills into `[data-testid="hud-bottom-left-stack"]` above `BottomDock` (`Math.max(Math.ceil(h + 12), 78)` px clearance), eliminating signed-in/GPS/walkie-talkie overlaps across `320px`–`1920px`. Removed desktop `TopBar` outer `hud-glass` backdrop bridge (`max-md:backdrop-blur-md`).
+  - **Hardened SW & HTML Cache (`vercel.json`, `client/public/sw.js` `alpinesync-v21`, `client/src/main.tsx`):** Added `Cache-Control: no-cache, no-store, must-revalidate` on `/` and `/index.html`, `{ cache: 'reload' }` on SW `install`, and `SW_UPDATED` client postMessage reload on `activate`.
+- **GitHub Release `v3.1.1` (`https://github.com/mcaskey/alpinesync/releases/tag/v3.1.1`, CI run `51442874838` on `macos-latest`):**
+  - **Android APK (`AlpineSync-android.apk`):** `2,506,579` bytes, signed R8 release APK (`versionCode 21`, `versionName "3.1.1"`), `sha256:d9f202e46a54fb480cacfcefafe1082c2461178a5abb9a63ac558dc7d181b5de` (`HTTP 302 -> 200`).
+  - **iOS IPA (`AlpineSync-ios.ipa`):** `1,753,343` bytes, compiled `arm64` IPA (`CURRENT_PROJECT_VERSION = 21`, `MARKETING_VERSION = 3.1.1`), `sha256:7987eb9607dc4cc28a867ef051bb96763ab012d37c5bce62bbfbb7f70d838ddb` (`HTTP 302 -> 200`).
+  - Live `/api/downloads`: verified `"version": "3.1.1"`, `"tag": "v3.1.1"`, `android.published: true`, `ios.published: true`.
+- **Verification (`https://alpinesync.vercel.app` & `v3.1.1`):**
+  - `npm test`: **21/21** test files, **124/124** tests passing (`v310Features.test.ts` + HUD stack invariants); `npm run typecheck`: `0` errors; `npm run build`: `0` errors, Cold Hero JS strictly `index-*.js` + `vendor-maplibre-*.js`.
+  - `audit_components.py client/src`: **32** files, `0` issues; `wiring_guard.py verify`: `PASS` (`0` fail, `0` warn).
+  - `ui_diff_fidelity.py probe https://alpinesync.vercel.app --mode experience --simplicity calm --eight-widths`: **100 A (`0` fails, `0` warns) across all 8/8 viewports (`w320`–`w1920`)**.
+  - Multi-pill HUD overlap Playwright stress test (`w320`, `w390`, `w1024`, `w1440` with mock GPS active) + live `https://alpinesync.vercel.app` visual verification (`live_v311_mobile.png`, `live_v311_desktop.png`): `0` overlaps, `0` console/page/HTTP errors, real Zermatt DEM elevation (`1,923 m`), and clean transparent desktop TopBar.
