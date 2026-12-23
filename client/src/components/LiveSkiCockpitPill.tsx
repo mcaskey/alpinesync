@@ -30,7 +30,7 @@ export const LiveSkiCockpitPill = memo(function LiveSkiCockpitPill({
       role="region"
       aria-label="Live ski altitude and speed"
       data-testid="live-ski-cockpit-pill"
-      className="hud-glass pointer-events-auto fixed bottom-[calc(var(--dock-clearance)+3.75rem)] left-2 z-20 flex items-center gap-2 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 px-2.5 py-1.5 shadow-md lg:bottom-4 lg:left-44"
+      className="hud-glass pointer-events-auto relative flex max-w-full items-center gap-2 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 px-2.5 py-1.5 shadow-md"
     >
       <div className="flex items-center gap-2.5 pr-1">
         <Mountain className="h-4 w-4 shrink-0 text-[var(--color-ink-muted)]" />

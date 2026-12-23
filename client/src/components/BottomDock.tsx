@@ -24,20 +24,31 @@ export const BottomDock = memo(function BottomDock({ activeTab, onSelectTab, unr
     const el = navRef.current;
     if (!el) return;
 
+    let active = true;
     const updateClearance = () => {
+      if (!active) return;
       const h = el.getBoundingClientRect().height;
       if (h > 0) {
-        document.documentElement.style.setProperty('--dock-clearance', `${Math.ceil(h + 10)}px`);
+        document.documentElement.style.setProperty(
+          '--dock-clearance',
+          `${Math.max(Math.ceil(h + 12), 78)}px`,
+        );
       }
     };
 
     updateClearance();
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateClearance) : null;
     ro?.observe(el);
+    window.addEventListener('resize', updateClearance);
     window.visualViewport?.addEventListener('resize', updateClearance);
+    if (typeof document.fonts?.ready?.then === 'function') {
+      void document.fonts.ready.then(updateClearance);
+    }
 
     return () => {
+      active = false;
       ro?.disconnect();
+      window.removeEventListener('resize', updateClearance);
       window.visualViewport?.removeEventListener('resize', updateClearance);
     };
   }, []);

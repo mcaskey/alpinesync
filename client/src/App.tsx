@@ -2258,24 +2258,7 @@ function MainExperience() {
         onLocateMe={userLocation.locateMe}
       />
 
-      {/* Desktop Trail Key & Solar Aspect Pill */}
-      <AlpineLegendBar
-        visible={Boolean(
-          activeTab === 'map' &&
-            !copilotOpen &&
-            !selectedOsmFeature &&
-            !selectedMember &&
-            !selectedMeetupPin &&
-            !(session && squad.activeGroupId && walkie.radioEnabled),
-        )}
-        showSlopeAngle={showSlopeAngle}
-        sunHourLocal={sunHourLocal}
-        mountainLat={activeMountain.center[1]}
-        mountainLng={activeMountain.center[0]}
-        trailDifficultyFilter={trailDifficultyFilter}
-        onChangeSunHour={setSunHourLocal}
-        onChangeTrailDifficultyFilter={setTrailDifficultyFilter}
-      />
+      {/* Desktop Trail Key & Solar Aspect Pill moved into unified bottom-left stack below */}
 
       {/* Active Safety Alert + Turn-By-Turn Banner + Live Meetup Toast */}
       <div className="pointer-events-none fixed inset-x-2 top-[var(--hud-top-clearance)] z-20 flex flex-col gap-2 lg:inset-x-auto lg:right-4 lg:w-[372px]">
@@ -2792,43 +2775,6 @@ function MainExperience() {
           />
         )}
 
-        {/* Floating Live Ski Cockpit Pill (shown ONLY when real GPS position is active) */}
-        {activeTab === 'map' &&
-          !hasInspectCard &&
-          !copilotOpen &&
-          !autoEmergency.activeCheckIn &&
-          fusedUserPosition && (
-            <LiveSkiCockpitPill
-              visible
-              userPosition={fusedUserPosition}
-              unitSystem={unitSystem}
-              onOpenRunLog={() => {
-                setMountainInitialSubTab('runs');
-                setActiveTab('mountain');
-              }}
-            />
-          )}
-
-        {/* Floating Walkie-Talkie PTT Pill (bottom-left when radio tuned on & on Map) */}
-        {walkieBarVisible && (
-          <WalkieTalkieBar
-            visible
-            squadName={squad.groupState?.group.name}
-            isTalking={walkie.isTalking}
-            micLevel={walkie.micLevel}
-            incomingSpeaker={walkie.incomingSpeaker}
-            onStartTalking={() => {
-              hapticImpact('medium');
-              void walkie.startTalking();
-            }}
-            onStopTalking={() => {
-              hapticImpact('light');
-              walkie.stopTalking();
-            }}
-            onToggleRadio={walkie.toggleRadio}
-          />
-        )}
-
         {tweaksVisible && (
           <TweaksBar
             visible
@@ -2885,18 +2831,81 @@ function MainExperience() {
         )}
       </Suspense>
 
-      <CopilotLauncherButton
-        visible={
-          activeTab === 'map' &&
-          !hasInspectCard &&
-          !copilotOpen &&
-          !autoEmergency.activeCheckIn
-        }
-        voiceActive={copilot.voiceState.active}
-        stackedAboveWalkie={walkieBarVisible}
-        onOpenChat={handleOpenCopilotChat}
-        onStartVoice={handleStartCopilotVoice}
-      />
+      {/* Unified Bottom-Left Floating HUD Stack (zero-overlap across 320px-1920px) */}
+      <div
+        data-testid="hud-bottom-left-stack"
+        className="pointer-events-none fixed bottom-[var(--dock-clearance)] left-2 right-[4.25rem] z-20 flex flex-col items-start gap-2 lg:bottom-4 lg:left-4 lg:right-auto lg:max-w-[264px] xl:max-w-[310px]"
+      >
+        <Suspense fallback={null}>
+          {activeTab === 'map' &&
+            !hasInspectCard &&
+            !copilotOpen &&
+            !autoEmergency.activeCheckIn &&
+            fusedUserPosition && (
+              <LiveSkiCockpitPill
+                visible
+                userPosition={fusedUserPosition}
+                unitSystem={unitSystem}
+                onOpenRunLog={() => {
+                  setMountainInitialSubTab('runs');
+                  setActiveTab('mountain');
+                }}
+              />
+            )}
+        </Suspense>
+
+        <CopilotLauncherButton
+          visible={
+            activeTab === 'map' &&
+            !hasInspectCard &&
+            !copilotOpen &&
+            !autoEmergency.activeCheckIn
+          }
+          voiceActive={copilot.voiceState.active}
+          stackedAboveWalkie={walkieBarVisible}
+          onOpenChat={handleOpenCopilotChat}
+          onStartVoice={handleStartCopilotVoice}
+        />
+
+        <Suspense fallback={null}>
+          {walkieBarVisible && (
+            <WalkieTalkieBar
+              visible
+              squadName={squad.groupState?.group.name}
+              isTalking={walkie.isTalking}
+              micLevel={walkie.micLevel}
+              incomingSpeaker={walkie.incomingSpeaker}
+              onStartTalking={() => {
+                hapticImpact('medium');
+                void walkie.startTalking();
+              }}
+              onStopTalking={() => {
+                hapticImpact('light');
+                walkie.stopTalking();
+              }}
+              onToggleRadio={walkie.toggleRadio}
+            />
+          )}
+        </Suspense>
+
+        <AlpineLegendBar
+          visible={Boolean(
+            activeTab === 'map' &&
+              !copilotOpen &&
+              !selectedOsmFeature &&
+              !selectedMember &&
+              !selectedMeetupPin &&
+              !selectedAttraction,
+          )}
+          showSlopeAngle={showSlopeAngle}
+          sunHourLocal={sunHourLocal}
+          mountainLat={activeMountain.center[1]}
+          mountainLng={activeMountain.center[0]}
+          trailDifficultyFilter={trailDifficultyFilter}
+          onChangeSunHour={setSunHourLocal}
+          onChangeTrailDifficultyFilter={setTrailDifficultyFilter}
+        />
+      </div>
 
       {/* Bottom 4-Pillar Dock */}
       <BottomDock

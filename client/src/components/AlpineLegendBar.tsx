@@ -64,7 +64,7 @@ export const AlpineLegendBar = memo(function AlpineLegendBar({
   const solar = computeSolarPosition(mountainLat, mountainLng, activeHour);
 
   return (
-    <div className="pointer-events-auto fixed bottom-4 left-4 z-20 hidden lg:block">
+    <div className="pointer-events-auto relative hidden lg:block">
       {!expanded ? (
         <button
           type="button"

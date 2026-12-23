@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { computeLiveRouteProgress } from '../src/lib/routeProgress';
 import {
@@ -91,5 +93,17 @@ describe('AlpineSync v3.1.0 On-Slope Engines', () => {
 
     const unknown = computeSnowLineMetrics(1600, 3600, null, 'metric');
     expect(unknown.zoneLabel).toBe('Freezing level unavailable');
+  });
+
+  it('keeps bottom-left HUD pills in one unified non-overlapping stack above BottomDock', () => {
+    const appSrc = fs.readFileSync(path.resolve(__dirname, '../src/App.tsx'), 'utf8');
+    const walkieSrc = fs.readFileSync(path.resolve(__dirname, '../src/components/WalkieTalkieBar.tsx'), 'utf8');
+    const cockpitSrc = fs.readFileSync(path.resolve(__dirname, '../src/components/LiveSkiCockpitPill.tsx'), 'utf8');
+    const dockSrc = fs.readFileSync(path.resolve(__dirname, '../src/components/BottomDock.tsx'), 'utf8');
+
+    expect(appSrc).toContain('data-testid="hud-bottom-left-stack"');
+    expect(walkieSrc).not.toContain('fixed bottom-');
+    expect(cockpitSrc).not.toContain('fixed bottom-');
+    expect(dockSrc).toContain('Math.max(Math.ceil(h + 12), 78)');
   });
 });

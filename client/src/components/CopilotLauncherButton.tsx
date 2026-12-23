@@ -20,11 +20,8 @@ export const CopilotLauncherButton = memo(function CopilotLauncherButton({
 
   return (
     <div
-      className={`fixed z-20 flex items-center gap-1 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 p-1 shadow-md hud-glass lg:bottom-4 lg:left-auto lg:right-[4.75rem] ${
-        stackedAboveWalkie
-          ? 'bottom-[calc(var(--dock-clearance)+4.5rem)] left-2'
-          : 'bottom-[var(--dock-clearance)] left-3'
-      }`}
+      data-stacked={stackedAboveWalkie ? 'true' : 'false'}
+      className="hud-glass pointer-events-auto relative flex items-center gap-1 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/94 p-1 shadow-md lg:fixed lg:bottom-4 lg:left-auto lg:right-[4.75rem] lg:z-20"
     >
       <button
         type="button"

@@ -10,16 +10,27 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator && import.meta
     let isReloading = false;
     let lastUpdateCheckAt = Date.now();
 
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
+    const triggerReload = () => {
       if (!hadController || isReloading) return;
       isReloading = true;
       window.location.reload();
+    };
+
+    navigator.serviceWorker.addEventListener('controllerchange', triggerReload);
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      if (event.data && event.data.type === 'SW_UPDATED') {
+        triggerReload();
+      }
     });
 
     navigator.serviceWorker
       .register('/sw.js', { updateViaCache: 'none' })
       .then((reg) => {
-        void reg.update().catch(() => undefined);
+        if (reg.waiting) {
+          void reg.update().catch(() => undefined);
+        } else {
+          void reg.update().catch(() => undefined);
+        }
 
         const checkForUpdate = () => {
           const now = Date.now();

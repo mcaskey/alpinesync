@@ -31,7 +31,7 @@ export const WalkieTalkieBar = memo(function WalkieTalkieBar({
     <div
       role="region"
       aria-label="Squad walkie-talkie radio"
-      className="hud-glass pointer-events-auto fixed bottom-[var(--dock-clearance)] left-2 right-[3.75rem] z-20 flex max-w-[300px] items-center gap-2 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 p-1.5 shadow-lg lg:bottom-4 lg:left-4 lg:right-auto lg:w-[260px] lg:max-w-[260px]"
+      className="hud-glass pointer-events-auto relative flex w-full max-w-[300px] items-center gap-2 rounded-2xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-elevated)]/95 p-1.5 shadow-lg lg:w-[260px] lg:max-w-[260px]"
     >
       <button
         type="button"

@@ -21,7 +21,7 @@
   color-scheme: light dark;
   --target-size: 48px;
   --hud-top-clearance: calc(4.75rem + max(0.5rem, env(safe-area-inset-top, 0px)));
-  --dock-clearance: calc(5rem + max(0.75rem, env(safe-area-inset-bottom, 0px)));
+  --dock-clearance: calc(5.15rem + max(0.75rem, env(safe-area-inset-bottom, 0px)));
 
   /* Daylight Glare Mode (Default) */
   --color-bg-canvas: #F4F5F7;
