@@ -2914,14 +2914,26 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     });
   }, [pitchOverride]);
 
-  // Sample real DEM elevation for live user GPS puck
+  // Sample real DEM elevation for live user GPS puck (ignore uninitialized 0m pre-tile readings)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleReadyRef.current || userLng === null || userLat === null) return;
-    const elev = map.queryTerrainElevation([userLng, userLat]);
-    if (typeof elev === 'number' && Number.isFinite(elev)) {
-      onSampledUserElevationMRef.current?.(Math.round(elev));
-    }
+    const sampleElev = () => {
+      const elev = map.queryTerrainElevation([userLng, userLat]);
+      if (typeof elev === 'number' && Number.isFinite(elev) && elev > 1) {
+        onSampledUserElevationMRef.current?.(Math.round(elev));
+        return true;
+      }
+      return false;
+    };
+    if (sampleElev()) return;
+    const onIdle = () => {
+      sampleElev();
+    };
+    map.once('idle', onIdle);
+    return () => {
+      map.off('idle', onIdle);
+    };
   }, [userLng, userLat]);
 
   // Smooth 1-tap 3D trail/lift flyover along inspected feature keyframes
