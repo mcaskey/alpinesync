@@ -129,7 +129,7 @@ const FALLBACK_CHAT_MODEL = 'gemini-4-hydrogen';
 const LIVE_MODEL = 'gemini-4-live';
 const GEMINI_LIVE_WS_URL =
   'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
-const USER_AGENT = 'AlpineSync/3.0.2';
+const USER_AGENT = 'AlpineSync/3.1.0';
 
 const CHAT_RATE_LIMIT = { maxRequests: 30, windowMs: 10 * 60 * 1000 };
 const LIVE_TOKEN_RATE_LIMIT = { maxRequests: 8, windowMs: 10 * 60 * 1000 };

@@ -1,5 +1,6 @@
 import { memo, useState } from 'react';
 import { Compass, RotateCcw, Sun, X } from 'lucide-react';
+import type { TrailDifficultyFilter } from '../lib/alpineEnhancements';
 import { computeSolarPosition } from '../map/solarPosition';
 
 export interface AlpineLegendBarProps {
@@ -8,18 +9,25 @@ export interface AlpineLegendBarProps {
   sunHourLocal?: number | null;
   mountainLat?: number;
   mountainLng?: number;
+  trailDifficultyFilter?: TrailDifficultyFilter;
   onChangeSunHour?: (hour: number | null) => void;
+  onChangeTrailDifficultyFilter?: (filter: TrailDifficultyFilter) => void;
 }
 
-const TRAIL_SWATCHES = [
-  { label: 'Novice', fill: '#18794E', kind: 'dot' as const },
-  { label: 'Easy', fill: '#1862B8', kind: 'dot' as const },
-  { label: 'Intermediate', fill: '#CE2D24', kind: 'dot' as const },
-  { label: 'Advanced', fill: '#141618', kind: 'dot' as const },
-  { label: 'Freeride', fill: '#C2850A', kind: 'dot' as const },
-  { label: 'Aerialway / Lift', fill: '#334155', kind: 'dot' as const },
-  { label: 'Cog Rail / Train', fill: '#9F1239', kind: 'rail' as const },
-] as const;
+const TRAIL_SWATCHES: Array<{
+  label: string;
+  fill: string;
+  kind: 'dot' | 'rail';
+  filterKey?: TrailDifficultyFilter;
+}> = [
+  { label: 'Novice', fill: '#18794E', kind: 'dot', filterKey: 'easy' },
+  { label: 'Easy', fill: '#1862B8', kind: 'dot', filterKey: 'easy' },
+  { label: 'Intermediate', fill: '#CE2D24', kind: 'dot', filterKey: 'intermediate' },
+  { label: 'Advanced', fill: '#141618', kind: 'dot', filterKey: 'advanced' },
+  { label: 'Freeride', fill: '#C2850A', kind: 'dot', filterKey: 'advanced' },
+  { label: 'Aerialway / Lift', fill: '#334155', kind: 'dot' },
+  { label: 'Cog Rail / Train', fill: '#9F1239', kind: 'rail' },
+];
 
 const SLOPE_SWATCHES = [
   { label: '27-30°', fill: '#EAB308' },
@@ -43,7 +51,9 @@ export const AlpineLegendBar = memo(function AlpineLegendBar({
   sunHourLocal = null,
   mountainLat = 46.02,
   mountainLng = 7.75,
+  trailDifficultyFilter = 'all',
   onChangeSunHour,
+  onChangeTrailDifficultyFilter,
 }: AlpineLegendBarProps) {
   const [expanded, setExpanded] = useState(false);
 
@@ -88,38 +98,72 @@ export const AlpineLegendBar = memo(function AlpineLegendBar({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 pb-3">
-            {TRAIL_SWATCHES.map((item) => (
-              <div key={item.label} className="flex items-center gap-2">
-                {item.kind === 'rail' ? (
-                  <svg
-                    width="14"
-                    height="10"
-                    viewBox="0 0 14 10"
-                    aria-hidden="true"
-                    className="shrink-0"
+          <div className="grid grid-cols-2 gap-x-2 gap-y-1 pb-3">
+            {TRAIL_SWATCHES.map((item) => {
+              const isSelected = Boolean(
+                item.filterKey && trailDifficultyFilter === item.filterKey,
+              );
+              const content = (
+                <>
+                  {item.kind === 'rail' ? (
+                    <svg
+                      width="14"
+                      height="10"
+                      viewBox="0 0 14 10"
+                      aria-hidden="true"
+                      className="shrink-0"
+                    >
+                      <rect x="0" y="2" width="14" height="6" rx="1.5" fill="#1E293B" />
+                      <rect x="2" y="3.5" width="3" height="3" fill="#FFFFFF" />
+                      <rect x="9" y="3.5" width="3" height="3" fill="#FFFFFF" />
+                      <line x1="0" y1="5" x2="14" y2="5" stroke="#9F1239" strokeWidth="1.2" />
+                    </svg>
+                  ) : (
+                    <svg
+                      width="10"
+                      height="10"
+                      viewBox="0 0 10 10"
+                      aria-hidden="true"
+                      className="shrink-0"
+                    >
+                      <circle cx="5" cy="5" r="4" fill={item.fill} />
+                    </svg>
+                  )}
+                  <span className="truncate text-xs font-medium">{item.label}</span>
+                </>
+              );
+
+              if (item.filterKey && onChangeTrailDifficultyFilter) {
+                return (
+                  <button
+                    key={item.label}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() =>
+                      onChangeTrailDifficultyFilter(
+                        isSelected ? 'all' : item.filterKey!,
+                      )
+                    }
+                    className={`flex min-h-[28px] items-center gap-2 rounded-lg px-1.5 text-left transition-colors duration-150 ${
+                      isSelected
+                        ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                        : 'text-[var(--color-ink-primary)] hover:bg-[var(--color-bg-surface)]'
+                    }`}
                   >
-                    <rect x="0" y="2" width="14" height="6" rx="1.5" fill="#1E293B" />
-                    <rect x="2" y="3.5" width="3" height="3" fill="#FFFFFF" />
-                    <rect x="9" y="3.5" width="3" height="3" fill="#FFFFFF" />
-                    <line x1="0" y1="5" x2="14" y2="5" stroke="#9F1239" strokeWidth="1.2" />
-                  </svg>
-                ) : (
-                  <svg
-                    width="10"
-                    height="10"
-                    viewBox="0 0 10 10"
-                    aria-hidden="true"
-                    className="shrink-0"
-                  >
-                    <circle cx="5" cy="5" r="4" fill={item.fill} />
-                  </svg>
-                )}
-                <span className="text-xs font-medium text-[var(--color-ink-primary)]">
-                  {item.label}
-                </span>
-              </div>
-            ))}
+                    {content}
+                  </button>
+                );
+              }
+
+              return (
+                <div
+                  key={item.label}
+                  className="flex min-h-[28px] items-center gap-2 px-1.5 text-[var(--color-ink-primary)]"
+                >
+                  {content}
+                </div>
+              );
+            })}
           </div>
 
           {showSlopeAngle && (

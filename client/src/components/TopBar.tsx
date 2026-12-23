@@ -5,11 +5,17 @@ import {
   LocateFixed,
   LogIn,
   MapPin,
+  RotateCcw,
   Search,
   ShieldAlert,
+  Smartphone,
+  Sun,
   X,
 } from 'lucide-react';
 import type { AlpineProfile } from '../lib/authService';
+import type { TrailDifficultyFilter } from '../lib/alpineEnhancements';
+import { RELEASE_VERSION } from '../lib/api';
+import { computeSolarPosition } from '../map/solarPosition';
 import {
   COMPASS_MODE_META,
   COMPASS_MODE_ORDER,
@@ -50,6 +56,8 @@ export interface TopBarProps {
   showSquadHeatmap?: boolean;
   showPowderRuns?: boolean;
   showAttractions?: boolean;
+  trailDifficultyFilter?: TrailDifficultyFilter;
+  sunHourLocal?: number | null;
   profile: AlpineProfile | null;
   emergencyActive?: boolean;
   localFeatures?: Array<{
@@ -73,6 +81,9 @@ export interface TopBarProps {
   onToggleSquadHeatmap?: () => void;
   onTogglePowderRuns?: () => void;
   onToggleAttractions?: () => void;
+  onChangeTrailDifficultyFilter?: (filter: TrailDifficultyFilter) => void;
+  onChangeSunHour?: (hour: number | null) => void;
+  onOpenDownloads?: () => void;
   onOpenSos: () => void;
   onOpenAuth: () => void;
   onOpenAccount: () => void;
@@ -147,6 +158,8 @@ export const TopBar = memo(function TopBar({
   showSquadHeatmap = false,
   showPowderRuns = false,
   showAttractions = false,
+  trailDifficultyFilter = 'all',
+  sunHourLocal = null,
   profile,
   emergencyActive = false,
   localFeatures,
@@ -162,6 +175,9 @@ export const TopBar = memo(function TopBar({
   onToggleSquadHeatmap,
   onTogglePowderRuns,
   onToggleAttractions,
+  onChangeTrailDifficultyFilter,
+  onChangeSunHour,
+  onOpenDownloads,
   onOpenSos,
   onOpenAuth,
   onOpenAccount,
@@ -625,6 +641,110 @@ export const TopBar = memo(function TopBar({
                         );
                       })}
                     </div>
+                  </div>
+                )}
+
+                {onChangeTrailDifficultyFilter && (
+                  <div className="border-t border-[var(--color-border-whisper)] pt-2.5">
+                    <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                      Trail Difficulty
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          { id: 'all', label: 'All' },
+                          { id: 'easy', label: 'Easy' },
+                          { id: 'intermediate', label: 'Red' },
+                          { id: 'advanced', label: 'Black+' },
+                        ] as const
+                      ).map((opt) => {
+                        const selected = trailDifficultyFilter === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-testid={`layers-difficulty-${opt.id}`}
+                            aria-pressed={selected}
+                            onClick={() => onChangeTrailDifficultyFilter(opt.id)}
+                            className={`min-h-[40px] rounded-xl px-1.5 text-[11px] font-semibold transition-colors duration-150 ${
+                              selected
+                                ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                                : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {onChangeSunHour && (
+                  <div className="border-t border-[var(--color-border-whisper)] pt-2.5">
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                        <Sun className="h-3.5 w-3.5" />
+                        <span>Sun &amp; Shade</span>
+                      </span>
+                      <span className="tabular-nums text-[11px] font-semibold text-[var(--color-ink-primary)]">
+                        {typeof sunHourLocal === 'number'
+                          ? `${String(Math.floor(sunHourLocal)).padStart(2, '0')}:${String(Math.round((sunHourLocal % 1) * 60)).padStart(2, '0')}`
+                          : 'Live Relief'}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min="7"
+                      max="17"
+                      step="0.25"
+                      value={typeof sunHourLocal === 'number' ? sunHourLocal : 12}
+                      aria-label="Sun hour local time"
+                      onChange={(e) => onChangeSunHour(Number(e.target.value))}
+                      className="h-2 w-full cursor-pointer accent-[var(--color-control-selected-bg)]"
+                    />
+                    <div className="mt-1 flex items-center justify-between gap-2">
+                      <span className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                        {typeof sunHourLocal === 'number'
+                          ? computeSolarPosition(
+                              activeMountain.center[1],
+                              activeMountain.center[0],
+                              sunHourLocal,
+                            ).summaryLabel
+                          : 'NW Alpine 315°'}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={typeof sunHourLocal !== 'number'}
+                        onClick={() => onChangeSunHour(null)}
+                        className="flex min-h-[28px] items-center gap-1 rounded-lg border border-[var(--color-border-whisper)] px-2 text-[11px] font-semibold text-[var(--color-ink-primary)] disabled:opacity-45"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Reset</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {onOpenDownloads && (
+                  <div className="border-t border-[var(--color-border-whisper)] pt-2.5">
+                    <button
+                      type="button"
+                      data-testid="layers-get-apps-btn"
+                      onClick={() => {
+                        setLayersOpen(false);
+                        onOpenDownloads();
+                      }}
+                      className="flex min-h-[44px] w-full items-center justify-between rounded-xl bg-[var(--color-bg-surface)] px-3 py-2 text-xs font-semibold text-[var(--color-ink-primary)] hover:opacity-90"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Smartphone className="h-4 w-4 text-[var(--color-ink-muted)]" />
+                        <span>Get Android &amp; iOS Apps</span>
+                      </span>
+                      <span className="tabular-nums text-[11px] text-[var(--color-ink-muted)]">
+                        v{RELEASE_VERSION}
+                      </span>
+                    </button>
                   </div>
                 )}
               </div>

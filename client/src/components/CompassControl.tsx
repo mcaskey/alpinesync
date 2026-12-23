@@ -22,6 +22,8 @@ interface CompassControlProps {
   isFollowingGps?: boolean;
   open: boolean;
   hiddenOnMobile?: boolean;
+  cameraPitchDeg?: number;
+  onSelectCameraPitch?: (pitchDeg: number) => void;
   onToggleOpen: () => void;
   onCycleMode: () => void;
   onSelectMode: (mode: CompassMode) => void;
@@ -47,6 +49,8 @@ export const CompassControl = memo(function CompassControl({
   isFollowingGps = false,
   open,
   hiddenOnMobile = false,
+  cameraPitchDeg = 54,
+  onSelectCameraPitch,
   onToggleOpen,
   onCycleMode,
   onSelectMode,
@@ -232,6 +236,40 @@ export const CompassControl = memo(function CompassControl({
               Recenter
             </button>
           </div>
+
+          {onSelectCameraPitch && (
+            <div className="mt-2.5 border-t border-[var(--color-border-whisper)] pt-2.5">
+              <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+                3D Camera Tilt
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {[
+                  { pitch: 0, label: '2D' },
+                  { pitch: 35, label: '35°' },
+                  { pitch: 54, label: '54°' },
+                  { pitch: 66, label: '66°' },
+                ].map((opt) => {
+                  const selected = Math.abs(cameraPitchDeg - opt.pitch) <= 4;
+                  return (
+                    <button
+                      key={opt.pitch}
+                      type="button"
+                      data-testid={`compass-tilt-${opt.pitch}`}
+                      onClick={() => onSelectCameraPitch(opt.pitch)}
+                      aria-pressed={selected}
+                      className={`tabular-nums min-h-[40px] rounded-xl px-1.5 text-xs font-semibold transition-colors duration-150 ${
+                        selected
+                          ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                          : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)] hover:opacity-90'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
       )}
 

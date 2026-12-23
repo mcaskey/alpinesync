@@ -13,6 +13,7 @@ import {
 import type { RouteResult } from '@alpinesync/core';
 import { hapticSelection } from '../lib/nativeBridge';
 import { formatDurationMin, getPisteDotClass } from '../lib/pisteStyles';
+import type { LiveRouteProgress } from '../lib/routeProgress';
 import { formatDistance, type UnitSystem } from '../lib/units';
 
 interface TurnByTurnBannerProps {
@@ -22,6 +23,8 @@ interface TurnByTurnBannerProps {
   voiceEnabled: boolean;
   isTourPlaying: boolean;
   compact?: boolean;
+  liveProgress?: LiveRouteProgress | null;
+  onRecalculateFromGps?: () => void;
   onPrevStep: () => void;
   onNextStep: () => void;
   onToggleTour: () => void;
@@ -41,6 +44,8 @@ export function TurnByTurnBanner({
   voiceEnabled,
   isTourPlaying,
   compact = false,
+  liveProgress = null,
+  onRecalculateFromGps,
   onPrevStep,
   onNextStep,
   onToggleTour,
@@ -218,7 +223,9 @@ export function TurnByTurnBanner({
         </button>
 
         <div className="tabular-nums px-1.5 text-center text-[11px] text-[var(--color-ink-muted)]">
-          Total {formatDurationMin(route.totalDurationSec)}
+          {liveProgress
+            ? `${formatDistance(liveProgress.remainingDistanceM, unitSystem)} · ${formatDurationMin(liveProgress.remainingDurationSec)} left`
+            : `Total ${formatDurationMin(route.totalDurationSec)}`}
         </div>
 
         <button
@@ -232,6 +239,29 @@ export function TurnByTurnBanner({
           <ChevronRight className="h-4 w-4" />
         </button>
       </div>
+
+      {liveProgress?.isOffRoute && onRecalculateFromGps && (
+        <button
+          type="button"
+          data-testid="tbt-recalculate-btn"
+          onClick={onRecalculateFromGps}
+          className="mt-2 flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[var(--color-bg-surface)] px-3 text-xs font-semibold text-[var(--color-ink-primary)] hover:opacity-90"
+        >
+          <span>Off route · Recalculate from GPS</span>
+        </button>
+      )}
+
+      {liveProgress && (
+        <div
+          aria-hidden="true"
+          className="mt-2 h-1 w-full overflow-hidden rounded-full bg-[var(--color-bg-surface)]"
+        >
+          <div
+            className="h-full rounded-full bg-[var(--color-action-primary-bg)] transition-[width] duration-300"
+            style={{ width: `${Math.round(liveProgress.progressRatio * 100)}%` }}
+          />
+        </div>
+      )}
     </section>
   );
 }

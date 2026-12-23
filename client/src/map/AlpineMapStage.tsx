@@ -44,6 +44,12 @@ import {
   type PowderRunCandidate,
 } from '../lib/powderEngine';
 
+import {
+  buildTrailDifficultyOpacityExpr,
+  type TrailDifficultyFilter,
+} from '../lib/alpineEnhancements';
+import type { FeatureElevationPoint } from '../components/FeatureElevationSparkline';
+
 export interface OsmInspectFeature {
   id: string;
   kind: 'run' | 'lift' | 'spot';
@@ -56,6 +62,8 @@ export interface OsmInspectFeature {
   description?: string;
   minElevationM?: number;
   maxElevationM?: number;
+  maxPitchDeg?: number;
+  elevationProfile?: FeatureElevationPoint[];
   coordinates: [number, number][];
   center: [number, number];
   properties: Record<string, unknown>;
@@ -74,6 +82,11 @@ export interface ExtendedAlpineMapStageProps extends AlpineMapStageProps {
   renderProfile?: RenderQualityProfile;
   saveData?: boolean;
   selectedOsmFeature?: OsmInspectFeature | null;
+  trailDifficultyFilter?: TrailDifficultyFilter;
+  pitchOverride?: { pitch: number; seq: number } | null;
+  flyoverFeatureCoords?: { id: string; coordinates: [number, number][] } | null;
+  onFlyoverStateChange?: (active: boolean) => void;
+  onSampledUserElevationM?: (elevM: number) => void;
   needsTopology?: boolean;
   compassPanelOpen?: boolean;
   onLongPressMapLocation?: (loc: { lng: number; lat: number; elevationM: number }) => void;
@@ -358,21 +371,57 @@ function buildOsmInspectFeature(
 
   let minElevationM: number | undefined;
   let maxElevationM: number | undefined;
+  let maxPitchDeg: number | undefined;
+  let elevationProfile: FeatureElevationPoint[] | undefined;
   if (coordinates.length > 0) {
-    const step = Math.max(1, Math.floor(coordinates.length / 16));
-    for (let i = 0; i < coordinates.length; i += step) {
-      const elev = map.queryTerrainElevation(coordinates[i]);
+    const targetSamples = Math.min(24, coordinates.length);
+    const sampleIndices: number[] = [];
+    if (targetSamples <= 1) {
+      sampleIndices.push(0);
+    } else {
+      for (let i = 0; i < targetSamples; i += 1) {
+        const idx = Math.round((i / (targetSamples - 1)) * (coordinates.length - 1));
+        if (sampleIndices[sampleIndices.length - 1] !== idx) {
+          sampleIndices.push(idx);
+        }
+      }
+    }
+
+    const sampled: FeatureElevationPoint[] = [];
+    let cumDistM = 0;
+    let prevPt: [number, number] | null = null;
+    let prevElev: number | null = null;
+
+    for (const idx of sampleIndices) {
+      const pt = coordinates[idx];
+      const segDistM = prevPt ? haversineKm(prevPt[0], prevPt[1], pt[0], pt[1]) * 1000 : 0;
+      cumDistM += segDistM;
+      const elev = map.queryTerrainElevation(pt);
       if (typeof elev === 'number' && Number.isFinite(elev)) {
         const rounded = Math.round(elev);
         minElevationM = minElevationM === undefined ? rounded : Math.min(minElevationM, rounded);
         maxElevationM = maxElevationM === undefined ? rounded : Math.max(maxElevationM, rounded);
+        let slopeDeg = 0;
+        if (prevElev !== null && segDistM > 3) {
+          slopeDeg = Math.min(
+            58,
+            Math.round((Math.atan2(Math.abs(rounded - prevElev), segDistM) * 180) / Math.PI),
+          );
+        }
+        maxPitchDeg = maxPitchDeg === undefined ? slopeDeg : Math.max(maxPitchDeg, slopeDeg);
+        sampled.push({
+          distM: Math.round(cumDistM),
+          elevM: rounded,
+          slopeDeg,
+          lngLat: pt,
+        });
+        prevElev = rounded;
       }
+      prevPt = pt;
     }
-    const lastElev = map.queryTerrainElevation(coordinates[coordinates.length - 1]);
-    if (typeof lastElev === 'number' && Number.isFinite(lastElev)) {
-      const rounded = Math.round(lastElev);
-      minElevationM = minElevationM === undefined ? rounded : Math.min(minElevationM, rounded);
-      maxElevationM = maxElevationM === undefined ? rounded : Math.max(maxElevationM, rounded);
+
+    if (sampled.length >= 3) {
+      elevationProfile = sampled;
     }
   }
 
@@ -419,6 +468,8 @@ function buildOsmInspectFeature(
     description: props.description ? String(props.description) : undefined,
     minElevationM,
     maxElevationM,
+    maxPitchDeg,
+    elevationProfile,
     coordinates,
     center,
     properties: props,
@@ -482,6 +533,11 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     renderProfile = 'auto',
     saveData = false,
     selectedOsmFeature = null,
+    trailDifficultyFilter = 'all',
+    pitchOverride = null,
+    flyoverFeatureCoords = null,
+    onFlyoverStateChange,
+    onSampledUserElevationM,
     needsTopology = true,
     compassPanelOpen = false,
     onLongPressMapLocation,
@@ -603,6 +659,10 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
   const pickModeRef = useRef(pickMode);
   const needsTopologyRef = useRef(needsTopology);
   const compassPanelOpenRef = useRef(compassPanelOpen);
+  const trailDifficultyFilterRef = useRef<TrailDifficultyFilter>(trailDifficultyFilter);
+  const scaleControlRef = useRef<maplibregl.ScaleControl | null>(null);
+  const onFlyoverStateChangeRef = useRef(onFlyoverStateChange);
+  const onSampledUserElevationMRef = useRef(onSampledUserElevationM);
   const showSlopeAngleRef = useRef(showSlopeAngle);
   const slopeProtocolReadyRef = useRef(slopeProtocolReady);
   const basemapModeRef = useRef(basemapMode);
@@ -639,6 +699,9 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
   pickModeRef.current = pickMode;
   needsTopologyRef.current = needsTopology;
   compassPanelOpenRef.current = compassPanelOpen;
+  trailDifficultyFilterRef.current = trailDifficultyFilter;
+  onFlyoverStateChangeRef.current = onFlyoverStateChange;
+  onSampledUserElevationMRef.current = onSampledUserElevationM;
   showSlopeAngleRef.current = showSlopeAngle;
   slopeProtocolReadyRef.current = slopeProtocolReady;
   basemapModeRef.current = basemapMode;
@@ -896,6 +959,36 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     }
     if (map.getLayer('topo-contours-major')) {
       map.setPaintProperty('topo-contours-major', 'line-opacity', mode3D ? 0.68 : 0.85);
+    }
+
+    const diffFilter = trailDifficultyFilterRef.current;
+    if (map.getLayer('osm-runs-downhill')) {
+      map.setPaintProperty(
+        'osm-runs-downhill',
+        'line-opacity',
+        buildTrailDifficultyOpacityExpr(diffFilter, 0.98),
+      );
+    }
+    if (map.getLayer('osm-runs-ungroomed')) {
+      map.setPaintProperty(
+        'osm-runs-ungroomed',
+        'line-opacity',
+        buildTrailDifficultyOpacityExpr(diffFilter, 0.96),
+      );
+    }
+    if (map.getLayer('osm-runs-casing')) {
+      map.setPaintProperty(
+        'osm-runs-casing',
+        'line-opacity',
+        buildTrailDifficultyOpacityExpr(diffFilter, 0.94),
+      );
+    }
+    if (map.getLayer('osm-runs-labels')) {
+      map.setPaintProperty(
+        'osm-runs-labels',
+        'text-opacity',
+        buildTrailDifficultyOpacityExpr(diffFilter, 1),
+      );
     }
   };
 
@@ -2152,6 +2245,13 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
       'bottom-right',
     );
 
+    const scaleControl = new maplibregl.ScaleControl({
+      maxWidth: 96,
+      unit: unitSystem === 'imperial' ? 'imperial' : 'metric',
+    });
+    scaleControlRef.current = scaleControl;
+    map.addControl(scaleControl, 'bottom-left');
+
     let lastThrottledBearingAt = 0;
     const syncBearing = (forceEmit = false) => {
       const rounded = Math.round(normalizeHeadingDeg(map.getBearing())) % 360;
@@ -2692,6 +2792,7 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
       for (const m of markerPoolRef.current.values()) m.marker.remove();
       markerPoolRef.current.clear();
       markersRef.current = [];
+      scaleControlRef.current = null;
       styleReadyRef.current = false;
       map.remove();
       mapRef.current = null;
@@ -2760,6 +2861,143 @@ export const AlpineMapStage: React.FC<ExtendedAlpineMapStageProps> = React.memo(
     syncImperativeLayers(map);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [effectiveSlopeOn, renderConfig.enable3DBuildings, is3D, basemapMode, useOnlineCartography, theme]);
+
+  // Imperatively filter trail difficulties without style rebuild or RTT stack split
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current) return;
+    if (map.getLayer('osm-runs-downhill')) {
+      map.setPaintProperty(
+        'osm-runs-downhill',
+        'line-opacity',
+        buildTrailDifficultyOpacityExpr(trailDifficultyFilter, 0.98),
+      );
+    }
+    if (map.getLayer('osm-runs-ungroomed')) {
+      map.setPaintProperty(
+        'osm-runs-ungroomed',
+        'line-opacity',
+        buildTrailDifficultyOpacityExpr(trailDifficultyFilter, 0.96),
+      );
+    }
+    if (map.getLayer('osm-runs-casing')) {
+      map.setPaintProperty(
+        'osm-runs-casing',
+        'line-opacity',
+        buildTrailDifficultyOpacityExpr(trailDifficultyFilter, 0.94),
+      );
+    }
+    if (map.getLayer('osm-runs-labels')) {
+      map.setPaintProperty(
+        'osm-runs-labels',
+        'text-opacity',
+        buildTrailDifficultyOpacityExpr(trailDifficultyFilter, 1),
+      );
+    }
+  }, [trailDifficultyFilter]);
+
+  // Sync ScaleControl units dynamically
+  useEffect(() => {
+    const sc = scaleControlRef.current;
+    if (!sc || typeof sc.setUnit !== 'function') return;
+    sc.setUnit(unitSystem === 'imperial' ? 'imperial' : 'metric');
+  }, [unitSystem]);
+
+  // Camera tilt preset easing
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !pitchOverride) return;
+    map.easeTo({
+      pitch: Math.max(0, Math.min(68, pitchOverride.pitch)),
+      duration: 420,
+      essential: true,
+    });
+  }, [pitchOverride]);
+
+  // Sample real DEM elevation for live user GPS puck
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !styleReadyRef.current || userLng === null || userLat === null) return;
+    const elev = map.queryTerrainElevation([userLng, userLat]);
+    if (typeof elev === 'number' && Number.isFinite(elev)) {
+      onSampledUserElevationMRef.current?.(Math.round(elev));
+    }
+  }, [userLng, userLat]);
+
+  // Smooth 1-tap 3D trail/lift flyover along inspected feature keyframes
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !flyoverFeatureCoords || flyoverFeatureCoords.coordinates.length < 2) {
+      onFlyoverStateChangeRef.current?.(false);
+      return;
+    }
+
+    const coords = flyoverFeatureCoords.coordinates;
+    const maxKeyframes = Math.min(8, coords.length);
+    const keyframes: [number, number][] = [];
+    for (let i = 0; i < maxKeyframes; i += 1) {
+      const idx = Math.round((i / Math.max(1, maxKeyframes - 1)) * (coords.length - 1));
+      keyframes.push(coords[idx]);
+    }
+
+    let cancelled = false;
+    let timerId: number | null = null;
+    onFlyoverStateChangeRef.current?.(true);
+
+    const stopFlyover = () => {
+      if (cancelled) return;
+      cancelled = true;
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+      onFlyoverStateChangeRef.current?.(false);
+    };
+
+    map.once('dragstart', stopFlyover);
+    map.once('rotatestart', stopFlyover);
+    map.once('wheel', stopFlyover);
+
+    const stepTo = (index: number) => {
+      if (cancelled || index >= keyframes.length) {
+        stopFlyover();
+        return;
+      }
+      const curr = keyframes[index];
+      const next = keyframes[Math.min(keyframes.length - 1, index + 1)];
+      const prev = keyframes[Math.max(0, index - 1)];
+      const bearing =
+        next !== curr
+          ? computeCompassBearing(curr[0], curr[1], next[0], next[1])
+          : computeCompassBearing(prev[0], prev[1], curr[0], curr[1]);
+
+      map.easeTo({
+        center: curr,
+        zoom: Math.max(map.getZoom(), 14.3),
+        pitch: is3DRef.current ? 58 : 0,
+        bearing,
+        duration: index === 0 ? 750 : 1150,
+        essential: true,
+      });
+
+      timerId = window.setTimeout(
+        () => stepTo(index + 1),
+        index === 0 ? 800 : 1200,
+      );
+    };
+
+    stepTo(0);
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+      }
+      map.off('dragstart', stopFlyover);
+      map.off('rotatestart', stopFlyover);
+      map.off('wheel', stopFlyover);
+    };
+  }, [flyoverFeatureCoords]);
 
   // Emit offline pack network & peaks immediately when switching into offline mode with a saved pack
   useEffect(() => {

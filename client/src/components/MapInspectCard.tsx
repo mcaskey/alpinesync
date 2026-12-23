@@ -16,6 +16,8 @@ import {
   MessageSquare,
   MessageSquareOff,
   Navigation,
+  Pause,
+  Play,
   Plus,
   Radio,
   Send,
@@ -38,6 +40,7 @@ import { resolveSwipeDirection } from '../lib/sheetDetents';
 import { listLiftReports, postLiftReport, type LiftReportRow } from '../lib/socialService';
 import { formatDistance, formatElevation, formatSpeed, type UnitSystem } from '../lib/units';
 import type { OsmInspectFeature } from '../map/AlpineMapStage';
+import { FeatureElevationSparkline } from './FeatureElevationSparkline';
 
 interface MapInspectCardProps {
   mountainName: string;
@@ -51,6 +54,8 @@ interface MapInspectCardProps {
   commentsLoading?: boolean;
   currentUserId?: string | null;
   powderInfo?: PowderRunCandidate | null;
+  isFlyingOver?: boolean;
+  onToggleFlyover?: (feat: OsmInspectFeature) => void;
   onClose: () => void;
   onRouteHere: (lngLat: [number, number], label: string, elevationM?: number) => void;
   onSetOrigin: (lngLat: [number, number], label: string, elevationM?: number) => void;
@@ -168,6 +173,8 @@ export const MapInspectCard = memo(function MapInspectCard({
   commentsLoading = false,
   currentUserId = null,
   powderInfo = null,
+  isFlyingOver = false,
+  onToggleFlyover,
   onClose,
   onRouteHere,
   onSetOrigin,
@@ -428,7 +435,10 @@ export const MapInspectCard = memo(function MapInspectCard({
                 <>
                   {lengthM > 0 ? `${formatDistance(lengthM, unitSystem)}` : 'Point feature'}
                   {elevDeltaM !== null ? ` · ${formatElevation(elevDeltaM, unitSystem)} vertical` : ''}
-                  {avgPitchDeg !== null ? ` · ${avgPitchDeg}° pitch` : ''}
+                  {avgPitchDeg !== null ? ` · ${avgPitchDeg}° avg` : ''}
+                  {selectedOsmFeature.maxPitchDeg !== undefined && selectedOsmFeature.maxPitchDeg > 0
+                    ? ` · ${selectedOsmFeature.maxPitchDeg}° max`
+                    : ''}
                   {selectedOsmFeature.maxElevationM !== undefined
                     ? ` · Top ${formatElevation(selectedOsmFeature.maxElevationM, unitSystem)}`
                     : ''}
@@ -487,6 +497,14 @@ export const MapInspectCard = memo(function MapInspectCard({
 
         {!collapsed && (
           <>
+            {selectedOsmFeature.elevationProfile &&
+              selectedOsmFeature.elevationProfile.length >= 3 && (
+                <FeatureElevationSparkline
+                  profile={selectedOsmFeature.elevationProfile}
+                  unitSystem={unitSystem}
+                />
+              )}
+
             <div
               className={`mt-2.5 grid grid-cols-2 gap-1.5 ${
                 onAddViaStop ? 'sm:grid-cols-3' : 'sm:grid-cols-4'
@@ -584,6 +602,23 @@ export const MapInspectCard = memo(function MapInspectCard({
             >
               <Radio className="h-3.5 w-3.5" />
               <span>Report</span>
+            </button>
+          )}
+
+          {onToggleFlyover && selectedOsmFeature.coordinates.length >= 2 && (
+            <button
+              type="button"
+              data-testid="inspect-flyover-btn"
+              onClick={() => onToggleFlyover(selectedOsmFeature)}
+              aria-pressed={isFlyingOver}
+              className={`hud-press flex min-h-[44px] items-center justify-center gap-1 rounded-xl px-2 text-xs font-semibold ${
+                isFlyingOver
+                  ? 'bg-[var(--color-control-selected-bg)] text-[var(--color-control-selected-fg)]'
+                  : 'bg-[var(--color-bg-surface)] text-[var(--color-ink-primary)]'
+              }`}
+            >
+              {isFlyingOver ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+              <span>{isFlyingOver ? 'Stop Tour' : 'Flyover'}</span>
             </button>
           )}
 

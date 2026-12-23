@@ -36,6 +36,8 @@ import type {
 } from './lib/copilotTools';
 import { findNearestOsmTrailName } from './lib/emergencyEngine';
 import { rankPotentialPowderRuns, type AttractionMapItem } from './lib/powderEngine';
+import { computeLiveRouteProgress } from './lib/routeProgress';
+import type { TrailDifficultyFilter } from './lib/alpineEnhancements';
 import {
   restoreSession,
   syncOAuthSession,
@@ -162,6 +164,11 @@ const AlpineCopilotPanel = lazy(() =>
     default: m.AlpineCopilotPanel,
   })),
 );
+const LiveSkiCockpitPill = lazy(() =>
+  import('./components/LiveSkiCockpitPill').then((m) => ({
+    default: m.LiveSkiCockpitPill,
+  })),
+);
 
 const PENDING_REFERRAL_KEY = 'alpinesync:pending_referral';
 const SQUAD_ROUTES_KEY = 'alpinesync:squad_auto_routes_v1';
@@ -251,6 +258,18 @@ function MainExperience() {
   const [is3D, setIs3D] = useState(true);
   const [showSlopeAngle, setShowSlopeAngle] = useState(false);
   const [sunHourLocal, setSunHourLocal] = useState<number | null>(null);
+  const [trailDifficultyFilter, setTrailDifficultyFilter] = useState<TrailDifficultyFilter>('all');
+  const [cameraPitchDeg, setCameraPitchDeg] = useState(54);
+  const [pitchOverride, setPitchOverride] = useState<{ pitch: number; seq: number } | null>(null);
+  const [flyoverFeature, setFlyoverFeature] = useState<{
+    id: string;
+    coordinates: [number, number][];
+  } | null>(null);
+  const [isFlyingOver, setIsFlyingOver] = useState(false);
+  const [demUserElevationM, setDemUserElevationM] = useState<number | null>(null);
+  const [mountainInitialSubTab, setMountainInitialSubTab] = useState<
+    'weather' | 'peaks' | 'runs' | 'offline'
+  >('weather');
   const [compassMode, setCompassMode] = useState<CompassMode>(() => loadCompassMode());
   const [mapBearingDeg, setMapBearingDeg] = useState(0);
   const [compassPanelOpen, setCompassPanelOpen] = useState(false);
@@ -931,14 +950,42 @@ function MainExperience() {
       userPosition
         ? {
             ...userPosition,
+            elevationM:
+              demUserElevationM !== null &&
+              Math.abs(userPosition.elevationM - activeMountain.baseElevationM) <= 1
+                ? demUserElevationM
+                : userPosition.elevationM,
             bearingDeg:
               userPosition.speedKmh >= 4
                 ? userPosition.bearingDeg
                 : (compass.magnetometerHeadingDeg ?? userPosition.bearingDeg),
           }
         : null,
-    [userPosition, compass.magnetometerHeadingDeg],
+    [userPosition, compass.magnetometerHeadingDeg, demUserElevationM, activeMountain.baseElevationM],
   );
+
+  const liveRouteProgress = useMemo(() => {
+    if (!activeRoute?.found || activeRoute.steps.length === 0 || !fusedUserPosition) {
+      return null;
+    }
+    return computeLiveRouteProgress(activeRoute, activeStepIndex, [
+      fusedUserPosition.lng,
+      fusedUserPosition.lat,
+    ]);
+  }, [activeRoute, activeStepIndex, fusedUserPosition]);
+
+  useEffect(() => {
+    if (!liveRouteProgress || liveRouteProgress.shouldAdvanceToStep === null) return;
+    const nextIdx = liveRouteProgress.shouldAdvanceToStep;
+    setActiveStepIndex(nextIdx);
+    const nextStep = activeRoute?.steps[nextIdx];
+    if (nextStep) {
+      const spoken = nextStep.nextHint
+        ? `${nextStep.instruction}. ${nextStep.nextHint}`
+        : nextStep.instruction;
+      voice.speak(spoken);
+    }
+  }, [liveRouteProgress, activeRoute, voice]);
 
   // Quantize origin (~35m) so auto-routes don't recompute on sub-meter GPS jitter
   const originSnapLng =
@@ -2106,6 +2153,14 @@ function MainExperience() {
           renderProfile={renderProfile}
           saveData={networkState.saveData}
           selectedOsmFeature={selectedOsmFeature}
+          trailDifficultyFilter={trailDifficultyFilter}
+          pitchOverride={pitchOverride}
+          flyoverFeatureCoords={flyoverFeature}
+          onFlyoverStateChange={(active) => {
+            setIsFlyingOver(active);
+            if (!active) setFlyoverFeature(null);
+          }}
+          onSampledUserElevationM={setDemUserElevationM}
           compassPanelOpen={compassPanelOpen}
           needsTopology={activeTab === 'route' || activeTab === 'mountain' || showSquadAutoRoutes || sosOpen}
           onMapReady={handleMapReady}
@@ -2143,6 +2198,8 @@ function MainExperience() {
         showSquadHeatmap={showSquadHeatmap}
         showPowderRuns={showPowderRuns}
         showAttractions={showAttractions}
+        trailDifficultyFilter={trailDifficultyFilter}
+        sunHourLocal={sunHourLocal}
         profile={session?.profile ?? null}
         emergencyActive={Boolean(
           autoEmergency.activeCheckIn ||
@@ -2164,6 +2221,9 @@ function MainExperience() {
         onToggleSquadHeatmap={handleToggleSquadHeatmap}
         onTogglePowderRuns={handleTogglePowderRuns}
         onToggleAttractions={handleToggleAttractions}
+        onChangeTrailDifficultyFilter={setTrailDifficultyFilter}
+        onChangeSunHour={setSunHourLocal}
+        onOpenDownloads={() => setDownloadsOpen(true)}
         onOpenSos={handleOpenSosDefault}
         onOpenAuth={handleOpenAuth}
         onOpenAccount={handleOpenAccount}
@@ -2180,6 +2240,16 @@ function MainExperience() {
         isFollowingGps={userLocation.following}
         open={compassPanelOpen}
         hiddenOnMobile={hasMobileOverlay}
+        cameraPitchDeg={cameraPitchDeg}
+        onSelectCameraPitch={(nextPitch) => {
+          setCameraPitchDeg(nextPitch);
+          if (nextPitch === 0 && is3D) {
+            setIs3D(false);
+          } else if (nextPitch > 0 && !is3D) {
+            setIs3D(true);
+          }
+          setPitchOverride((prev) => ({ pitch: nextPitch, seq: (prev?.seq ?? 0) + 1 }));
+        }}
         onToggleOpen={handleToggleCompassPanel}
         onCycleMode={handleCycleCompassWithHaptic}
         onSelectMode={handleSelectCompassWithHaptic}
@@ -2202,7 +2272,9 @@ function MainExperience() {
         sunHourLocal={sunHourLocal}
         mountainLat={activeMountain.center[1]}
         mountainLng={activeMountain.center[0]}
+        trailDifficultyFilter={trailDifficultyFilter}
         onChangeSunHour={setSunHourLocal}
+        onChangeTrailDifficultyFilter={setTrailDifficultyFilter}
       />
 
       {/* Active Safety Alert + Turn-By-Turn Banner + Live Meetup Toast */}
@@ -2249,6 +2321,16 @@ function MainExperience() {
             unitSystem={unitSystem}
             voiceEnabled={voice.enabled}
             isTourPlaying={isTourPlaying}
+            liveProgress={liveRouteProgress}
+            onRecalculateFromGps={() => {
+              if (!fusedUserPosition) return;
+              setOriginPoint({
+                label: 'My GPS Position',
+                lngLat: [fusedUserPosition.lng, fusedUserPosition.lat],
+                elevationM: fusedUserPosition.elevationM,
+              });
+              setActiveTab('route');
+            }}
             compact={
               !isDesktopViewport &&
               (Boolean(selectedOsmFeature) ||
@@ -2510,6 +2592,7 @@ function MainExperience() {
           <MountainDrawer
             open
             sheetSize={sheetSize}
+            initialSubTab={mountainInitialSubTab}
             onChangeSheetSize={setSheetSize}
             activeMountain={activeMountain}
             unitSystem={unitSystem}
@@ -2620,7 +2703,18 @@ function MainExperience() {
             commentsLoading={attractionsState.commentsLoading}
             currentUserId={session?.profile.id ?? null}
             powderInfo={selectedPowderInfo}
+            isFlyingOver={isFlyingOver}
+            onToggleFlyover={(feat) => {
+              if (isFlyingOver) {
+                setFlyoverFeature(null);
+                setIsFlyingOver(false);
+              } else if (feat.coordinates.length >= 2) {
+                setFlyoverFeature({ id: feat.id, coordinates: feat.coordinates });
+              }
+            }}
             onClose={() => {
+              setFlyoverFeature(null);
+              setIsFlyingOver(false);
               setSelectedOsmFeature(null);
               setSelectedMemberId(null);
               setSelectedMeetupPinId(null);
@@ -2697,6 +2791,23 @@ function MainExperience() {
             onOpenAuth={() => setAuthDialogOpen(true)}
           />
         )}
+
+        {/* Floating Live Ski Cockpit Pill (shown ONLY when real GPS position is active) */}
+        {activeTab === 'map' &&
+          !hasInspectCard &&
+          !copilotOpen &&
+          !autoEmergency.activeCheckIn &&
+          fusedUserPosition && (
+            <LiveSkiCockpitPill
+              visible
+              userPosition={fusedUserPosition}
+              unitSystem={unitSystem}
+              onOpenRunLog={() => {
+                setMountainInitialSubTab('runs');
+                setActiveTab('mountain');
+              }}
+            />
+          )}
 
         {/* Floating Walkie-Talkie PTT Pill (bottom-left when radio tuned on & on Map) */}
         {walkieBarVisible && (

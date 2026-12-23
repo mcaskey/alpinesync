@@ -234,6 +234,34 @@ dialog::backdrop {
   filter: invert(0.92) hue-rotate(180deg);
 }
 
+.maplibregl-ctrl-bottom-left {
+  display: none !important;
+}
+
+@media (min-width: 1024px) {
+  .maplibregl-ctrl-bottom-left {
+    display: block !important;
+    top: 4.9rem !important;
+    bottom: auto !important;
+    left: 1rem !important;
+    z-index: 15;
+    pointer-events: none;
+  }
+
+  .maplibregl-ctrl-bottom-left .maplibregl-ctrl-scale {
+    margin: 0 !important;
+    border-color: var(--color-ink-muted) !important;
+    border-top: none !important;
+    border-radius: 0 !important;
+    background-color: color-mix(in srgb, var(--color-bg-elevated) 84%, transparent) !important;
+    color: var(--color-ink-primary) !important;
+    font-family: var(--font-mono) !important;
+    font-size: 10px !important;
+    font-weight: 600 !important;
+    padding: 1px 6px !important;
+  }
+}
+
 @media (max-width: 640px) {
   input,
   select,

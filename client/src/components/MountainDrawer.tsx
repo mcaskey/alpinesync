@@ -55,6 +55,7 @@ import {
 import type { AlpinePeakInfo, OfflineMountainPackMeta } from '../lib/offlinePackService';
 import type { RenderQualityProfile } from '../lib/renderProfile';
 import type { RenderEngineTelemetry } from '../lib/frameMonitor';
+import { computeSnowLineMetrics } from '../lib/alpineEnhancements';
 import type { SheetSize } from '../lib/sheetDetents';
 import { ExpandableSheet } from './ExpandableSheet';
 import {
@@ -142,6 +143,7 @@ interface MountainDrawerProps {
   renderProfile?: RenderQualityProfile;
   engineInfo?: RenderEngineTelemetry | null;
   sheetSize?: SheetSize;
+  initialSubTab?: 'weather' | 'peaks' | 'runs' | 'offline';
   autoSafetyArmedCount?: number;
   crashDetectionEnabled?: boolean;
   lastLiftGuardEnabled?: boolean;
@@ -188,6 +190,7 @@ export function MountainDrawer({
   renderProfile = 'auto',
   engineInfo = null,
   sheetSize = 'default',
+  initialSubTab = 'weather',
   autoSafetyArmedCount = 5,
   crashDetectionEnabled = true,
   lastLiftGuardEnabled = true,
@@ -218,7 +221,13 @@ export function MountainDrawer({
   onInspectAttraction,
   onRouteToAttraction,
 }: MountainDrawerProps) {
-  const [subTab, setSubTab] = useState<'weather' | 'peaks' | 'runs' | 'offline'>('weather');
+  const [subTab, setSubTab] = useState<'weather' | 'peaks' | 'runs' | 'offline'>(initialSubTab);
+
+  useEffect(() => {
+    if (open && initialSubTab) {
+      setSubTab(initialSubTab);
+    }
+  }, [open, initialSubTab]);
   const [exploreSegment, setExploreSegment] = useState<'powder' | 'attractions' | 'peaks'>('powder');
   const [attractionCategoryFilter, setAttractionCategoryFilter] = useState<AttractionCategory | 'all'>('all');
   const [attractionVisibilityFilter, setAttractionVisibilityFilter] = useState<AttractionVisibility | 'all'>('all');
@@ -864,6 +873,42 @@ export function MountainDrawer({
                   </div>
                 </div>
               </div>
+
+              {/* Swiss Snow-Line Elevation Ruler */}
+              {(() => {
+                const snowLine = computeSnowLineMetrics(
+                  weather.base.elevationM,
+                  weather.summit.elevationM,
+                  weather.freezingLevelM,
+                  unitSystem,
+                );
+                return (
+                  <div
+                    data-testid="weather-snow-line-ruler"
+                    className="rounded-xl border border-[var(--color-border-whisper)] bg-[var(--color-bg-surface)] p-2.5"
+                  >
+                    <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold text-[var(--color-ink-muted)]">
+                        Snow-Line &amp; Dry Zone
+                      </span>
+                      <span className="font-bold text-[var(--color-ink-primary)]">
+                        {snowLine.zoneLabel}
+                      </span>
+                    </div>
+                    <div className="relative h-2 w-full overflow-hidden rounded-full bg-[var(--color-bg-elevated)]">
+                      <div
+                        className="absolute inset-y-0 right-0 rounded-full bg-[var(--color-action-primary-bg)]"
+                        style={{ width: `${snowLine.drySnowSharePct}%` }}
+                      />
+                    </div>
+                    <div className="tabular-nums mt-1 flex items-center justify-between text-[10px] text-[var(--color-ink-muted)]">
+                      <span>Base {formatElevation(weather.base.elevationM, unitSystem)}</span>
+                      <span>{snowLine.drySnowSharePct}% dry snowpack</span>
+                      <span>Summit {formatElevation(weather.summit.elevationM, unitSystem)}</span>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Light & Goggle Lens Strip */}
               {weather.goggleAdvice && (

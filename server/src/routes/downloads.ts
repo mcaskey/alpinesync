@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-export const RELEASE_VERSION = process.env.ALPINESYNC_RELEASE_VERSION || '3.0.2';
+export const RELEASE_VERSION = process.env.ALPINESYNC_RELEASE_VERSION || '3.1.0';
 export const RELEASE_TAG = `v${RELEASE_VERSION}`;
 export const FALLBACK_LEGACY_TAG = 'v1.0.0';
 export const GITHUB_REPO_SLUG = 'mcaskey/alpinesync';
@@ -12,7 +12,7 @@ export const ANDROID_RELEASE_URL = `https://github.com/${GITHUB_REPO_SLUG}/relea
 export const IOS_RELEASE_URL = `https://github.com/${GITHUB_REPO_SLUG}/releases/download/${RELEASE_TAG}/${IOS_ASSET_NAME}`;
 export const IOS_MOBILECONFIG_PATH = '/downloads/AlpineSync-iOS.mobileconfig';
 
-const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_TTL_MS = 60 * 1000;
 
 interface GitHubReleaseAsset {
   name: string;
